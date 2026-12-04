@@ -1,0 +1,21 @@
+"""所有配置从环境变量读（docker compose 里由 .env 注入），代码里不写死任何地址或密钥。"""
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # 事实库：PostgreSQL + pgvector，见 docs/decisions/001
+    database_url: str = "postgresql://campus:campus@localhost:5433/campus"
+
+    # 原始文档放在仓库外面（manifest.csv 所在的文件夹），只读挂载进容器
+    docs_dir: Path = Path("/data/docs")
+
+    # 是否加载非公开文档（manifest 里 status=private_local）。
+    # 本地实例可以打开；对外演示的实例必须是 False（手册 B-9 第 5 条）。
+    include_private: bool = False
+
+
+settings = Settings()

@@ -1,0 +1,18 @@
+[project]
+name = "campus-policy-agent"
+version = "0.0.1"
+description = "多语种（中/英/法）校园制度问答 Agent：检索原文条款，带引用回答"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic-settings>=2.4",
+    "psycopg[binary]>=3.2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.0", "httpx>=0.27"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]   # 让测试能 import app（不加会报 No module named 'app'）

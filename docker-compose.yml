@@ -1,0 +1,40 @@
+# 一条命令启动：docker compose up -d --build
+# 接口 http://localhost:8001/health ；数据库 localhost:5433
+# （端口避开了本机文枢占用的 8000 和 5432）
+name: campus-policy-agent
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-campus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在 .env 里设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-campus}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro   # 第一次启动时建表
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-campus}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-campus}
+      DOCS_DIR: /data/docs
+      INCLUDE_PRIVATE: ${INCLUDE_PRIVATE:-false}
+    ports:
+      - "8001:8000"
+    volumes:
+      # 原始文档在仓库外，只读挂载；路径在 .env 的 DOCS_HOST_DIR 里配置
+      - ${DOCS_HOST_DIR:?在 .env 里设置 DOCS_HOST_DIR}:/data/docs:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:

@@ -1,0 +1,75 @@
+"""命令行：解析并切分文档，输出 JSONL 和统计，方便人工检查。这一步还不写数据库。
+
+用法（在仓库根目录）：
+    uv run python -m app.ingest --docs-dir /path/to/项目一-文档收集 --preset v0.1 --include-private
+    uv run python -m app.ingest --docs-dir ... --docs cl-070,cl-071
+
+输出写到 out/（已被 git 忽略：里面有非公开文档的原文）。
+"""
+import argparse
+import json
+import statistics
+from collections import Counter
+from dataclasses import asdict
+from pathlib import Path
+
+from app.config import settings
+from app.ingest import html_parser, pdf_parser
+from app.ingest.chunker import chunk_section
+from app.ingest.manifest import load_manifest
+
+# v0.1 先做：ECL 学业规章 + 学生站点（ma-vie-etudiante）的中英法页面
+PRESETS = {"v0.1": ["cl-112"] + [f"cl-0{n}" for n in range(70, 86)]}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--docs-dir", type=Path, default=settings.docs_dir)
+    ap.add_argument("--docs", help="逗号分隔的 doc_id")
+    ap.add_argument("--preset", choices=PRESETS)
+    ap.add_argument("--include-private", action="store_true", default=settings.include_private,
+                    help="加载非公开文档（只在本地用）")
+    ap.add_argument("--out", type=Path, default=Path("out/parsed.jsonl"))
+    args = ap.parse_args()
+
+    records = load_manifest(args.docs_dir, args.include_private)
+    wanted = set(PRESETS[args.preset]) if args.preset else set((args.docs or "").split(",")) - {""}
+    selected = [r for r in records if not wanted or r.doc_id in wanted]
+    missing = wanted - {r.doc_id for r in selected}
+    if missing:
+        print(f"跳过（不存在、已排除，或是非公开文档但没加 --include-private）：{sorted(missing)}")
+
+    # 网页模板要看整个站点，所以用所有公开网页统计，而不只是选中的几页
+    site_pages: dict[str, dict] = {}
+    for r in records:
+        if r.type == "html":
+            site_pages.setdefault(html_parser.site_of(r.url), {})[r.doc_id] = \
+                html_parser.page_blocks(r.path.read_text(encoding="utf-8"))
+    skip = {site: html_parser.boilerplate(pages) for site, pages in site_pages.items()}
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("w", encoding="utf-8") as out:
+        for r in selected:
+            if r.type == "pdf":
+                sections = pdf_parser.parse_pdf(r.doc_id, r.title, r.path)
+            elif r.type == "html":
+                sections = html_parser.parse_html(r.doc_id, r.title, r.path, skip[html_parser.site_of(r.url)])
+            else:
+                print(f"{r.doc_id}: 暂不支持 {r.type}")
+                continue
+            chunks = [c for s in sections for c in chunk_section(s, r.lang)]
+            for s in sections:
+                row = asdict(s)
+                row.pop("text")
+                out.write(json.dumps({"type": "section", **row}, ensure_ascii=False) + "\n")
+            for c in chunks:
+                out.write(json.dumps({"type": "chunk", **asdict(c)}, ensure_ascii=False) + "\n")
+            lens = [c.char_count for c in chunks] or [0]
+            kinds = Counter(s.kind for s in sections)
+            print(f"{r.doc_id} [{r.access}] {len(sections)} 节 {dict(kinds)} → {len(chunks)} 块，"
+                  f"长度中位数 {int(statistics.median(lens))}，最长 {max(lens)}")
+    print(f"已写入 {args.out}")
+
+
+if __name__ == "__main__":
+    main()

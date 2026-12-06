@@ -17,5 +17,8 @@ class Settings(BaseSettings):
     # 本地实例可以打开；对外演示的实例必须是 False（手册 B-9 第 5 条）。
     include_private: bool = False
 
+    # 多语种向量模型（本地运行，内网文档不发给外部 API）。维度要和 db/init.sql 里 vector(1024) 一致
+    embedding_model: str = "BAAI/bge-m3"
+
 
 settings = Settings()

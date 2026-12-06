@@ -2,6 +2,7 @@
 
 用法（在仓库根目录）：
     uv run python -m app.ingest --docs-dir /path/to/项目一-文档收集 --preset v0.1 --include-private --db
+    uv run python -m app.ingest --docs-dir ... --db --embed      # 同时生成向量（本地模型，见 app/retrieval/embed.py）
     uv run python -m app.ingest --docs-dir ... --docs cl-070,cl-071
 
 输出写到 out/（已被 git 忽略：里面有非公开文档的原文）。
@@ -21,6 +22,8 @@ from app.ingest.chunker import chunk_section
 from app.ingest.manifest import load_manifest
 from app.ingest.privacy import SKIP_PAGES
 from app.ingest.store import link_translations, write_document
+from app.retrieval.embed import get_embedder
+from app.retrieval.vector import embed_missing
 
 # v0.1 先做：ECL 学业规章 + 学生站点（ma-vie-etudiante）的中英法页面
 PRESETS = {"v0.1": ["cl-112"] + [f"cl-0{n}" for n in range(70, 86)]}
@@ -35,6 +38,7 @@ def main() -> None:
                     help="加载非公开文档（只在本地用）")
     ap.add_argument("--out", type=Path, default=Path("out/parsed.jsonl"))
     ap.add_argument("--db", action="store_true", help="同时写进数据库（同一份文档重复写入会先删后写）")
+    ap.add_argument("--embed", action="store_true", help="入库后给还没有向量的 chunk 生成向量（需要 --db）")
     args = ap.parse_args()
     conn = connect() if args.db else None
 
@@ -79,6 +83,8 @@ def main() -> None:
     print(f"已写入 {args.out}")
     if conn is not None:
         print(f"已写入数据库；{link_translations(conn, selected)} 份文档连上了另一种语言版本")
+        if args.embed:
+            print(f"已生成 {embed_missing(conn, get_embedder(settings.embedding_model))} 个 chunk 的向量（{settings.embedding_model}）")
         conn.close()
 
 

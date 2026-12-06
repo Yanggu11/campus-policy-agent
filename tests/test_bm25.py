@@ -1,4 +1,5 @@
-from app.retrieval.bm25 import BM25Index, Hit
+from app.retrieval.bm25 import BM25Index
+from app.retrieval.hits import Hit
 
 CORPUS = {
     "a": ("[Titre 3 › Rattrapages] En cas de non-validation, l'élève passe une épreuve de rattrapage.", "fr"),

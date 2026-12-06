@@ -2,7 +2,7 @@
 
 面向国际学生的多语种（中 / 英 / 法）校园制度问答 Agent：用中文提问，检索学校的法语或英语原文条款，用提问的语言回答并附原文出处；没有依据时拒答，依据过期时提醒。
 
-> 状态：v0.1 开发中。已完成：文档解析与按条款切分、入库 PostgreSQL、BM25 检索（带引用）。下一步：向量检索与混合排序。个人项目。
+> 状态：v0.1 开发中。已完成：文档解析与按条款切分、入库 PostgreSQL、BM25 + 多语种向量（本地 BGE-M3）混合检索、结果去重、带引用。下一步：查询改写与回答生成。个人项目。
 
 ## 文档
 
@@ -21,14 +21,14 @@ curl http://localhost:8001/health
 入库（在本机跑，数据库地址读 `.env` 的 `DATABASE_URL`）：
 
 ```bash
-uv run python -m app.ingest --docs-dir /path/to/文档文件夹 --db
+uv run python -m app.ingest --docs-dir /path/to/文档文件夹 --db --embed   # --embed 第一次会下载 BGE-M3（约 2.3GB）
 curl -X POST http://localhost:8001/index/reload
 ```
 
 检索：浏览器打开 http://localhost:8001/docs ，在 `/search` 里输入问题；或者
 
 ```bash
-curl -G http://localhost:8001/search --data-urlencode "q=CVEC 要交多少钱"
+curl -G http://localhost:8001/search --data-urlencode "q=考试缺席了怎么办" --data-urlencode "mode=hybrid"   # mode: hybrid / bm25 / vector
 ```
 
 ## 测试

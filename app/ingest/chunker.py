@@ -2,6 +2,7 @@
 import re
 
 from app.ingest.models import Chunk, Section
+from app.ingest.privacy import scrub
 
 LO, HI = 300, 800
 
@@ -51,13 +52,13 @@ def pack(sentences: list[str], lo: int = LO, hi: int = HI) -> list[str]:
 
 
 def chunk_section(sec: Section, doc_lang: str) -> list[Chunk]:
-    body = " ".join(sec.text).strip()
+    body = scrub(" ".join(sec.text).strip())   # 私人邮箱换成占位符
     if not body:
         return []
     if sec.kind == "figure":                     # 图示整块保留，不拆
         blocks = [body]
     elif sec.kind == "table":                    # 表格一行一块（每行已带表头）
-        blocks = sec.text
+        blocks = [scrub(t) for t in sec.text]
     else:
         blocks = pack(split_sentences(body))
     prefix = "[" + " › ".join(sec.path[1:] or sec.path) + "] "

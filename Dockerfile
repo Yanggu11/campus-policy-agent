@@ -1,10 +1,12 @@
 FROM python:3.12-slim
 
+# 用 uv 按 uv.lock 安装，保证容器里的依赖版本和本机完全一致
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
 WORKDIR /app
-COPY pyproject.toml ./
-# 只装运行依赖；测试依赖在本机用 uv 装
-RUN pip install --no-cache-dir "fastapi>=0.115" "uvicorn[standard]>=0.30" "pydantic-settings>=2.4" "psycopg[binary]>=3.2"
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 COPY app ./app
 
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

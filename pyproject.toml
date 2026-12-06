@@ -10,6 +10,9 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pdfplumber>=0.11",
     "beautifulsoup4>=4.12",
+    "rank-bm25>=0.2.2",
+    "jieba>=0.42",
+    "snowballstemmer>=2.2",
 ]
 
 [dependency-groups]

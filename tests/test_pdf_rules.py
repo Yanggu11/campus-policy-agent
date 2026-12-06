@@ -57,6 +57,30 @@ def test_bold_sentence_ending_with_period_is_not_heading():
     assert [s.kind for s in secs] == ["root"]
 
 
+def test_cover_and_infographic_sizes_do_not_set_levels():
+    lines = [Line(1, "International students", 30, True), Line(4, "2,200", 40, True),
+             Line(5, "Preparing", 20, True), Line(9, "Settling in France", 20, True),
+             Line(5, "Visa", 12, True)] + [Line(p, "corps " * 10, 10) for p in range(1, 10)]
+    levels = heading_levels(lines)
+    assert levels[20] == 1 and levels[12] == 2
+    assert 40 not in levels                       # 纯数字不是标题
+    assert 30 not in levels                       # 只出现在一页的最大字号（封面）被去掉
+
+
+def test_heading_wrapped_on_two_lines_is_merged():
+    lines = [Line(5, "Preparing", 20, True), Line(5, "your arrival", 20, True), Line(5, "Texte.", 10),
+             Line(9, "Settling in France", 20, True)] + [Line(p, "corps " * 10, 10) for p in range(1, 10)]
+    heads = [s.heading for s in build_sections("cl-x", "Doc", lines) if s.kind == "heading"]
+    assert heads == ["Preparing your arrival", "Settling in France"]
+
+
+def test_label_headings_ending_with_colon_not_merged():
+    lines = [Line(4, "Licences et Masters", 11, True), Line(4, "L3 et M1 Mathématique :", 11, True),
+             Line(4, "Texte.", 10), Line(6, "Autre titre", 11, True)] + [Line(p, "corps " * 10, 10) for p in range(1, 8)]
+    heads = [s.heading for s in build_sections("cl-x", "Doc", lines) if s.kind == "heading"]
+    assert heads[:2] == ["Licences et Masters", "L3 et M1 Mathématique :"]
+
+
 def test_table_becomes_rows_with_header():
     rows = clean_table([["", "Grade", "", "Score"], ["A+", None, "", "4,05"], ["B", "", "", "3.5"]])
     assert rows == [["Grade", "Score"], ["A+", "4,05"], ["B", "3.5"]]

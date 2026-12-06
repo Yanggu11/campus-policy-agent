@@ -17,6 +17,12 @@ class DocRecord:
     url: str
     version: str
     validity: str
+    local_path: str = ""      # manifest 里的相对路径（入库存这个，不存本机绝对路径）
+    pair_id: str = ""         # 另一种语言版本的 doc_id
+    publisher: str = ""
+    effective_date: str = ""
+    sha256: str = ""
+    downloaded_at: str = ""
 
 
 def load_manifest(docs_dir: Path, include_private: bool) -> list[DocRecord]:
@@ -31,5 +37,8 @@ def load_manifest(docs_dir: Path, include_private: bool) -> list[DocRecord]:
                 doc_id=row["doc_id"], title=row["title"], type=row["type"],
                 lang=row["lang"], access=access, path=docs_dir / row["local_path"],
                 url=row["url"], version=row["version"], validity=row.get("validity", ""),
+                local_path=row["local_path"], pair_id=row.get("pair_id", ""),
+                publisher=row.get("publisher", ""), effective_date=row.get("effective_date", ""),
+                sha256=row.get("sha256", ""), downloaded_at=row.get("downloaded_at", ""),
             ))
     return records

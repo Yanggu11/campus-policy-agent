@@ -103,15 +103,27 @@ def body_size(lines: list[Line]) -> float:
 
 
 def heading_levels(lines: list[Line]) -> dict[float, int]:
-    """粗体行里，最大的字号是 1 级标题，其余不小于正文的字号是 2 级。"""
+    """粗体标题行里，最大的字号是 1 级标题，其余不小于正文的字号是 2 级。
+    排在最前面、却只出现在一页上的大字号（封面大标题、信息图）先去掉，不让它决定层级
+    （欢迎手册的封面和第 4 页信息图曾被当成 1 级标题，把后面整本书都挂在下面）。"""
     body = body_size(lines)
-    sizes = sorted({ln.size for ln in lines if ln.bold and ln.size >= body}, reverse=True)
+    pages_per_size: dict[float, set[int]] = {}
+    for ln in lines:
+        if is_heading_candidate(ln) and ln.size >= body:
+            pages_per_size.setdefault(ln.size, set()).add(ln.page)
+    sizes = sorted(pages_per_size, reverse=True)
+    doc_pages = len({ln.page for ln in lines})
+    while doc_pages >= 3 and len(sizes) > 1 and len(pages_per_size[sizes[0]]) == 1:  # 短文档不判断
+        sizes.pop(0)
     return {s: (1 if i == 0 else 2) for i, s in enumerate(sizes)}
 
 
 def is_heading_candidate(ln: Line) -> bool:
     t = ln.text
-    return ln.bold and 2 < len(t) <= 120 and not t.endswith((".", ";", ",")) and not t.startswith(("•", "-"))
+    return (ln.bold and 2 < len(t) <= 120
+            and not t.endswith((".", ";", ",")) and not t.startswith(("•", "-"))
+            and len(re.findall(r"[^\W\d_]", t)) >= 2           # 至少 2 个字母：'2,200' 这种数字不是标题
+            and not re.match(r"(https?://|www\.)", t))          # 网址不是标题
 
 
 # ---------- 4. 组装章节树 ----------
@@ -127,6 +139,7 @@ def build_sections(doc_id: str, title: str, lines: list[Line]) -> list[Section]:
     root = Section(f"{doc_id}#root", doc_id, None, 0, "root", title, [title], page_start=1)
     sections, used_ids = [root], {root.section_id}
     current, level1 = root, None
+    last_heading_size = None
 
     def new_section(level: int, kind: str, heading: str, number: str | None, page: int) -> Section:
         nonlocal current, level1
@@ -158,7 +171,16 @@ def build_sections(doc_id: str, title: str, lines: list[Line]) -> list[Section]:
         elif is_heading_candidate(ln) and m_art:
             new_section(2, "article", ln.text, m_art.group(1), ln.page)
         elif is_heading_candidate(ln) and ln.size in levels:
-            new_section(levels[ln.size], "heading", ln.text, None, ln.page)
+            # 一个标题折成两行（欢迎手册的 "Preparing" / "your arrival"）：同页、同字号、中间没有正文 → 合并。
+            # 以冒号结尾的是标签式小标题（"L3 et M1 Mathématique :"），不合并
+            if (current.kind == "heading" and not current.text and current.page_start == ln.page
+                    and last_heading_size == ln.size and not ln.text.endswith(":")
+                    and not current.heading.endswith(":")):
+                current.heading = f"{current.heading} {ln.text}"
+                current.path[-1] = current.heading
+            else:
+                new_section(levels[ln.size], "heading", ln.text, None, ln.page)
+            last_heading_size = ln.size
         else:
             current.text.append(ln.text)
             current.page_end = ln.page
@@ -183,5 +205,7 @@ def collapse_figures(sections: list[Section], short: int = 20, ratio: float = 0.
     return result
 
 
-def parse_pdf(doc_id: str, title: str, path: Path) -> list[Section]:
-    return build_sections(doc_id, title, extract_lines(path))
+def parse_pdf(doc_id: str, title: str, path: Path, skip_pages: set[int] = frozenset()) -> list[Section]:
+    """skip_pages：整页跳过（例如含个人联系方式的页，见 app/ingest/privacy.py）。"""
+    lines = [ln for ln in extract_lines(path) if ln.page not in skip_pages]
+    return build_sections(doc_id, title, lines)

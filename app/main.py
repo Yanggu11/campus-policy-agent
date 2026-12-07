@@ -63,7 +63,7 @@ def has_embeddings(conn) -> bool:
 def search(q: str = Query(..., min_length=1, description="问题或关键词，中英法都可以"),
            k: int = Query(5, ge=1, le=20),
            mode: Mode = Query("hybrid", description="检索方式"),
-           rewrite: bool = Query(True, description="检索前先做查询改写（术语表 + 大模型）")) -> dict:
+           rewrite: bool = Query(True, description="检索前先做查询改写（命中术语表就用术语表，否则调大模型）")) -> dict:
     with connect() as conn:
         res = retrieve(conn, get_index(), lambda: get_embedder(settings.embedding_model),
                        settings.embedding_model, q, k, mode, rewrite, settings.include_private,

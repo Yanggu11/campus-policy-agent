@@ -22,22 +22,33 @@ def test_original_query_always_kept(monkeypatch):
     assert r.queries[0] == "补考怎么申请" and r.source == "glossary"
 
 
-def test_llm_variants_used_and_deduplicated(monkeypatch):
+def test_glossary_hit_skips_llm(monkeypatch):
+    # 术语表命中时不调大模型：消融里大模型的长句反而把排序带偏，还多 1.5 秒
     monkeypatch.setattr(settings, "deepseek_api_key", "x")
-    monkeypatch.setattr(rw, "llm_variants", lambda q: ("rattrapage demande", "rattrapage demande", "resit exam"))
-    r = rw.rewrite("补考怎么申请")
-    assert r.source == "llm+glossary"
-    assert r.variants.count("rattrapage demande") == 1 and "resit exam" in r.variants
+
+    def should_not_call(q):
+        raise AssertionError("命中术语表时不应调用大模型")
+    monkeypatch.setattr(rw, "llm_variants", should_not_call)
+    r = rw.rewrite("挂科了还能再考吗")
+    assert r.source == "glossary" and any("rattrapage" in v for v in r.variants)
 
 
-def test_llm_failure_falls_back_to_glossary(monkeypatch):
+def test_llm_used_when_glossary_misses_and_deduplicated(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    monkeypatch.setattr(rw, "llm_variants", lambda q: ("examen de rattrapage", "examen de rattrapage", "make-up exam"))
+    r = rw.rewrite("make-up exam")
+    assert r.source == "llm"
+    assert r.variants == ["examen de rattrapage"]          # 重复的、和原句相同的都去掉
+
+
+def test_llm_failure_falls_back_to_original_only(monkeypatch):
     monkeypatch.setattr(settings, "deepseek_api_key", "x")
 
     def boom(q):
         raise httpx.ConnectTimeout("timeout")
     monkeypatch.setattr(rw, "llm_variants", boom)
-    r = rw.rewrite("补考怎么申请")
-    assert r.source.startswith("glossary") and any("rattrapage" in v for v in r.variants)
+    r = rw.rewrite("make-up exam")
+    assert r.queries == ["make-up exam"] and r.source.startswith("none")
 
 
 def test_rewrite_rescues_chinese_query_for_bm25():

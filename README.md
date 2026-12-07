@@ -31,7 +31,7 @@ curl -X POST http://localhost:8001/index/reload
 curl -G http://localhost:8001/search --data-urlencode "q=考试缺席了怎么办" --data-urlencode "mode=hybrid"   # mode: hybrid / bm25 / vector；rewrite=false 关闭查询改写
 ```
 
-查询改写需要在 `.env` 里填 `DEEPSEEK_API_KEY`（只发送用户问题，不发送文档原文）；不填则只用术语表扩展。
+查询改写：问题命中术语表时只用术语表扩展；没命中才调大模型，需要在 `.env` 里填 `DEEPSEEK_API_KEY`（只发送用户问题和术语表，不发送文档原文），不填则只用原句。
 
 ## 测试
 

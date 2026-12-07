@@ -1,20 +1,15 @@
-"""FastAPI 入口：健康检查 + 检索（BM25 / 向量 / 混合）。打开 http://localhost:8001/docs 可以直接在网页上试。"""
-from typing import Literal
-
+"""FastAPI 入口：健康检查 + 检索（查询改写 + BM25 / 向量 / 混合）。打开 http://localhost:8001/docs 可以直接在网页上试。"""
 import psycopg
 from fastapi import FastAPI, Query
 
 from app.config import settings
 from app.db import connect
 from app.retrieval.bm25 import BM25Index, build_index
-from app.retrieval.diversify import diversify
 from app.retrieval.embed import get_embedder
-from app.retrieval.hits import fetch_hits
-from app.retrieval.hybrid import rrf
+from app.retrieval.pipeline import Mode, retrieve
 from app.retrieval.tokenize import tokenize_query
-from app.retrieval.vector import vector_search
 
-app = FastAPI(title="Campus Policy Agent", version="0.0.3")
+app = FastAPI(title="Campus Policy Agent", version="0.0.4")
 
 _index: BM25Index | None = None   # 第一次检索时从数据库建，入库后调 /index/reload 刷新
 
@@ -39,6 +34,7 @@ def health() -> dict:
         "db": check_db(),
         "docs_dir_exists": settings.docs_dir.is_dir(),
         "include_private": settings.include_private,
+        "rewrite_llm": bool(settings.deepseek_api_key),
     }
 
 
@@ -66,24 +62,18 @@ def has_embeddings(conn) -> bool:
 @app.get("/search")
 def search(q: str = Query(..., min_length=1, description="问题或关键词，中英法都可以"),
            k: int = Query(5, ge=1, le=20),
-           mode: Literal["hybrid", "bm25", "vector"] = Query("hybrid", description="检索方式")) -> dict:
-    n = max(30, k * 6)                     # 先多取一些候选（去重会合并掉一部分），再去重取前 k 条
+           mode: Mode = Query("hybrid", description="检索方式"),
+           rewrite: bool = Query(True, description="检索前先做查询改写（术语表 + 大模型）")) -> dict:
     with connect() as conn:
-        if mode != "bm25" and not has_embeddings(conn):
-            mode = "bm25"                  # 还没生成向量时退回 BM25，返回里如实写明
-        lists = []
-        if mode in ("bm25", "hybrid"):
-            lists.append(get_index().search(q, n))
-        if mode in ("vector", "hybrid"):
-            qvec = get_embedder(settings.embedding_model).encode([q])[0]
-            lists.append(vector_search(conn, qvec, settings.embedding_model, n, settings.include_private))
-        ranked = rrf(*lists) if len(lists) > 1 else lists[0]
-        hits = diversify(fetch_hits(conn, ranked, settings.include_private), k)
+        res = retrieve(conn, get_index(), lambda: get_embedder(settings.embedding_model),
+                       settings.embedding_model, q, k, mode, rewrite, settings.include_private,
+                       has_embeddings(conn))
     return {
         "query": q,
-        "mode": mode,
+        "mode": res.mode,
+        "rewrite": {"source": res.rewrite.source, "queries": res.rewrite.queries},  # 实际拿去检索的几种说法
         "tokens": tokenize_query(q),       # 返回分词结果，方便排查"为什么没搜到"
         "hits": [{"citation": h.citation, "score": h.score, "lang": h.lang, "validity": h.validity,
                   "access": h.access, "chunk_ids": h.chunk_ids, "also_in": h.also_in, "text": h.text}
-                 for h in hits],
+                 for h in res.hits],
     }

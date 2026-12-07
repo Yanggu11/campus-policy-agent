@@ -29,6 +29,9 @@ services:
       INCLUDE_PRIVATE: ${INCLUDE_PRIVATE:-false}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
       HF_HUB_OFFLINE: "1"          # 模型用本机已下载好的，容器里不联网下载
+      # 查询改写的大模型：只发送用户问题；不设置时自动退回"只用术语表"
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4-flash}
     ports:
       - "8001:8000"
     volumes:

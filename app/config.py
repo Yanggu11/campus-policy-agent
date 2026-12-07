@@ -20,5 +20,12 @@ class Settings(BaseSettings):
     # 多语种向量模型（本地运行，内网文档不发给外部 API）。维度要和 db/init.sql 里 vector(1024) 一致
     embedding_model: str = "BAAI/bge-m3"
 
+    # 查询改写用的大模型（OpenAI 兼容接口）。只发送用户的问题，不发送文档原文。
+    # 没有 key 时自动退回"只用术语表扩展"
+    deepseek_api_key: str = ""
+    deepseek_model: str = "deepseek-v4-flash"
+    deepseek_base_url: str = "https://api.deepseek.com"
+    rewrite_timeout: float = 8.0
+
 
 settings = Settings()

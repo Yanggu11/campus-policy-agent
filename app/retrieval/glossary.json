@@ -1,0 +1,22 @@
+[
+  {"concept": "补考", "zh": ["补考", "重考", "补测", "挂科", "再考", "考试没过", "没通过", "第二次考试", "二次考试"], "fr": ["rattrapage", "seconde session"], "en": ["resit", "retake exam"]},
+  {"concept": "缺勤", "zh": ["缺勤", "缺席", "请假", "旷课", "出勤", "没去上课"], "fr": ["absence", "assiduité", "justificatif"], "en": ["attendance", "absence"]},
+  {"concept": "学分", "zh": ["学分"], "fr": ["crédits ECTS"], "en": ["ECTS credits"]},
+  {"concept": "实习", "zh": ["实习", "实习协议"], "fr": ["stage", "convention de stage"], "en": ["internship"]},
+  {"concept": "签证与居留", "zh": ["签证", "居留", "居留证", "学生签证"], "fr": ["visa", "VLS-TS", "titre de séjour"], "en": ["visa", "residence permit"]},
+  {"concept": "住宿", "zh": ["住宿", "宿舍", "住房", "公寓", "租房", "住哪"], "fr": ["logement", "résidence", "CROUS"], "en": ["accommodation", "housing"]},
+  {"concept": "奖学金与资助", "zh": ["奖学金", "资助", "补助", "补贴"], "fr": ["bourse", "aide financière"], "en": ["scholarship", "financial aid"]},
+  {"concept": "注册", "zh": ["注册", "报到", "入学注册"], "fr": ["inscription administrative"], "en": ["registration"]},
+  {"concept": "CVEC", "zh": ["学生生活费", "校园生活费"], "fr": ["CVEC"], "en": ["CVEC"]},
+  {"concept": "毕业与学位", "zh": ["毕业", "学位", "毕业证"], "fr": ["diplôme", "diplomation"], "en": ["graduation", "diploma"]},
+  {"concept": "双学位", "zh": ["双学位"], "fr": ["double diplôme"], "en": ["double degree"]},
+  {"concept": "选修课", "zh": ["选修", "选修课"], "fr": ["électif"], "en": ["elective"]},
+  {"concept": "间隔年", "zh": ["间隔年", "休学"], "fr": ["césure"], "en": ["gap year"]},
+  {"concept": "成绩", "zh": ["成绩", "分数", "评分", "等级", "多少分"], "fr": ["note", "grade"], "en": ["grade"]},
+  {"concept": "校历", "zh": ["校历", "假期", "开学", "放假"], "fr": ["calendrier"], "en": ["academic calendar"]},
+  {"concept": "在学证明", "zh": ["在学证明", "学籍证明", "在读证明"], "fr": ["certificat de scolarité"], "en": ["certificate of enrollment"]},
+  {"concept": "医保", "zh": ["医保", "医疗保险"], "fr": ["assurance maladie"], "en": ["health insurance"]},
+  {"concept": "交换", "zh": ["交换", "交流项目"], "fr": ["mobilité", "échange"], "en": ["exchange"]},
+  {"concept": "工学交替", "zh": ["工学交替", "学徒"], "fr": ["alternance"], "en": ["apprenticeship"]},
+  {"concept": "评审委员会", "zh": ["评审会", "评审委员会"], "fr": ["jury"], "en": ["jury"]}
+]

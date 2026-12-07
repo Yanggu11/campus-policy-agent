@@ -1,0 +1,93 @@
+"""回答生成的测试：不联网，大模型调用用假函数替换。"""
+from fastapi.testclient import TestClient
+
+from app import answer as ans
+from app import main
+from app.config import settings
+from app.llm import LLMError
+from app.retrieval.hits import Hit
+from app.retrieval.pipeline import Result
+from app.retrieval.rewrite import Rewrite
+
+
+def hit(i: int, validity: str = "unknown") -> Hit:
+    return Hit(f"c{i}", 0.1, f"texte {i}", "fr", f"cl-{i:03d}", f"Doc {i}", ["root", f"Sec {i}"], i, None, None,
+               validity, "public", f"https://example.org/{i}")
+
+
+HITS = [hit(1), hit(2), hit(3, "archived")]
+
+
+def fake_llm(payload):
+    def f(prompt, **kw):
+        f.prompt = prompt
+        return payload
+    return f
+
+
+def test_markers_normalized_and_renumbered():
+    # 模型引用了 [3] 和 [1, 3]：按第一次出现的顺序改成 [1] [2]，重复的合并
+    text, order, invalid = ans.renumber("A [3]. B [1, 3]【3】. C [9].", 3)
+    assert text == "A [1]. B [2][1]. C."
+    assert order == [3, 1] and invalid == [9]
+
+
+def test_answer_cites_only_used_sources(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": "需要提交证明 [2]。"}))
+    a = ans.generate("缺勤怎么办", HITS)
+    assert a.found and a.text == "需要提交证明 [1]。"
+    assert [s["doc_id"] for s in a.sources] == ["cl-002"] and a.sources[0]["n"] == 1
+    assert a.warnings == []
+
+
+def test_context_numbers_sources_with_code_generated_citation(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    llm = fake_llm({"found": True, "answer": "x [1]"})
+    monkeypatch.setattr(ans, "chat_json", llm)
+    ans.generate("q", HITS)
+    assert "[1] 出处：[cl-001 · Doc 1 · Sec 1 · p.1]\n" in llm.prompt          # unknown 不标状态
+    assert "[3] 出处：[cl-003 · Doc 3 · Sec 3 · p.3]｜状态：archived" in llm.prompt
+
+
+def test_warnings_for_no_citation_invalid_number_and_archived(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": "没有出处的回答"}))
+    assert "回答没有标出处，可能不可靠" in ans.generate("q", HITS).warnings
+    monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": "旧规定 [3] [7]"}))
+    w = ans.generate("q", HITS).warnings
+    assert any("[7]" in x for x in w) and any("过期" in x for x in w)
+
+
+def test_not_found_uses_question_language(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    monkeypatch.setattr(ans, "chat_json", fake_llm({"found": False, "answer": ""}))
+    a = ans.generate("How much is the gym membership?", HITS)
+    assert not a.found and a.text.startswith("Sorry")
+    assert ans.generate("食堂几点开门", []).text.startswith("抱歉")
+
+
+def test_llm_failure_returns_retrieved_sources(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+
+    def boom(*a, **kw):
+        raise LLMError("timeout")
+    monkeypatch.setattr(ans, "chat_json", boom)
+    a = ans.generate("q", HITS)
+    assert a.error and len(a.sources) == 3 and not a.found
+
+
+def test_ask_endpoint(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+
+    class FakeConn:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(main, "connect", lambda: FakeConn())
+    monkeypatch.setattr(main, "get_index", lambda: None)
+    monkeypatch.setattr(main, "has_embeddings", lambda conn: True)
+    monkeypatch.setattr(main, "retrieve", lambda *a, **kw: Result(HITS, "hybrid", Rewrite("q")))
+    monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": "Réponse [1]."}))
+    r = TestClient(main.app).get("/ask", params={"q": "absence examen"}).json()
+    assert r["answer"] == "Réponse [1]." and r["sources"][0]["citation"].startswith("[cl-001")
+    assert set(r["timing_ms"]) == {"retrieve", "generate"}

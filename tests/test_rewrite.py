@@ -1,7 +1,6 @@
 """查询改写的测试：不联网，大模型调用用假函数替换。"""
-import httpx
-
 from app.config import settings
+from app.llm import LLMError
 from app.retrieval import rewrite as rw
 from app.retrieval.bm25 import BM25Index
 
@@ -45,7 +44,7 @@ def test_llm_failure_falls_back_to_original_only(monkeypatch):
     monkeypatch.setattr(settings, "deepseek_api_key", "x")
 
     def boom(q):
-        raise httpx.ConnectTimeout("timeout")
+        raise LLMError("timeout")
     monkeypatch.setattr(rw, "llm_variants", boom)
     r = rw.rewrite("make-up exam")
     assert r.queries == ["make-up exam"] and r.source.startswith("none")

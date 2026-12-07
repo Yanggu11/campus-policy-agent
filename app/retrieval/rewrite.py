@@ -20,9 +20,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-import httpx
-
 from app.config import settings
+from app.llm import LLMError, chat_json
 
 GLOSSARY = json.loads((Path(__file__).parent / "glossary.json").read_text(encoding="utf-8"))
 
@@ -65,21 +64,11 @@ def glossary_variants(query: str) -> list[str]:
 
 @lru_cache(maxsize=512)
 def llm_variants(query: str) -> tuple[str, ...]:
-    """调大模型改写。同一个问题只调一次（缓存）。失败时抛异常，由调用方退回只用原句。"""
+    """调大模型改写。同一个问题只调一次（缓存）。失败时抛 LLMError，由调用方退回只用原句。"""
     # 只有术语表没命中中文说法时才会走到这里，所以附上整张表（只含术语，不含文档原文），
     # 让大模型自己对应英文、法文或换了说法的问题，比如 make-up exam → rattrapage
     hint = "\n".join(f"- {e['concept']}：法语 {', '.join(e['fr'])}；英语 {', '.join(e['en'])}" for e in GLOSSARY)
-    resp = httpx.post(
-        f"{settings.deepseek_base_url}/chat/completions",
-        headers={"Authorization": f"Bearer {settings.deepseek_api_key}"},
-        json={"model": settings.deepseek_model,
-              "messages": [{"role": "user", "content": PROMPT.format(glossary=hint, query=query)}],
-              "response_format": {"type": "json_object"},
-              "max_tokens": 400, "temperature": 0},
-        timeout=settings.rewrite_timeout,
-    )
-    resp.raise_for_status()
-    data = json.loads(resp.json()["choices"][0]["message"]["content"])
+    data = chat_json(PROMPT.format(glossary=hint, query=query), max_tokens=400, timeout=settings.rewrite_timeout)
     return tuple(v.strip() for v in (data.get("fr", ""), data.get("en", "")) if isinstance(v, str) and v.strip())
 
 
@@ -101,6 +90,6 @@ def rewrite(query: str, use_llm: bool = True) -> Rewrite:
     if use_llm and settings.deepseek_api_key:
         try:
             return Rewrite(query, _dedupe(list(llm_variants(query)), query), "llm")
-        except (httpx.HTTPError, ValueError, KeyError):
+        except LLMError:
             return Rewrite(query, [], "none(llm 失败)")
     return Rewrite(query, [], "none")

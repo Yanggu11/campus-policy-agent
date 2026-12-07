@@ -1,7 +1,10 @@
-"""FastAPI 入口：健康检查 + 检索（查询改写 + BM25 / 向量 / 混合）。打开 http://localhost:8001/docs 可以直接在网页上试。"""
+"""FastAPI 入口：健康检查 + 检索（查询改写 + BM25 / 向量 / 混合）+ 带引用的回答。打开 http://localhost:8001/docs 可以直接在网页上试。"""
+import time
+
 import psycopg
 from fastapi import FastAPI, Query
 
+from app.answer import generate
 from app.config import settings
 from app.db import connect
 from app.retrieval.bm25 import BM25Index, build_index
@@ -9,7 +12,7 @@ from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import Mode, retrieve
 from app.retrieval.tokenize import tokenize_query
 
-app = FastAPI(title="Campus Policy Agent", version="0.0.4")
+app = FastAPI(title="Campus Policy Agent", version="0.1.0")
 
 _index: BM25Index | None = None   # 第一次检索时从数据库建，入库后调 /index/reload 刷新
 
@@ -34,7 +37,7 @@ def health() -> dict:
         "db": check_db(),
         "docs_dir_exists": settings.docs_dir.is_dir(),
         "include_private": settings.include_private,
-        "rewrite_llm": bool(settings.deepseek_api_key),
+        "llm": bool(settings.deepseek_api_key),   # 查询改写和回答生成都用它
     }
 
 
@@ -76,4 +79,29 @@ def search(q: str = Query(..., min_length=1, description="问题或关键词，�
         "hits": [{"citation": h.citation, "score": h.score, "lang": h.lang, "validity": h.validity,
                   "access": h.access, "chunk_ids": h.chunk_ids, "also_in": h.also_in, "text": h.text}
                  for h in res.hits],
+    }
+
+
+@app.get("/ask")
+def ask(q: str = Query(..., min_length=1, description="问题，中英法都可以；用提问的语言回答"),
+        k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6")) -> dict:
+    """检索 → 生成带引用的回答。回答里的 [n] 对应 sources 里同编号的出处。"""
+    k = k or settings.answer_k
+    t0 = time.perf_counter()
+    with connect() as conn:
+        res = retrieve(conn, get_index(), lambda: get_embedder(settings.embedding_model),
+                       settings.embedding_model, q, k, "hybrid", True, settings.include_private,
+                       has_embeddings(conn))
+    t1 = time.perf_counter()
+    ans = generate(q, res.hits)
+    t2 = time.perf_counter()
+    return {
+        "query": q,
+        "answer": ans.text,
+        "found": ans.found,
+        "sources": ans.sources,
+        "warnings": ans.warnings,
+        "error": ans.error,
+        "rewrite": {"source": res.rewrite.source, "queries": res.rewrite.queries},
+        "timing_ms": {"retrieve": round((t1 - t0) * 1000), "generate": round((t2 - t1) * 1000)},
     }

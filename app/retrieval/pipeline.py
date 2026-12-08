@@ -27,10 +27,12 @@ class Result:
 
 def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
              q: str, k: int, mode: Mode, use_rewrite: bool, include_private: bool,
-             has_vectors: bool) -> Result:
+             has_vectors: bool, rw: Rewrite | None = None) -> Result:
+    """rw：评测时传入存盘的改写结果，保证重复跑结果一致（大模型改写不稳定，见决策 004）。"""
     if mode != "bm25" and not has_vectors:
         mode = "bm25"                                     # 还没生成向量时退回 BM25，返回里如实写明
-    rw = rewrite(q) if use_rewrite else Rewrite(q)
+    if rw is None:
+        rw = rewrite(q) if use_rewrite else Rewrite(q)
     n = max(30, k * 6)                                    # 多取候选，去重会合并掉一部分
     lists: list[list[tuple[str, float]]] = []
     if mode in ("bm25", "hybrid"):

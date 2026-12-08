@@ -1,0 +1,50 @@
+"""评测工具的测试：证据片段匹配和分数计算（不连数据库）。"""
+from types import SimpleNamespace as H
+
+from evals.check import check
+from evals.common import group_ranks, load, normalize, retrieval_scores
+
+HITS = [H(doc_id="cl-071", text="[CVEC] For 2025/2026, the amount is €105."),
+        H(doc_id="cl-030", text="Le  contrat de travail signé avec l’entreprise peut aller de 12 à 14 mois"),
+        H(doc_id="cl-090", text="COMPOSEZ LE 333* ou (0) 03 20 33 53 53")]
+
+
+def test_normalize_quotes_case_and_spaces():
+    assert normalize("L’Entreprise   peut aller") == "l'entreprise peut aller"
+
+
+def test_group_ranks_any_within_group_all_across_groups():
+    ev = [[{"doc_id": "cl-070", "quote": "105 €"}, {"doc_id": "cl-071", "quote": "THE AMOUNT is €105"}],
+          [{"doc_id": "cl-030", "quote": "contrat de travail signé avec l'entreprise"}],
+          [{"doc_id": "cl-050", "quote": "333"}]]                       # 文档不对，即使文字相同也不算
+    assert group_ranks(ev, HITS) == [1, 2, None]
+
+
+def test_retrieval_scores():
+    s = retrieval_scores([1, 5])
+    assert s["hit@1"] == 0 and s["hit@6"] == 1 and s["recall@6"] == 1 and s["rr"] == 1
+    s = retrieval_scores([2, None])
+    assert s["hit@6"] == 0 and s["recall@6"] == 0.5 and s["rr"] == 0.5
+
+
+def test_check_flags_bad_items():
+    docs = {"cl-071": ("public", normalize("the amount is €105")), "cl-112": ("private", "")}
+    items = [
+        {"id": "x1", "split": "dev", "type": "fact", "lang": "zh", "question": "q", "answerable": True,
+         "evidence": [[{"doc_id": "cl-071", "quote": "€106"}]], "answer_points": [], "author": "a", "reviewed": False},
+        {"id": "x2", "split": "dev", "type": "fact", "lang": "zh", "question": "q", "answerable": True,
+         "evidence": [[{"doc_id": "cl-112", "quote": "x"}]], "answer_points": [], "author": "a", "reviewed": False},
+        {"id": "x3", "split": "dev", "type": "unanswerable", "lang": "zh", "question": "q", "answerable": True,
+         "evidence": [], "answer_points": [], "author": "a", "reviewed": False},
+    ]
+    errs = check(items, "dev", docs)
+    assert any("x1" in e and "找不到" in e for e in errs)
+    assert any("x2" in e and "不是公开文档" in e for e in errs)
+    assert any("x3" in e and "不一致" in e for e in errs)
+
+
+def test_dev_set_is_well_formed_offline():
+    # 不连数据库也能检查的部分：字段、题型、answerable 一致
+    items = load("dev")
+    assert len({i["id"] for i in items}) == len(items)
+    assert all((i["type"] == "unanswerable") != i["answerable"] for i in items)

@@ -44,6 +44,17 @@ curl -G http://localhost:8001/ask --data-urlencode "q=考试缺席了怎么办"
 - 回答生成：会把检索到的原文片段发给大模型（见[决策 005](docs/decisions/005-cited-answer.md)）。
 - 不填 key 时：查询改写只用原句和术语表，`/ask` 只返回检索到的原文。
 
+## 评测
+
+设计见 [docs/eval-design.md](docs/eval-design.md)。题目只用公开文档出，用"文档 + 原文片段"判断检索是否命中。
+
+```bash
+uv run python -m evals.check dev            # 校验题目格式，确认证据片段确实在文档里
+uv run python -m evals.run_retrieval dev    # 检索指标 Hit@k / Recall@6 / MRR，按题型拆开
+```
+
+目前只有 25 题的开发集草稿（未核对），数字仅供调试。
+
 ## 测试
 
 ```bash

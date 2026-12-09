@@ -28,19 +28,28 @@ def test_retrieval_scores():
 
 
 def test_check_flags_bad_items():
-    docs = {"cl-071": ("public", normalize("the amount is €105")), "cl-112": ("private", "")}
+    docs = {"cl-071": {"access": "public", "sections": {"cl-071#a": normalize("the amount is €105")}},
+            "cl-070": {"access": "public", "sections": {"cl-070#a": normalize("le montant est de 105 €, the amount is €105")}},
+            "cl-112": {"access": "private", "sections": {"cl-112#a": "x"}},
+            "cl-030": {"access": "public", "sections": {"cl-030#a": "stage 36 semaines", "cl-030#b": "stage 22 semaines"}}}
+    base = {"split": "dev", "type": "fact", "lang": "zh", "question": "q", "answerable": True,
+            "answer_points": ["p"], "author": "a", "reviewed": False}
     items = [
-        {"id": "x1", "split": "dev", "type": "fact", "lang": "zh", "question": "q", "answerable": True,
-         "evidence": [[{"doc_id": "cl-071", "quote": "€106"}]], "answer_points": [], "author": "a", "reviewed": False},
-        {"id": "x2", "split": "dev", "type": "fact", "lang": "zh", "question": "q", "answerable": True,
-         "evidence": [[{"doc_id": "cl-112", "quote": "x"}]], "answer_points": [], "author": "a", "reviewed": False},
-        {"id": "x3", "split": "dev", "type": "unanswerable", "lang": "zh", "question": "q", "answerable": True,
-         "evidence": [], "answer_points": [], "author": "a", "reviewed": False},
+        base | {"id": "x1", "evidence": [[{"doc_id": "cl-071", "quote": "€106"}]]},
+        base | {"id": "x2", "evidence": [[{"doc_id": "cl-112", "quote": "x"}]]},
+        base | {"id": "x3", "type": "unanswerable", "evidence": []},
+        base | {"id": "x4", "evidence": [[{"doc_id": "cl-030", "quote": "stage"}]]},             # 命中两个章节
+        base | {"id": "x5", "evidence": [[{"doc_id": "cl-071", "quote": "the amount is €105"}]]},  # cl-070 也有，没列
+        base | {"id": "x6", "evidence": [[{"doc_id": "cl-071", "quote": "the amount is €105"},
+                                          {"doc_id": "cl-070", "quote": "the amount is €105"}]]},  # 列全了，通过
     ]
     errs = check(items, "dev", docs)
     assert any("x1" in e and "找不到" in e for e in errs)
     assert any("x2" in e and "不是公开文档" in e for e in errs)
     assert any("x3" in e and "不一致" in e for e in errs)
+    assert any("x4" in e and "2 个章节" in e for e in errs)
+    assert any("x5" in e and "漏列" in e and "cl-070" in e for e in errs)
+    assert not any(e.startswith("x6") for e in errs)
 
 
 def test_dev_set_is_well_formed_offline():

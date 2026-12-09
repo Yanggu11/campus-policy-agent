@@ -2,51 +2,51 @@
  "summary": {
   "conflict": {
    "hit@1": 0.0,
-   "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.25,
-   "rr": 0.25,
-   "n": 2
+   "hit@3": 0.5,
+   "hit@6": 0.5,
+   "recall@6": 0.625,
+   "rr": 0.625,
+   "n": 4
   },
   "cross_lingual": {
-   "hit@1": 1.0,
-   "hit@3": 1.0,
-   "hit@6": 1.0,
-   "recall@6": 1.0,
-   "rr": 1.0,
-   "n": 5
+   "hit@1": 0.6,
+   "hit@3": 0.8,
+   "hit@6": 0.8,
+   "recall@6": 0.8,
+   "rr": 0.683,
+   "n": 10
   },
   "fact": {
-   "hit@1": 0.625,
-   "hit@3": 0.875,
-   "hit@6": 0.875,
-   "recall@6": 0.875,
-   "rr": 0.75,
-   "n": 8
+   "hit@1": 0.75,
+   "hit@3": 0.917,
+   "hit@6": 0.917,
+   "recall@6": 0.917,
+   "rr": 0.833,
+   "n": 12
   },
   "multi_hop": {
    "hit@1": 0.0,
-   "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.5,
-   "rr": 0.5,
-   "n": 1
-  },
-  "semantic": {
-   "hit@1": 0.5,
-   "hit@3": 0.833,
-   "hit@6": 1.0,
-   "recall@6": 1.0,
-   "rr": 0.7,
+   "hit@3": 0.5,
+   "hit@6": 0.5,
+   "recall@6": 0.667,
+   "rr": 0.542,
    "n": 6
   },
+  "semantic": {
+   "hit@1": 0.615,
+   "hit@3": 0.846,
+   "hit@6": 0.923,
+   "recall@6": 0.923,
+   "rr": 0.733,
+   "n": 13
+  },
   "全部": {
-   "hit@1": 0.591,
-   "hit@3": 0.773,
-   "hit@6": 0.818,
-   "recall@6": 0.864,
-   "rr": 0.736,
-   "n": 22
+   "hit@1": 0.511,
+   "hit@3": 0.778,
+   "hit@6": 0.8,
+   "recall@6": 0.833,
+   "rr": 0.714,
+   "n": 45
   }
  },
  "rows": [
@@ -431,6 +431,411 @@
    "hit@6": 0.0,
    "recall@6": 0.0,
    "rr": 0.0
+  },
+  {
+   "id": "dev-026",
+   "type": "fact",
+   "lang": "en",
+   "question": "What are the opening hours of the International and Academic Relations Office (RIA)?",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-027",
+   "type": "fact",
+   "lang": "fr",
+   "question": "Combien de membres compte le conseil des études de Centrale Lille ?",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-028",
+   "type": "fact",
+   "lang": "en",
+   "question": "How much does internet access cost at the Léonard de Vinci residence?",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-029",
+   "type": "fact",
+   "lang": "zh",
+   "question": "IG2I 在 Lens 的地址是什么？",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-030",
+   "type": "semantic",
+   "lang": "zh",
+   "question": "国际学生去里尔的博物馆有什么优惠吗？",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-031",
+   "type": "semantic",
+   "lang": "zh",
+   "question": "最近压力很大，学校有免费的心理咨询吗？",
+   "ranks": [
+    3
+   ],
+   "ranks_top20": [
+    3
+   ],
+   "hit@1": 0.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 0.3333333333333333
+  },
+  {
+   "id": "dev-032",
+   "type": "semantic",
+   "lang": "fr",
+   "question": "Est-ce obligatoire de partir à l’étranger pendant la formation d’ingénieur ? Pour combien de temps ?",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-033",
+   "type": "semantic",
+   "lang": "en",
+   "question": "Where can I look for internship offers as a Centrale Lille student?",
+   "ranks": [
+    null
+   ],
+   "ranks_top20": [
+    11
+   ],
+   "hit@1": 0.0,
+   "hit@3": 0.0,
+   "hit@6": 0.0,
+   "recall@6": 0.0,
+   "rr": 0.0
+  },
+  {
+   "id": "dev-034",
+   "type": "semantic",
+   "lang": "en",
+   "question": "Is drinking alcohol allowed on the Centrale Lille premises?",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-035",
+   "type": "semantic",
+   "lang": "zh",
+   "question": "刚到法国一堆行政手续，学校会帮忙吗？",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-036",
+   "type": "semantic",
+   "lang": "en",
+   "question": "Will someone pick me up when I arrive in Lille for the exchange programme?",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-037",
+   "type": "cross_lingual",
+   "lang": "zh",
+   "question": "学校账号的密码在哪里改？",
+   "ranks": [
+    2
+   ],
+   "ranks_top20": [
+    2
+   ],
+   "hit@1": 0.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 0.5
+  },
+  {
+   "id": "dev-038",
+   "type": "cross_lingual",
+   "lang": "zh",
+   "question": "被骚扰了想举报，可以匿名吗？",
+   "ranks": [
+    1
+   ],
+   "ranks_top20": [
+    1
+   ],
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-039",
+   "type": "cross_lingual",
+   "lang": "en",
+   "question": "What are the eligibility requirements for the IG2I parallel admission exam?",
+   "ranks": [
+    null
+   ],
+   "ranks_top20": [
+    null
+   ],
+   "hit@1": 0.0,
+   "hit@3": 0.0,
+   "hit@6": 0.0,
+   "recall@6": 0.0,
+   "rr": 0.0
+  },
+  {
+   "id": "dev-040",
+   "type": "cross_lingual",
+   "lang": "zh",
+   "question": "Campus France 那个预注册平台能申请多少所法国学校？",
+   "ranks": [
+    null
+   ],
+   "ranks_top20": [
+    16
+   ],
+   "hit@1": 0.0,
+   "hit@3": 0.0,
+   "hit@6": 0.0,
+   "recall@6": 0.0,
+   "rr": 0.0
+  },
+  {
+   "id": "dev-041",
+   "type": "cross_lingual",
+   "lang": "zh",
+   "question": "当学生代表进学校董事会，一年要开几次会？",
+   "ranks": [
+    3
+   ],
+   "ranks_top20": [
+    3
+   ],
+   "hit@1": 0.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 0.3333333333333333
+  },
+  {
+   "id": "dev-042",
+   "type": "conflict",
+   "lang": "en",
+   "question": "How many students are there in the Lille metropolitan area?",
+   "ranks": [
+    1,
+    2
+   ],
+   "ranks_top20": [
+    1,
+    2
+   ],
+   "hit@1": 0.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-043",
+   "type": "conflict",
+   "lang": "zh",
+   "question": "中央理工有几个研究实验室？",
+   "ranks": [
+    1,
+    3
+   ],
+   "ranks_top20": [
+    1,
+    3
+   ],
+   "hit@1": 0.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-044",
+   "type": "multi_hop",
+   "lang": "fr",
+   "question": "Je suis en situation de handicap et j’ai aussi besoin d’un soutien psychologique : à qui dois-je m’adresser ?",
+   "ranks": [
+    1,
+    3
+   ],
+   "ranks_top20": [
+    1,
+    3
+   ],
+   "hit@1": 0.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-045",
+   "type": "multi_hop",
+   "lang": "zh",
+   "question": "我是北航的，想申请中央理工全英文授课的硕士双学位：提名截止是哪天？要什么英语成绩？",
+   "ranks": [
+    null,
+    null
+   ],
+   "ranks_top20": [
+    11,
+    null
+   ],
+   "hit@1": 0.0,
+   "hit@3": 0.0,
+   "hit@6": 0.0,
+   "recall@6": 0.0,
+   "rr": 0.0
+  },
+  {
+   "id": "dev-046",
+   "type": "multi_hop",
+   "lang": "en",
+   "question": "For the spring S8 exchange programme, when is the nomination deadline and when will results be announced?",
+   "ranks": [
+    2,
+    2
+   ],
+   "ranks_top20": [
+    2,
+    2
+   ],
+   "hit@1": 0.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 0.5
+  },
+  {
+   "id": "dev-047",
+   "type": "multi_hop",
+   "lang": "fr",
+   "question": "Je suis en double diplôme à l’École Centrale de Lille : qui m’accompagne sur le plan pédagogique, et y a-t-il un soutien en mathématiques ?",
+   "ranks": [
+    3,
+    1
+   ],
+   "ranks_top20": [
+    3,
+    1
+   ],
+   "hit@1": 0.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
+  },
+  {
+   "id": "dev-048",
+   "type": "multi_hop",
+   "lang": "zh",
+   "question": "想在校外租房：学校合作的找房平台是哪个？没有法国担保人怎么办？",
+   "ranks": [
+    4,
+    null
+   ],
+   "ranks_top20": [
+    3,
+    null
+   ],
+   "hit@1": 0.0,
+   "hit@3": 0.0,
+   "hit@6": 0.0,
+   "recall@6": 0.5,
+   "rr": 0.25
   }
  ]
 }

@@ -53,7 +53,7 @@ uv run python -m evals.check dev            # 校验题目格式，确认证据�
 uv run python -m evals.run_retrieval dev    # 检索指标 Hit@k / Recall@6 / MRR，按题型拆开
 ```
 
-目前只有 25 题的开发集草稿（未核对），数字仅供调试。
+目前有 25 题开发集（已核对），开发集数字只用来调系统，不对外报告。
 
 ## 测试
 

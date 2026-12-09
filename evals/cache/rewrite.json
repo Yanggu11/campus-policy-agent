@@ -152,5 +152,26 @@
    "accommodation housing"
   ],
   "source": "glossary"
+ },
+ "Léonard de Vinci 宿舍可以养猫吗？": {
+  "variants": [
+   "logement résidence CROUS",
+   "accommodation housing"
+  ],
+  "source": "glossary"
+ },
+ "里尔哪家火锅最好吃？": {
+  "variants": [
+   "meilleur restaurant de fondue chinoise (hot pot) à Lille",
+   "best hot pot restaurant in Lille"
+  ],
+  "source": "llm"
+ },
+ "Est-ce que l’école rembourse les billets d’avion des étudiants internationaux ?": {
+  "variants": [
+   "remboursement billets d’avion étudiants internationaux",
+   "reimbursement airline tickets international students"
+  ],
+  "source": "llm"
  }
 }

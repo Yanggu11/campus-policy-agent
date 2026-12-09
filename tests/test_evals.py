@@ -57,3 +57,40 @@ def test_dev_set_is_well_formed_offline():
     items = load("dev")
     assert len({i["id"] for i in items}) == len(items)
     assert all((i["type"] == "unanswerable") != i["answerable"] for i in items)
+
+
+# ---------- 回答评判（evals/run_answer.py）----------
+
+from evals.run_answer import evidence_cited, judge_prompt, score_item, summarize  # noqa: E402
+
+ITEM = {"id": "a", "answerable": True, "answer_points": ["105 欧元", "2025/26 学年"],
+        "evidence": [[{"doc_id": "cl-071", "quote": "the amount is €105"}]]}
+UNANS = {"id": "u", "answerable": False, "answer_points": [], "evidence": []}
+SRC = [{"n": 1, "doc_id": "cl-071", "citation": "[cl-071 · Tuition fees]", "text": "[CVEC] For 2025/2026, the amount is €105."}]
+
+
+def test_evidence_cited_needs_doc_and_quote():
+    assert evidence_cited(ITEM["evidence"], SRC) == 1.0
+    assert evidence_cited(ITEM["evidence"], [{"n": 1, "doc_id": "cl-070", "text": SRC[0]["text"]}]) == 0.0
+
+
+def test_score_item_counts_supported_and_uncited_claims():
+    judge = {"claims": [{"citations": [1], "supported": True}, {"citations": [1], "supported": False},
+                        {"citations": [], "supported": None}],
+             "points": [{"covered": True}, {"covered": False}]}
+    s = score_item(ITEM, {"found": True, "sources": SRC, "judge": judge})
+    assert (s["claims"], s["supported"], s["uncited"], s["points"]) == (2, 1, 1, 0.5)
+
+
+def test_false_refusal_scores_zero_and_summary_rates():
+    s_ref = score_item(ITEM, {"found": False, "sources": [], "judge": None})
+    s_unans = score_item(UNANS, {"found": False, "sources": []})
+    assert s_ref["refused"] and s_ref["points"] == 0
+    summ = summarize([ITEM, UNANS], {"a": s_ref, "u": s_unans}, [1.0, 3.0])
+    assert summ["refusal_rate"] == 1.0 and summ["false_refusal_rate"] == 1.0 and summ["citation_precision"] is None
+
+
+def test_judge_prompt_lists_sources_and_points():
+    p = judge_prompt("CVEC 多少钱", "105 欧元 [1]。", SRC, ITEM["answer_points"])
+    # 评判要看到出处（文档标题），和生成时一致
+    assert "[1] 出处：[cl-071 · Tuition fees]\n[CVEC]" in p and "- 105 欧元" in p

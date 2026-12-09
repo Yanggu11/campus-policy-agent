@@ -1,0 +1,2657 @@
+{
+ "summary": {
+  "n_answerable": 22,
+  "n_unanswerable": 3,
+  "refusal_rate": 1.0,
+  "false_refusal_rate": 0.09090909090909091,
+  "evidence_cited": 0.95,
+  "citation_precision": 0.9795918367346939,
+  "uncited_claim_rate": 0.0392156862745098,
+  "point_coverage": 0.8409090909090909,
+  "latency_p50": 3.51,
+  "latency_p95": 7.09
+ },
+ "scores": {
+  "dev-001": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 7,
+   "supported": 6,
+   "uncited": 0,
+   "all_claims": 7,
+   "points": 1.0
+  },
+  "dev-002": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 2,
+   "supported": 2,
+   "uncited": 0,
+   "all_claims": 2,
+   "points": 1.0
+  },
+  "dev-003": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 1,
+   "supported": 1,
+   "uncited": 0,
+   "all_claims": 1,
+   "points": 1.0
+  },
+  "dev-004": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 2,
+   "supported": 2,
+   "uncited": 0,
+   "all_claims": 2,
+   "points": 1.0
+  },
+  "dev-005": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 5,
+   "supported": 5,
+   "uncited": 1,
+   "all_claims": 6,
+   "points": 1.0
+  },
+  "dev-006": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 8,
+   "supported": 8,
+   "uncited": 0,
+   "all_claims": 8,
+   "points": 1.0
+  },
+  "dev-007": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 2,
+   "supported": 2,
+   "uncited": 0,
+   "all_claims": 2,
+   "points": 1.0
+  },
+  "dev-008": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 11,
+   "supported": 11,
+   "uncited": 0,
+   "all_claims": 11,
+   "points": 0.5
+  },
+  "dev-009": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 3,
+   "supported": 3,
+   "uncited": 0,
+   "all_claims": 3,
+   "points": 1.0
+  },
+  "dev-010": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 7,
+   "supported": 7,
+   "uncited": 0,
+   "all_claims": 7,
+   "points": 1.0
+  },
+  "dev-011": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 4,
+   "supported": 3,
+   "uncited": 1,
+   "all_claims": 5,
+   "points": 1.0
+  },
+  "dev-012": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 8,
+   "supported": 8,
+   "uncited": 0,
+   "all_claims": 8,
+   "points": 1.0
+  },
+  "dev-013": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 4,
+   "supported": 4,
+   "uncited": 0,
+   "all_claims": 4,
+   "points": 1.0
+  },
+  "dev-014": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 6,
+   "supported": 6,
+   "uncited": 1,
+   "all_claims": 7,
+   "points": 1.0
+  },
+  "dev-015": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 1,
+   "supported": 1,
+   "uncited": 0,
+   "all_claims": 1,
+   "points": 1.0
+  },
+  "dev-016": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 3,
+   "supported": 3,
+   "uncited": 0,
+   "all_claims": 3,
+   "points": 1.0
+  },
+  "dev-017": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 5,
+   "supported": 5,
+   "uncited": 0,
+   "all_claims": 5,
+   "points": 1.0
+  },
+  "dev-018": {
+   "refused": false,
+   "evidence_cited": 1.0,
+   "claims": 8,
+   "supported": 8,
+   "uncited": 1,
+   "all_claims": 9,
+   "points": 1.0
+  },
+  "dev-019": {
+   "refused": false,
+   "evidence_cited": 0.5,
+   "claims": 3,
+   "supported": 3,
+   "uncited": 0,
+   "all_claims": 3,
+   "points": 0.5
+  },
+  "dev-020": {
+   "refused": true,
+   "evidence_cited": 0.0,
+   "points": 0.0,
+   "claims": 0,
+   "supported": 0,
+   "uncited": 0
+  },
+  "dev-021": {
+   "refused": false,
+   "evidence_cited": 0.5,
+   "claims": 8,
+   "supported": 8,
+   "uncited": 0,
+   "all_claims": 8,
+   "points": 0.5
+  },
+  "dev-022": {
+   "refused": true,
+   "evidence_cited": 0.0,
+   "points": 0.0,
+   "claims": 0,
+   "supported": 0,
+   "uncited": 0
+  },
+  "dev-023": {
+   "refused": true
+  },
+  "dev-024": {
+   "refused": true
+  },
+  "dev-025": {
+   "refused": true
+  }
+ },
+ "rows": {
+  "dev-001": {
+   "question": "CVEC 要交多少钱？",
+   "answer": "2025/2026 学年的 CVEC 金额为 105 欧元 [1]。\n\n- CVEC（Contribution Vie Étudiante et de Campus）是强制性缴纳的费用，由 CROUS 收取；根据个人情况，可能需要缴纳或可以豁免 [1]。\n- 注册要生效，必须先向 CROUS 取得 CVEC 的缴费证明或豁免证明，这一手续在线办理 [2][3]。\n- 资料 [2] 没有写出具体金额，只说明这是大多数学生每年都要缴纳的强制性费用（交换生除外）[2]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-071 · Academic affairs · CVEC (Student and Campus Life Contribution)]",
+     "doc_id": "cl-071",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/en/scolarite-2/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-070 · Scolarité · La CVEC]"
+     ],
+     "text": "[CVEC (Student and Campus Life Contribution)] The CVEC is a mandatory contribution collected by CROUS . For the 2025/2026 academic year, the amount is €105. Depending on your situation, you may either be required to pay it or be exempt. Find out more here ."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Completing your administrative registration What is the CVEC? · p.10 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Preparing your arrival › Completing your administrative registration What is the CVEC?] The Contribution Vie Étudiante et de Campus (CVEC) Before you arrive, Centrale Lille's education department will is a compulsory contribution that most students send you a link with the procedure to follow to finalise your have to pay every year. It is used to fund health and administrative registration and a guide to help you through prevention initiatives, as well as sporting, cultural and artistic activities... the process. To enrol, you must first obtain a certificate of For your registration to be considered valid, you will need payment or exemption from the CVEC from the CROUS. This is done online and is compulsory for all to provide all the documents requested and pay any fees. students (except exchange students). … students (except exchange students). If the Master's programme to which you have been accepted is a co-accredited programme, you can pay your registration https://cvec.etudiant.gouv.fr/?_locale=en fees in 3 instalments. rof ediug emocleW"
+    },
+    {
+     "n": 3,
+     "citation": "[cl-071 · Academic affairs · Administrative registration]",
+     "doc_id": "cl-071",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/en/scolarite-2/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-070 · Scolarité · L'inscription administrative]"
+     ],
+     "text": "[Administrative registration] The application is available via the ENT / My Applications section. Administrative registration is mandatory, personal, and must be completed annually . It is considered valid once: registration fees have been paid all required documents have been submitted the CVEC contribution has been settled If you wish to apply for a fee exemption, details of the procedure are provided in the student newsletter."
+    }
+   ],
+   "retrieved": [
+    "[cl-071 · Academic affairs · CVEC (Student and Campus Life Contribution)]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Completing your administrative registration What is the CVEC? · p.10 · 2026-27]",
+    "[cl-071 · Academic affairs · Administrative registration]",
+    "[cl-003 · S8 programme presentation (ENG) · The exchange programme › ECTS 2 · p.3 · 2026]",
+    "[cl-004 · S9 programme presentation (ENG) · The exchange programme › ECTS · p.4 · 2026]",
+    "[cl-002 · Fact Sheet 2026-27 · Transportation: · p.4 · 2026-27]"
+   ],
+   "latency": {
+    "retrieve": 3.11,
+    "generate": 1.83
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "2025/2026 学年的 CVEC 金额为 105 欧元。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]明确写道，2025/2026 学年的金额为 105 欧元。"
+     },
+     {
+      "text": "CVEC 的全称是 Contribution Vie Étudiante et de Campus。",
+      "citations": [
+       1
+      ],
+      "supported": false,
+      "reason": "原文[1]只给出英文全称 Student and Campus Life Contribution，法语全称出现在原文[2]，而句中只引用了[1]。"
+     },
+     {
+      "text": "CVEC 是强制性缴纳的费用，由 CROUS 收取。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]明确写到，CVEC 是由 CROUS 收取的强制性费用。"
+     },
+     {
+      "text": "根据个人情况，学生可能需要缴纳 CVEC，也可能获得豁免。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]明确写到，根据个人情况，可能需要缴纳或可以豁免。"
+     },
+     {
+      "text": "注册要生效，必须先向 CROUS 取得 CVEC 的缴费证明或豁免证明。",
+      "citations": [
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "原文[2]明确写到，注册前须先取得 CROUS 出具的缴费或豁免证明；原文[3]也把结清 CVEC 列为注册生效的条件。"
+     },
+     {
+      "text": "这一手续在线办理。",
+      "citations": [
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "原文[2]明确写到，这一手续在网上完成。"
+     },
+     {
+      "text": "资料[2]没有写出具体金额，只说明这是大多数学生每年都要缴纳的强制性费用（交换生除外）。",
+      "citations": [
+       2
+      ],
+      "supported": true,
+      "reason": "原文[2]确实未出现金额，并说明这是大多数学生每年须缴的强制性费用，交换生除外。"
+     }
+    ],
+    "points": [
+     {
+      "point": "2025/26 学年为 105 欧元（回答要说明这是哪个学年的金额）",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-002": {
+   "question": "What login format do I use to connect to Eduroam?",
+   "answer": "Use the format username@centralelille.fr with your usual password [1]. The automated configuration form also requests login@centralelille.fr [2].",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-081 · Digital tools · Wi-Fi]",
+     "doc_id": "cl-081",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/en/outils-numeriques-2/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-080 · Outils numériques · Le wifi]"
+     ],
+     "text": "[Wi-Fi] ​🛜 To connect to the Eduroam network , use the following format: username@centralelille.fr along with your usual password. For more information, go to ENT / I need / Consult a user guide ."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › How do I configure access to the Eduroam network? · p.16 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Settling in France › How do I configure access to the Eduroam network?] To help you configure your equipment, an automated configuration tool has been set up: https://cat.eduroam.org When entering the login, the form requested is login@centralelille.fr Instructions are also available on the ENT to help you connect on your smartphone, PC or Mac. rof ediug emocleW"
+    }
+   ],
+   "retrieved": [
+    "[cl-081 · Digital tools · Wi-Fi]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › How do I configure access to the Eduroam network? · p.16 · 2026-27]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › The Wi-Fi network · p.16 · 2026-27]",
+    "[cl-095 · Notice SafeQ (impression) · ERREURS FRÉQUENTES · p.2]",
+    "[cl-080 · Outils numériques · Les identifiant et mot de passe]",
+    "[cl-071 · Academic affairs · Webaurion Application]"
+   ],
+   "latency": {
+    "retrieve": 1.15,
+    "generate": 2.07
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "Use the format username@centralelille.fr with your usual password.",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]明确说明连接Eduroam时使用username@centralelille.fr格式及常用密码。"
+     },
+     {
+      "text": "The automated configuration form also requests login@centralelille.fr.",
+      "citations": [
+       2
+      ],
+      "supported": true,
+      "reason": "原文[2]说明自动配置工具的表单要求填写login@centralelille.fr。"
+     }
+    ],
+    "points": [
+     {
+      "point": "用户名格式：学校账号@centralelille.fr",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-003": {
+   "question": "G1 秋季学期哪天开始上课？",
+   "answer": "G1 秋季学期于 2026 年 9 月 7 日开始上课 [1]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-001 · Academic Calendar Important Dates 2026-27 · G1 / Year 1 · p.1 · 2026-27 v0]",
+     "doc_id": "cl-001",
+     "source_url": "https://centralelille.fr/wp-content/uploads/Academic-Calendar-Important-Dates_Centrale-Lille_2026-27_v0.pdf",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[G1 / Year 1] Semestre d’automne / Autumn Semester • Début des cours / Classes start: 07/09/2026 • Fin des cours / Classes end: 13/01/2027 • Contrôles bloqués tronc commun / Core curriculum fixed exams: 14 & 15/01/2027 • Stage découverte de l’entreprise / Job shadowing internship: 18/01-12/02/2027 Semestre de printemps / Spring Semester • Début des cours / Classes start: 15/02/2027 • Fin des cours / Classes end: 25/06/2027"
+    }
+   ],
+   "retrieved": [
+    "[cl-001 · Academic Calendar Important Dates 2026-27 · G2 / Year 2 · p.1 · 2026-27 v0]",
+    "[cl-001 · Academic Calendar Important Dates 2026-27 · G1 / Year 1 · p.1 · 2026-27 v0]",
+    "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · Double Degree: Year 1 & Year 2 Track › September Autumn Semester February Spring Semester July Summer · p.8 · 2025-26 v0]",
+    "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · Double Degree: Year 1 & Year 2 Track › September Autumn Semester February Spring Semester July Summer · p.7 · 2025-26 v0]",
+    "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › September February April July Autumn Semester Spring Semester Summer · p.5 · 2026-27 v0]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Academic integration › Academic calendar · p.36 · 2026-27]"
+   ],
+   "latency": {
+    "retrieve": 0.19,
+    "generate": 1.65
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "G1 秋季学期于 2026 年 9 月 7 日开始上课。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文明确列出 G1 / Year 1 秋季学期 Classes start: 07/09/2026，即 2026 年 9 月 7 日开始上课。"
+     }
+    ],
+    "points": [
+     {
+      "point": "2026-09-07",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-004": {
+   "question": "G1 的核心课程统考是哪两天？",
+   "answer": "G1 核心课程统考（Contrôles bloqués tronc commun）在 2027 年 1 月 14 日和 15 日两天进行 [1]。这一安排来自 2026-27 学年校历的 G1/一年级资料 [1]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-001 · Academic Calendar Important Dates 2026-27 · G1 / Year 1 · p.1 · 2026-27 v0]",
+     "doc_id": "cl-001",
+     "source_url": "https://centralelille.fr/wp-content/uploads/Academic-Calendar-Important-Dates_Centrale-Lille_2026-27_v0.pdf",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[G1 / Year 1] Semestre d’automne / Autumn Semester • Début des cours / Classes start: 07/09/2026 • Fin des cours / Classes end: 13/01/2027 • Contrôles bloqués tronc commun / Core curriculum fixed exams: 14 & 15/01/2027 • Stage découverte de l’entreprise / Job shadowing internship: 18/01-12/02/2027 Semestre de printemps / Spring Semester • Début des cours / Classes start: 15/02/2027 • Fin des cours / Classes end: 25/06/2027"
+    }
+   ],
+   "retrieved": [
+    "[cl-001 · Academic Calendar Important Dates 2026-27 · G1 / Year 1 · p.1 · 2026-27 v0]",
+    "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · Double Degree: Year 1 & Year 2 Track › September Autumn Semester February Spring Semester July Summer · p.8 · 2025-26 v0]",
+    "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · Double Degree: Year 1 & Year 2 Track › September Autumn Semester February Spring Semester July Summer · p.7 · 2025-26 v0]",
+    "[cl-001 · Academic Calendar Important Dates 2026-27 · G2 / Year 2 · p.1 · 2026-27 v0]",
+    "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › September February April July Autumn Semester Spring Semester Summer · p.5 · 2026-27 v0]",
+    "[cl-044 · EC-Lille International Exchange Programmes 2026-27 · International Exchange Programmes (non degree) › September February April July Autumn Semester Spring Semester Summer · p.5 · 2026-27 v0]"
+   ],
+   "latency": {
+    "retrieve": 0.24,
+    "generate": 0.93
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "G1 核心课程统考（Contrôles bloqués tronc commun）在 2027 年 1 月 14 日和 15 日两天进行。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文明确列出 Contrôles bloqués tronc commun / Core curriculum fixed exams: 14 & 15/01/2027。"
+     },
+     {
+      "text": "这一安排来自 2026-27 学年校历的 G1/一年级资料。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "引文出处标明为 Academic Calendar Important Dates 2026-27，且标注 G1 / Year 1。"
+     }
+    ],
+    "points": [
+     {
+      "point": "2027-01-14 和 15 日",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-005": {
+   "question": "Combien de semaines de stage faut-il faire pendant le cursus ingénieur ?",
+   "answer": "Le nombre dépend du cursus. À l’École Centrale de Lille, le cursus prévoit au moins 36 semaines de stages: 4 semaines en 1re année, 10 semaines en fin de 2e année et un stage de fin d’études d’au moins 22 semaines [1]. Pour l’IG2I, le stage d’assistant ingénieur dure de 18 à 22 semaines [2]. Pour l’ITEEM, le stage international dure au minimum 35 semaines [3]. Pour l’ENSCL, le stage industriel dure au minimum 16 semaines [4][5]. Ces durées concernent des parcours différents: elles ne doivent pas être additionnées sans vérifier le programme concerné [2][1][3][4][5].",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-030 · Les stages · 9 mois de stage en entreprise !]",
+     "doc_id": "cl-030",
+     "source_url": "https://ecole.centralelille.fr/ingenieur-centralien/les-stages/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[9 mois de stage en entreprise !] Durant votre cursus à l’École Centrale de Lille vous serez amenés à réaliser au moins 36 semaines de stages . Ces expériences vous permettront de découvrir le fonctionnement de l’entreprise, de mettre en application et de développer des compétences techniques, de gestion de projet, de gagner en autonomie, en responsabilité et en leadership et ainsi progressivement de passer de la posture d’étudiant à celle de professionnel. En 1ère année , votre stage de quatre semaines a pour objectif d’observer, de comprendre et de questionner l’organisation dans laquelle vous vous trouvez. En fin de deuxième année , un stage de 10 semaines vous permettra d’entrer progressivement en relation avec le monde de l’entreprise et y connaitre les enjeux liés à votre futur titre. … En fin de deuxième année , un stage de 10 semaines vous permettra d’entrer progressivement en relation avec le monde de l’entreprise et y connaitre les enjeux liés à votre futur titre. En fin de cursus , vous effectuez un stage de fin d’études d’une durée minimum de vingt-deux semaines , véritable tremplin pour votre entrée sur le marché du travail. La rémunération du stagiaire est calculée selon la durée du stage et le taux horaire légal. Cliquer ici pour plus d’informations ."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-043 · IG2I Double Degree Curriculum 2025-26 · Overview of the Double Degree Curriculum › Assistant Engineer Internship (30 ECTS) With a minimum duration of 18 to 22 weeks, the aim of this internship is to conduct a mission pertaining to system · p.8 · 2025-26 v0]",
+     "doc_id": "cl-043",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/3JkEmSi8Se2AQZ9/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Overview of the Double Degree Curriculum › Assistant Engineer Internship (30 ECTS) With a minimum duration of 18 to 22 weeks, the aim of this internship is to conduct a mission pertaining to system] design, technical studies and testing, documentation,"
+    },
+    {
+     "n": 3,
+     "citation": "[cl-042 · ITEEM Double Degree Curriculum · Overview of the Double Degree Curriculum › Professional Development and Experiential Learning (30 ECTS) · p.10 · v0]",
+     "doc_id": "cl-042",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/Q8F2Xm4Pd22F579/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Overview of the Double Degree Curriculum › Professional Development and Experiential Learning (30 ECTS)] ▪ International Internship (ST4, 30 ECTS): o 35 weeks minimum between mid-May of the previous academic year and the end of January 10 o Paid internship in a company o Fully integrated in a department or a team o With some level of responsibility within the team o Related to a technological question Student development objectives: o Intercultural discovery through an immersion in a foreign country in a professional capacity o Development of the student’s autonomy (financial planning, geographical distance, new language environment)"
+    },
+    {
+     "n": 4,
+     "citation": "[cl-041 · ENSCL Double Degree 2026-27 · Double Degree: Year 2 & Year 3 Track › Professional Immersion Activities (14 ECTS) · p.18 · 2026-27 v0]",
+     "doc_id": "cl-041",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/aATFxGK2C8fbgYF/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Double Degree: Year 2 & Year 3 Track › Professional Immersion Activities (14 ECTS)] materials or compounds with functional aim » ▪ Industrial Internship (in a position of responsibility, min. 16 weeks)"
+    },
+    {
+     "n": 5,
+     "citation": "[cl-041 · ENSCL Double Degree 2026-27 · Double Degree: Year 1 & Year 2 Track › Professional Immersion Activities (14 ECTS) · p.11 · 2026-27 v0]",
+     "doc_id": "cl-041",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/aATFxGK2C8fbgYF/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Double Degree: Year 1 & Year 2 Track › Professional Immersion Activities (14 ECTS)] materials or compounds with functional aim » ▪ Industrial Internship (in a position of responsibility, min. 16 weeks)"
+    }
+   ],
+   "retrieved": [
+    "[cl-043 · IG2I Double Degree Curriculum 2025-26 · Overview of the Double Degree Curriculum › Assistant Engineer Internship (30 ECTS) With a minimum duration of 18 to 22 weeks, the aim of this internship is to conduct a mission pertaining to system · p.8 · 2025-26 v0]",
+    "[cl-030 · Les stages · 9 mois de stage en entreprise !]",
+    "[cl-042 · ITEEM Double Degree Curriculum · Overview of the Double Degree Curriculum › Professional Development and Experiential Learning (30 ECTS) · p.10 · v0]",
+    "[cl-043 · IG2I Double Degree Curriculum 2025-26 · Overview of the Double Degree Curriculum › Industrial Engineering 6 (5 ECTS) in France. It comprises: · p.7 · 2025-26 v0]",
+    "[cl-041 · ENSCL Double Degree 2026-27 · Double Degree: Year 2 & Year 3 Track › Professional Immersion Activities (14 ECTS) · p.18 · 2026-27 v0]",
+    "[cl-041 · ENSCL Double Degree 2026-27 · Double Degree: Year 1 & Year 2 Track › Professional Immersion Activities (14 ECTS) · p.11 · 2026-27 v0]"
+   ],
+   "latency": {
+    "retrieve": 0.17,
+    "generate": 4.49
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "Le nombre dépend du cursus.",
+      "citations": [],
+      "supported": null,
+      "reason": "Aucune citation n’est fournie pour cette affirmation générale."
+     },
+     {
+      "text": "À l’École Centrale de Lille, le cursus prévoit au moins 36 semaines de stages : 4 semaines en 1re année, 10 semaines en fin de 2e année et un stage de fin d’études d’au moins 22 semaines.",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "La source [1] indique au moins 36 semaines de stages et détaille 4 semaines en 1re année, 10 semaines en fin de 2e année et un stage final d’au moins 22 semaines."
+     },
+     {
+      "text": "Pour l’IG2I, le stage d’assistant ingénieur dure de 18 à 22 semaines.",
+      "citations": [
+       2
+      ],
+      "supported": true,
+      "reason": "La source [2] mentionne l’Assistant Engineer Internship avec une durée de 18 à 22 semaines."
+     },
+     {
+      "text": "Pour l’ITEEM, le stage international dure au minimum 35 semaines.",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "La source [3] indique 35 weeks minimum pour l’International Internship."
+     },
+     {
+      "text": "Pour l’ENSCL, le stage industriel dure au minimum 16 semaines.",
+      "citations": [
+       4,
+       5
+      ],
+      "supported": true,
+      "reason": "Les sources [4] et [5] indiquent toutes deux un Industrial Internship d’au moins 16 semaines."
+     },
+     {
+      "text": "Ces durées concernent des parcours différents.",
+      "citations": [
+       2,
+       1,
+       3,
+       4,
+       5
+      ],
+      "supported": true,
+      "reason": "Les passages cités proviennent de programmes distincts (Centrale Lille, IG2I, ITEEM, ENSCL), donc les durées relèvent de parcours différents."
+     }
+    ],
+    "points": [
+     {
+      "point": "École Centrale de Lille 工程师培养期间至少 36 周实习（约 9 个月）",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-006": {
+   "question": "在里尔读书每个月生活费大概要多少？",
+   "answer": "里尔学生生活费大致每月650–900欧元 [1][2]；按最低支出合计约640–950欧元 [1]。住宿250–480欧元 [1][2]，另一资料写250–500欧元 [3]；大学食堂午晚餐180欧元 [1] 或200欧元 [2]；交通月票32欧元 [1][2]；学生生活170–230欧元 [1][2]。以上为参考，最终取决于个人消费习惯 [1][2]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › Cost of living · p.20 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Settling in France › Cost of living] The cost of living for students in Lille can vary between 650 and 900 euros. The minimum monthly expenses to be taken into account are as follows: These amounts are given as a guide, as the final budget depends on each person's consumption habits and li- Monthly expenditure festyle. A sufficiently large budget should be set aside Accommodation in university halls of t s o m e o n o s t u h r l e y. … A sufficiently large budget should be set aside Accommodation in university halls of t s o m e o n o s t u h r l e y. that the studies go residence* 250 to 480 euros Meals at the university restaurant CROUS (lunch + dinner) 180 euros Lille transport passes (metro, tram and bus) 32 euros Expenditure on student life 170 to 230 euros Total = 640 to 950 euros * w T h h e e t h a e m r o y u o n u t r d e e ce p i e v n e d a s n o y n h t o h u e s t in yp g e -r e o l f a t a e c d c o s m oc m ia o l d b a e t n io e n fi t c s h ( o A s P e L n ) and"
+    },
+    {
+     "n": 2,
+     "citation": "[cl-021 · Financer sa mobilité (entrant) · Financer sa mobilité › Coût de la vie]",
+     "doc_id": "cl-021",
+     "source_url": "https://centralelille.fr/international/venir-etudier-a-centrale-lille/financer-sa-mobilite/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-020 · Financing your mobility (incoming) · Financing your mobility › Cost of living]"
+     ],
+     "text": "[Financer sa mobilité › Coût de la vie] Le coût de la vie étudiante à Lille peut osciller entre 650 et 900 euros. Les dépenses mensuelles minimales à prendre en compte sont les suivantes : Dépenses Montant mensuel Hébergement en résidence universitaire* 250 – 480 euros Repas pris au restaurant universitaire du CROUS (midi + soir) 200 euros Abonnement de transport à Lille (métro, tramway et bus) 32 euros Dépenses liées à la vie étudiante 170 – 230 euros * Le montant dépend du type d’hébergement choisi et du bénéfice éventuel des prestations sociales liées au logement (APL) Ces montants sont donnés à titre indicatifs, le budget final dépendant du mode de consommation et des habitudes de vie de chacun. Il convient de prévoir un budget suffisamment large pour que les études se déroulent sereinement."
+    },
+    {
+     "n": 3,
+     "citation": "[cl-002 · Fact Sheet 2026-27 · CREDIT SYSTEM · p.3 · 2026-27]",
+     "doc_id": "cl-002",
+     "source_url": "https://centralelille.fr/wp-content/uploads/Centrale-Lille-Fact-Sheet-2026-27_Sept-2026.pdf",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[CREDIT SYSTEM] Please refer to Centralelille.fr/en/formations/masters More information : https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/candidater/ French language preparation Cost of living at Lille Students are strongly encouraged to undertake a French Accommodation: between €250 and €500 per month Language course in their home country or in France before (depending on the type of housing solution) the start of their mobility period."
+    }
+   ],
+   "retrieved": [
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › Cost of living · p.20 · 2026-27]",
+    "[cl-021 · Financer sa mobilité (entrant) · Financer sa mobilité › Coût de la vie]",
+    "[cl-002 · Fact Sheet 2026-27 · CREDIT SYSTEM · p.3 · 2026-27]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › Good to know · p.20 · 2026-27]",
+    "[cl-002 · Fact Sheet 2026-27 · Food: · p.4 · 2026-27]",
+    "[cl-018 · Life on campus · Life on campus › The L e onard o de Vinci Residence]"
+   ],
+   "latency": {
+    "retrieve": 1.18,
+    "generate": 2.42
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "里尔学生生活费大致每月650–900欧元",
+      "citations": [
+       1,
+       2
+      ],
+      "supported": true,
+      "reason": "原文[1][2]均写明里尔学生生活成本可在650至900欧元之间。"
+     },
+     {
+      "text": "按最低支出合计约640–950欧元",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]列出最低月度支出合计为640至950欧元。"
+     },
+     {
+      "text": "住宿250–480欧元",
+      "citations": [
+       1,
+       2
+      ],
+      "supported": true,
+      "reason": "原文[1][2]的住宿项（大学宿舍）均为250至480欧元。"
+     },
+     {
+      "text": "另一资料写住宿250–500欧元",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "原文[3]写明住宿每月在250至500欧元之间。"
+     },
+     {
+      "text": "大学食堂午晚餐为180欧元或200欧元",
+      "citations": [
+       1,
+       2
+      ],
+      "supported": true,
+      "reason": "原文[1]写大学食堂午晚餐180欧元，原文[2]写200欧元，回答并列二者。"
+     },
+     {
+      "text": "交通月票32欧元",
+      "citations": [
+       1,
+       2
+      ],
+      "supported": true,
+      "reason": "原文[1][2]均写明里尔交通月票为32欧元。"
+     },
+     {
+      "text": "学生生活170–230欧元",
+      "citations": [
+       1,
+       2
+      ],
+      "supported": true,
+      "reason": "原文[1][2]均写明学生生活支出为170至230欧元。"
+     },
+     {
+      "text": "最终预算取决于个人消费习惯",
+      "citations": [
+       1,
+       2
+      ],
+      "supported": true,
+      "reason": "原文[1][2]均说明最终预算取决于各人的消费方式和习惯。"
+     }
+    ],
+    "points": [
+     {
+      "point": "每月约 650–900 欧元",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-007": {
+   "question": "In the English-taught exchange semester at École Centrale de Lille, how many ECTS are discipline electives?",
+   "answer": "In the English-taught exchange semester, discipline electives are 24 ECTS [1][2]. The semester totals 30 ECTS [1][2][3].",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.7 · 2026-27 v0]",
+     "doc_id": "cl-048",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/Z5wZBtEXtTkYBDA/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[English-taught Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS)] Discipline Electives (24 ECTS) Common Core Courses (1 ECTS) ▪ 6 electives to choose in any department ▪ French Language Classes (FLE, 1 ECTS) o CMA (Chemistry and Materials) 7 o EEA (Electronics, Electrotechnics, Automatics) Other components (5 ECTS) o ESO (Enterprise and Society) ▪ Research Immersion Project (IRE, 5 ECTS) o MIN (Mathematics and Computer Science) o MSO (Mechanisms & Structures) NB : select 1 course per block (A1, A2, A3, B1, B2, B3). See next slide for the list of English-Taught electives offered in Spring."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-044 · EC-Lille International Exchange Programmes 2026-27 · International Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.22 · 2026-27 v0]",
+     "doc_id": "cl-044",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/X2fQK75mDYoM8FK/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[International Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS)] Discipline Electives (24 ECTS) Common Core Courses (1 ECTS) ▪ 6 electives to choose in any department ▪ French Language Classes (FLE, 1 ECTS) o CMA (Chemistry and Materials) 22 o EEA (Electronics, Electrotechnics, Automatics) Other components (5 ECTS) o ESO (Enterprise and Society) ▪ Research Immersion Project (IRE, 5 ECTS) o MIN (Mathematics and Computer Science) o MSO (Mechanisms & Structures) NB : select 1 course per block (A1, A2, A3, B1, B2, B3). See next slide for the list of English-Taught electives offered in Spring."
+    },
+    {
+     "n": 3,
+     "citation": "[cl-045 · ENSCL International Exchange Programmes 2026-27 · International Exchange Programmes (non ) degree › ▪ English-taught Exchange programmes · p.3 · 2026-27 v0]",
+     "doc_id": "cl-045",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/S7rBxGDRTNyLiWX/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[International Exchange Programmes (non ) degree › ▪ English-taught Exchange programmes] 30 ECTS per semester 3"
+    }
+   ],
+   "retrieved": [
+    "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.7 · 2026-27 v0]",
+    "[cl-044 · EC-Lille International Exchange Programmes 2026-27 · International Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.22 · 2026-27 v0]",
+    "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › September Autumn Semester February Spring Semester July Summer · p.10 · 2026-27 v0]",
+    "[cl-044 · EC-Lille International Exchange Programmes 2026-27 · International Exchange Programmes (non degree) › French-Taught Exchange Semester (30 ECTS) · p.18 · 2026-27 v0]",
+    "[cl-003 · S8 programme presentation (ENG) · The exchange programme › February to July · p.3 · 2026]",
+    "[cl-045 · ENSCL International Exchange Programmes 2026-27 · International Exchange Programmes (non ) degree › ▪ English-taught Exchange programmes · p.3 · 2026-27 v0]"
+   ],
+   "latency": {
+    "retrieve": 0.28,
+    "generate": 2.62
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "In the English-taught exchange semester, discipline electives are 24 ECTS.",
+      "citations": [
+       1,
+       2
+      ],
+      "supported": true,
+      "reason": "Both cited sources explicitly list Discipline Electives (24 ECTS) for the English-Taught Exchange Semester."
+     },
+     {
+      "text": "The semester totals 30 ECTS.",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "The cited sources refer to the English-Taught Exchange Semester as 30 ECTS, and source [3] states 30 ECTS per semester."
+     }
+    ],
+    "points": [
+     {
+      "point": "24 ECTS",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-008": {
+   "question": "选修课可以全部选同一个方向的吗？",
+   "answer": "不能一概而论，取决于项目。普通工程师课程：第六学期3门、第七学期6门，且必须在五个教学部门各选至少1门，所以不能全选同一方向[1]。其他项目规定不同：Semester by Research 的3门可在任意部门选，但每个 teaching block 最多1门[2]；Exchange Year 2 的6门可在任意部门选、无限制，但ESO至少1门、最多2门[3]；Double Degree 要求每个教学部门各1门，再加1门任意部门[4]；English-taught Exchange Semester 的6门可在任意部门选[5]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-032 · Électifs · Les électifs › 60 électifs disciplinaires]",
+     "doc_id": "cl-032",
+     "source_url": "https://ecole.centralelille.fr/ingenieur-centralien/la-deuxieme-annee/electifs/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Les électifs › 60 électifs disciplinaires] 60 électifs disciplinaires Au semestre six, vous suivez trois électifs disciplinaires puis six autres électifs lors du semestre sept. Afin de garder le caractère généraliste de la formation vous devez sélectionner au minimum un électif dans chacun des cinq départements d’enseignement . Au delà vous pouvez les choisir de manière libre, soit en élargissant vos domaines de compétences soit en approfondissant un domaine en particulier. L’offre des électifs est commune aux élèves de 1ère et 2ème année et certains d’entre eux sont dispensés en anglais."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › September Autumn Semester February Spring Semester July Summer · p.10 · 2026-27 v0]",
+     "doc_id": "cl-048",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/Z5wZBtEXtTkYBDA/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[English-taught Exchange Programmes (non degree) › September Autumn Semester February Spring Semester July Summer] Discipline Electives Discipline Electives Block A Block B The Semester by Research programme comprises: Research Project (15 ECTS) Other components (3 ECTS) ▪ Semester-long Research Project in one of our labs ▪ French Language and Culture Classes (FLE, 3 ECTS) (circa 300hrs), see next slide for details on labs & topics 10 Discipline Electives (12 ECTS) ▪ 3 electives to choose in any department (max. 1 elective per teaching block) o CMA (Chemistry and Materials) o EEA (Electronics, Electrotechnics, Automatics) o ESO (Enterprise and Society) o MIN (Mathematics and Computer Science) o MSO (Mechanisms & Structures)"
+    },
+    {
+     "n": 3,
+     "citation": "[cl-044 · EC-Lille International Exchange Programmes 2026-27 · International Exchange Programmes (non degree) › September Autumn Semester February Spring Semester July Summer · p.9 · 2026-27 v0]",
+     "doc_id": "cl-044",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/X2fQK75mDYoM8FK/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[International Exchange Programmes (non degree) › September Autumn Semester February Spring Semester July Summer] Year 2 Integration Electives Block A Integration Electives Block B Discipline Electives Discipline Electives (G2) Block A Block B Challenges Discipline Electives (24 ECTS) Common Core Courses (1 ECTS) ▪ 6 electives to choose in any department (no restriction, but ▪ English Language (ANG, 1 ECTS) minimum 1 & maximum 2 in ESO)* Or o CMA (Chemistry and Materials) ▪ French Language (FLE, 1 ECTS) o EEA (Electronics, Electrotechnics, Automatics) 9 o ESO (Enterprise and Society) Other components (5 ECTS) o MIN (Mathematics and Computer Science) ▪ Research Immersion Project (IRE, 5 ECTS) o MSO (Mechanisms & Structures) NB : select 1 course per block (A1, A2, A3, B1, B2, B3). See next slides for the list of electives offered in Spring."
+    },
+    {
+     "n": 4,
+     "citation": "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · Double Degree: Year 1 & Year 2 Track › Discipline Electives Block A & Block B (24 ECTS) Common Core Courses (2 ECTS) ▪ 6 electives to choose (1 in each of the following Teaching ▪ English Language (ANG, 1 ECTS) · p.8 · 2025-26 v0]",
+     "doc_id": "cl-040",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/o8NwoYcRrKenQA6/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Double Degree: Year 1 & Year 2 Track › Discipline Electives Block A & Block B (24 ECTS) Common Core Courses (2 ECTS) ▪ 6 electives to choose (1 in each of the following Teaching ▪ English Language (ANG, 1 ECTS)] Departments + 1 elective in any department) ▪ French Language or 2nd MFL for native speakers (1 ECTS) o CMA (Chemistry and Materials) o EEA (Electronics, Electrotechnics, Automatics)"
+    },
+    {
+     "n": 5,
+     "citation": "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.7 · 2026-27 v0]",
+     "doc_id": "cl-048",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/Z5wZBtEXtTkYBDA/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[English-taught Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS)] Discipline Electives (24 ECTS) Common Core Courses (1 ECTS) ▪ 6 electives to choose in any department ▪ French Language Classes (FLE, 1 ECTS) o CMA (Chemistry and Materials) 7 o EEA (Electronics, Electrotechnics, Automatics) Other components (5 ECTS) o ESO (Enterprise and Society) ▪ Research Immersion Project (IRE, 5 ECTS) o MIN (Mathematics and Computer Science) o MSO (Mechanisms & Structures) NB : select 1 course per block (A1, A2, A3, B1, B2, B3). See next slide for the list of English-Taught electives offered in Spring."
+    }
+   ],
+   "retrieved": [
+    "[cl-032 · Électifs · Les électifs › 60 électifs disciplinaires]",
+    "[cl-032 · Électifs · Les électifs]",
+    "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › September Autumn Semester February Spring Semester July Summer · p.10 · 2026-27 v0]",
+    "[cl-044 · EC-Lille International Exchange Programmes 2026-27 · International Exchange Programmes (non degree) › September Autumn Semester February Spring Semester July Summer · p.9 · 2026-27 v0]",
+    "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · Double Degree: Year 1 & Year 2 Track › Discipline Electives Block A & Block B (24 ECTS) Common Core Courses (2 ECTS) ▪ 6 electives to choose (1 in each of the following Teaching ▪ English Language (ANG, 1 ECTS) · p.8 · 2025-26 v0]",
+    "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.7 · 2026-27 v0]"
+   ],
+   "latency": {
+    "retrieve": 1.0,
+    "generate": 5.35
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "普通工程师课程第六学期有3门专业选修。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文明确第六学期有3门专业选修（trois électifs disciplinaires）。"
+     },
+     {
+      "text": "普通工程师课程第七学期有6门专业选修。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文明确第七学期另有6门专业选修（six autres électifs）。"
+     },
+     {
+      "text": "普通工程师课程必须在五个教学部门各选至少1门。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文要求在五个教学部门中每个至少选1门选修。"
+     },
+     {
+      "text": "普通工程师课程不能全部选同一方向。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "因五个教学部门各至少1门，故不能全部集中在同一方向。"
+     },
+     {
+      "text": "其他项目的规定不同。",
+      "citations": [
+       2,
+       3,
+       4,
+       5
+      ],
+      "supported": true,
+      "reason": "所引四段分别给出不同项目的不同选修规则。"
+     },
+     {
+      "text": "Semester by Research 的3门可在任意部门选。",
+      "citations": [
+       2
+      ],
+      "supported": true,
+      "reason": "原文写明3门选修可在任意部门选择。"
+     },
+     {
+      "text": "Semester by Research 每个 teaching block 最多选1门。",
+      "citations": [
+       2
+      ],
+      "supported": true,
+      "reason": "原文写明每个 teaching block 最多1门选修。"
+     },
+     {
+      "text": "Exchange Year 2 的6门可在任意部门选。",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "原文写明6门选修可在任意部门选择。"
+     },
+     {
+      "text": "Exchange Year 2 的选修无限制，但ESO至少1门、最多2门。",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "原文写明无限制，但ESO至少1门且最多2门，句中保留了该例外。"
+     },
+     {
+      "text": "Double Degree 要求每个教学部门各1门，再加1门任意部门。",
+      "citations": [
+       4
+      ],
+      "supported": true,
+      "reason": "原文写明每个教学部门各1门，另加1门任意部门。"
+     },
+     {
+      "text": "English-taught Exchange Semester 的6门可在任意部门选。",
+      "citations": [
+       5
+      ],
+      "supported": true,
+      "reason": "原文写明6门选修可在任意部门选择。"
+     }
+    ],
+    "points": [
+     {
+      "point": "不行：S6、S7 的专业选修（électifs disciplinaires）要在五个系里各至少选一门",
+      "covered": true
+     },
+     {
+      "point": "满足这个要求后，其余可以自由选",
+      "covered": false
+     }
+    ]
+   }
+  },
+  "dev-009": {
+   "question": "住 CROUS 宿舍能领房补吗？",
+   "answer": "可以。CROUS 宿舍有资格获得个性化住房补助（APL）[1][2][3]；学生宿舍房间也可能获得 ALS [1]。申请住房补助需是租客或合租人，并有以你名义签署的租约 [1]。如遇经济或住房困难，可联系 CROUS 社工网络 [4]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-075 · Financial aid · Housing assistance]",
+     "doc_id": "cl-075",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/en/financial-aid/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-074 · Aides financières · Les aides aux logements]"
+     ],
+     "text": "[Housing assistance] To help you pay your rent and utilities, you may be eligible for Personalized Housing Assistance (APL) or Social Housing Assistance (ALS) . These benefits are calculated based on your income and are paid by the Family Allowance Fund (CAF) under certain conditions. . You must be a tenant or co-tenant and have a lease in your name to be eligible for financial assistance. ALS can be granted for a room in a student residence or university hall of residence, as well as for a studio, apartment, or house in the city. It is the most common form of assistance paid to students. APL is paid directly by the CAF to approved housing providers. Most housing is subsidized, particularly that managed by HLM organizations and CROUS residences. … Most housing is subsidized, particularly that managed by HLM organizations and CROUS residences. These residences are eligible for personalized housing assistance (APL). Learn more here ."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-018 · Life on campus · Life on campus › CROUS Halls of Residence]",
+     "doc_id": "cl-018",
+     "source_url": "https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/vie-sur-le-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-019 · Vie sur le campus · La vie sur le campus › La Résidence CROUS]"
+     ],
+     "text": "[Life on campus › CROUS Halls of Residence] International students at the École Nationale Supérieure de Chimie de Lille (ENSCL) are housed in a CROUS Hall of Residence close to the school. These halls of residence offer several types of single rooms ranging from 9m2 to 18m2 with shared or individual bathroom and kitchen facilities, depending on the type of room. Students also have access to Wi-Fi, laundry facilities, and work and social rooms. These halls of residence are also eligible for personalised housing assistance (APL)."
+    },
+    {
+     "n": 3,
+     "citation": "[cl-078 · Vie de campus · Les résidences]",
+     "doc_id": "cl-078",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/vie-de-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-079 · Campus life · Residences]"
+     ],
+     "text": "[Les résidences] 🏡 ​ Les résidences CROUS proposent plusieurs types de chambres individuelles allant de 9m 2 à 18m 2 avec sanitaires et cuisine partagés ou individuels suivant le type de chambre. La connexion Wifi, la laverie, les salles de travail et de convivialité sont accessibles aux étudiants. Ces résidences sont éligibles à l’aide personnalisée au logement (APL). Centrale Lille est en partenariat avec le CROUS pour proposer des logements aux étudiants de l’ITEEM à la résidence Eiffel et aux étudiants de l’IG2I à la résidence Moreau . 🏡 ​ La résidence Léonard De Vinci est dédiée aux étudiants de l’École Centrale de Lille et située à 15 minutes à pied de l’école. Cette résidence propose des studios simples et doubles entièrement meublées avec cuisine et toilettes individuels. … Cette résidence propose des studios simples et doubles entièrement meublées avec cuisine et toilettes individuels. Pour plus de renseignements sur la Rez’ . 🏡​ La plateforme Centrale Lille x ImmoJeune Vous bénéficiez de l’accès à une plateforme de recherche de logements proches du campus ou sur la métropole lilloise : https://centralelille.immo-jeune.com . Afin de pouvoir vous connecter sur le site, vous aurez besoin d’un code campus à demander au pôle chargé de votre admission à Centrale Lille. Ces résidences sont éligibles à l’ aide personnalisée au logement (APL) ."
+    },
+    {
+     "n": 4,
+     "citation": "[cl-075 · Financial aid · Social Support]",
+     "doc_id": "cl-075",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/en/financial-aid/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-074 · Aides financières · L'assistance sociale]"
+     ],
+     "text": "[Social Support] In the event of financial difficulties or housing problems , you can contact the network of social workers at CROUS. 🌐 Make an appointment here ."
+    }
+   ],
+   "retrieved": [
+    "[cl-075 · Financial aid · Housing assistance]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › Youth hostels and temporary accommodation Applying for accommodation in a CROUS residence · p.13 · 2026-27]",
+    "[cl-075 · Financial aid · Social Support]",
+    "[cl-018 · Life on campus · Life on campus › CROUS Halls of Residence]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › Accommodation · p.12 · 2026-27]",
+    "[cl-078 · Vie de campus · Les résidences]"
+   ],
+   "latency": {
+    "retrieve": 1.07,
+    "generate": 2.27
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "CROUS 宿舍有资格获得个性化住房补助（APL）",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "原文[1][2][3]均明确说明 CROUS 宿舍有资格获得 APL。"
+     },
+     {
+      "text": "学生宿舍房间也可能获得 ALS",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]明确说明 ALS 可授予学生宿舍或大学宿舍中的房间。"
+     },
+     {
+      "text": "申请住房补助需是租客或合租人，并有以你名义签署的租约",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]明确说明申请财务补助必须是租客或合租人，并持有以本人名义签署的租约。"
+     }
+    ],
+    "points": [
+     {
+      "point": "可以：CROUS 宿舍可以申请 APL 房补",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-010": {
+   "question": "Do international students have to take French classes?",
+   "answer": "Yes. Centrale Lille organises mandatory French as a Foreign Language (FLE) teaching for its international students throughout the year, whatever their starting level; it is evaluated and awarded ECTS credits [1]. For double-degree students, FLE is also validated by DELF B2 [1], and B2 DELF certification is a graduation prerequisite for non-native French-speaking international double-degree students, with listed exceptions [2]. FLE courses are taught in small groups during the welcome and integration week and then throughout the year [3], and pre-entry FLE courses and French culture modules are organised before the official start of the academic year [4]. The welcome guide also advises students to take a placement test and plan regular French learning before arrival, but this is advice rather than a stated requirement [5].",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-024 · French as a foreign language (FLE) · French as a foreign language (FLE)]",
+     "doc_id": "cl-024",
+     "source_url": "https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/fle/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-025 · Français langue étrangère (FLE) · Français Langue Étrangère]"
+     ],
+     "text": "[French as a foreign language (FLE)] As the majority of our courses are taught in French, fluency in the language of Molière is important for the success of international students studying at Centrale Lille. It is also a vehicle for integration within the student population and more broadly into French society . To consolidate this linguistic preparation, Centrale Lille organises mandatory teaching of French as a foreign language (FLE) for its international students throughout the year, whatever their starting level. This teaching is evaluated and valued by the award of ECTS credits, as well as by the validation of the DELF B2 for double degree students."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-041 · ENSCL Double Degree 2026-27 · Double Degree: Year 1 & Year 2 Track › Graduation Prerequisites · p.13 · 2026-27 v0]",
+     "doc_id": "cl-041",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/aATFxGK2C8fbgYF/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Double Degree: Year 1 & Year 2 Track › Graduation Prerequisites] As future graduates, international Double Degree students must validate all necessary course units and academic credits of Year 1 & Year 2, plus the following conditions: ▪ Minimum 20 weeks of internships 13 o Including at least 14 weeks in a company ▪ B2 TOEIC/TOEFL certification with a minimum score of 785/990 for TOEIC or equivalent ▪ B2 DELF certification for Non-Native French-speaking international students (with the exception of international students holding the French high school diploma, admitted through the CPGE competitive exam or having taken the CPI Integrated Preparatory Class curriculum)"
+    },
+    {
+     "n": 3,
+     "citation": "[cl-016 · Welcome and support · Welcome and support › Courses in French as a Foreign Language and mathematics]",
+     "doc_id": "cl-016",
+     "source_url": "https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/accueil-et-accompagnement/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Welcome and support › Courses in French as a Foreign Language and mathematics] The welcome and integration week also includes courses in French as a Foreign Language (FLE) . Students enrolled in a double degree at École Centrale de Lille also benefit from tutoring in mathematics during the first few months of their course. The French as a Foreign Language (FLE) courses, which are given throughout the year, aim to position students according to their level, to improve their command of the French language, and to learn about the cultural aspects of the country and the region. FLE teaching takes place in small groups, during the welcome and integration week and then throughout the year . These sessions help international students tackle the weeks that follow more calmly, as they become fully integrated into the student community of their host school."
+    },
+    {
+     "n": 4,
+     "citation": "[cl-024 · French as a foreign language (FLE) · French as a foreign language (FLE) › Engaging and practical instruction based on the best pedagogical practices]",
+     "doc_id": "cl-024",
+     "source_url": "https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/fle/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-025 · Français langue étrangère (FLE) · Français Langue Étrangère › Un enseignement vivant et pratique basé sur les meilleures pratiques pédagogiques]"
+     ],
+     "text": "[French as a foreign language (FLE) › Engaging and practical instruction based on the best pedagogical practices] Ahead of the official start of the new academic year, FLE courses and French culture modules are organised for incoming students to help them start their studies under the best possible conditions. FLE courses are taught in small groups , during this pre-entry and then throughout the year. Interactivity and oral expression are favoured in class, while written tasks are favoured outside class. Students are encouraged to participate in every class, fostering a supportive and respectful environment. In addition to FLE courses, a platform, Go Fluent , enables students to enhance their knowledge independently, according to their specific written or oral needs."
+    },
+    {
+     "n": 5,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Learning French before you arrive · p.8 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Preparing your arrival › Learning French before you arrive] Beyond the level tests required for the visa, a good command of the French language is fundamental to the academic success of international students and their successful integration into Centrale Lille. The difficulties that some international students may encounter during their studies are, in the vast majority of cases, due to an inadequate command of French. It is therefore essential for international students to start or continue preparing linguistically for their studies in France as soon as their selection is announced. We advise students to take a placement test to find out their real level and to plan a solid and regular learning programme between now and their arrival in France. … We advise students to take a placement test to find out their real level and to plan a solid and regular learning programme between now and their arrival in France. For learning French, high-quality textbooks and reputable language centres should be prioritised, in particular the Alliance Française network, which offers the opportunity to take in-person classes as well as virtual classes with native, well-trained teachers. An effective way to strengthen your language preparation for the start of the university year is to participate in intensive courses in France during the summer."
+    }
+   ],
+   "retrieved": [
+    "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › International Academy of CAVILAM (Vichy) the University of Lille · p.8 · 2026-27]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Learning French before you arrive · p.8 · 2026-27]",
+    "[cl-041 · ENSCL Double Degree 2026-27 · Double Degree: Year 1 & Year 2 Track › Graduation Prerequisites · p.13 · 2026-27 v0]",
+    "[cl-016 · Welcome and support · Welcome and support › Courses in French as a Foreign Language and mathematics]",
+    "[cl-024 · French as a foreign language (FLE) · French as a foreign language (FLE)]",
+    "[cl-024 · French as a foreign language (FLE) · French as a foreign language (FLE) › Engaging and practical instruction based on the best pedagogical practices]"
+   ],
+   "latency": {
+    "retrieve": 0.83,
+    "generate": 3.72
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "Centrale Lille organises mandatory French as a Foreign Language (FLE) teaching for its international students throughout the year, whatever their starting level.",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]明确写明Centrale Lille为国际学生全年组织必修FLE教学，不论其起点水平。"
+     },
+     {
+      "text": "This FLE teaching is evaluated and awarded ECTS credits.",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]写明该教学被评估并以授予ECTS学分的方式认可。"
+     },
+     {
+      "text": "For double-degree students, FLE is also validated by DELF B2.",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]提到该教学也以双学位学生DELF B2的通过来认可。"
+     },
+     {
+      "text": "B2 DELF certification is a graduation prerequisite for non-native French-speaking international double-degree students, with listed exceptions.",
+      "citations": [
+       2
+      ],
+      "supported": true,
+      "reason": "原文[2]毕业 prerequisites 中列出非法语母语的国际学生需B2 DELF，并列明若干例外。"
+     },
+     {
+      "text": "FLE courses are taught in small groups during the welcome and integration week and then throughout the year.",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "原文[3]写明FLE以小班形式在迎新融入周及之后全年进行。"
+     },
+     {
+      "text": "Pre-entry FLE courses and French culture modules are organised before the official start of the academic year.",
+      "citations": [
+       4
+      ],
+      "supported": true,
+      "reason": "原文[4]写明在新学年正式开始前为新生组织FLE课程和法国文化模块。"
+     },
+     {
+      "text": "The welcome guide advises students to take a placement test and plan regular French learning before arrival, and this is advice rather than a stated requirement.",
+      "citations": [
+       5
+      ],
+      "supported": true,
+      "reason": "原文[5]用“We advise”表述建议学生做分级测试并制定规律学习计划，属建议而非强制要求。"
+     }
+    ],
+    "points": [
+     {
+      "point": "必修 FLE 法语课",
+      "covered": true
+     },
+     {
+      "point": "全年都有，不论水平",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-011": {
+   "question": "学校能帮我申请埃菲尔奖学金吗？",
+   "answer": "能，但学校只支持部分入选的国际学生申请。Centrale Lille 会协助部分国际学生申请法国外交部 France Excellence Eiffel 奖学金，该奖学金面向硕士和博士阶段学术表现优秀的候选人 [1]。通过 Centrale Lille 申请埃菲尔奖学金的期限开放至 2026 年 11 月 15 日（含当日），申请人需填写指定表格 [1]。资料未说明是否所有学生都能获得学校支持。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-020 · Financing your mobility (incoming) · Financing your mobility › Scholarship et support programmes]",
+     "doc_id": "cl-020",
+     "source_url": "https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/financer-sa-mobilite/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-021 · Financer sa mobilité (entrant) · Financer sa mobilité › Dispositifs possibles]"
+     ],
+     "text": "[Financing your mobility › Scholarship et support programmes] Find out about all scholarship programmes to France Campus France has set up a Campus Bourses platform that lists all the scholarship programmes available to international students wishing to study at a French higher education institution. Feel free to search for the scholarship programme that may correspond to your mobility at Centrale Lille: https://campusbourses.campusfrance.org France Excellence EIFFEL scholarship programmes Centrale Lille supports selected international students in the application process for the France Excellence Eiffel scholarship from the French Ministry of Europe and Foreign Affairs. This highly selective scholarship programme is aimed at candidates with a high level of academic excellence at Masters and PhD level. … This highly selective scholarship programme is aimed at candidates with a high level of academic excellence at Masters and PhD level. Thanks to the work carried out jointly with the student, Centrale Lille succeeds in obtaining several Eiffel Excellence Scholarships each year. The application period for the Eiffel scholarship via Centrale Lille is open until 15 November 2026 inclusive . Applicants are invited to complete the following form: … Applicants are invited to complete the following form: https://swll.to/s6PNu More information about the EIFFEL programme at https://www.campusfrance.org/en/france-excellence-eiffel-scholarship-program FITEC programmes (Brazil, Mexico, Argentina) Centrale Lille participates in several FITEC programmes, enabling international students from partner universities in these three countries to obtain funding for their mobility in France. The selection process and award decision depend on the partner and are based on academic criteria. Other scholarship and mobility support programmes Students from partner universities taking part in the Erasmus+ programme can apply for an Erasmus grant from their university to finance all or part of their mobility. … Other scholarship and mobility support programmes Students from partner universities taking part in the Erasmus+ programme can apply for an Erasmus grant from their university to finance all or part of their mobility. These Erasmus+ grants are entirely the responsibility of the home university. In addition, each country has a multitude of programmes to support travel and student mobility at local, regional or national level. Find out more from the student mobility officers at your partner university. … Find out more from the student mobility officers at your partner university. In addition to the Eiffel programme, and as part of the policy to make French higher education more attractive to local students, embassies, French consulates and French institutes abroad also offer their own programmes to fund student mobility to France (sometimes in conjunction with Campus France). You are therefore strongly advised to contact the Campus France office or the French Institute nearest to your place of residence for further information. They’ll be able to tell you which funding programmes you may be eligible for. Finally, some companies are developing funding programmes to enable local students to study abroad. It’s up to you to explore all the options available to you in your home country. … It’s up to you to explore all the options available to you in your home country. Feel free to contact your home university to find out whether it is participating in a FITEC project and to find out about the application process."
+    }
+   ],
+   "retrieved": [
+    "[cl-075 · Financial aid · Financial aid]",
+    "[cl-020 · Financing your mobility (incoming) · Financing your mobility › Scholarship et support programmes]",
+    "[cl-029 · Financer ma mobilité (sortant) · Financer ma mobilité › Allocation UFA]",
+    "[cl-029 · Financer ma mobilité (sortant) · Financer ma mobilité › Bourse AMI]",
+    "[cl-075 · Financial aid · CROUS Financial Aid]",
+    "[cl-074 · Aides financières · Les bourses]"
+   ],
+   "latency": {
+    "retrieve": 0.73,
+    "generate": 1.95
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "学校能帮学生申请埃菲尔奖学金，但只支持部分入选的国际学生申请。",
+      "citations": [],
+      "supported": null,
+      "reason": "该句未标注引用，无法依据所引原文判断。"
+     },
+     {
+      "text": "Centrale Lille 会协助部分国际学生申请法国外交部 France Excellence Eiffel 奖学金。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文明确说 Centrale Lille supports selected international students in the application process for the France Excellence Eiffel scholarship from the French Ministry of Europe and Foreign Affairs。"
+     },
+     {
+      "text": "France Excellence Eiffel 奖学金面向硕士和博士阶段学术表现优秀的候选人。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文明确说该奖学金 aimed at candidates with a high level of academic excellence at Masters and PhD level。"
+     },
+     {
+      "text": "通过 Centrale Lille 申请埃菲尔奖学金的期限开放至 2026 年 11 月 15 日（含当日）。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文说 application period ... is open until 15 November 2026 inclusive。"
+     },
+     {
+      "text": "申请人需填写指定表格。",
+      "citations": [
+       1
+      ],
+      "supported": false,
+      "reason": "原文只说 Applicants are invited to complete the following form，是邀请填写，不是必须填写。"
+     }
+    ],
+    "points": [
+     {
+      "point": "会：学校会协助被选中的国际学生申请",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-012": {
+   "question": "打印机没装在我电脑上，还能打印吗？",
+   "answer": "可以，打印机未安装在你的电脑上也能打印 [1]。\n- 在 Centrale Lille 网络下，用常用登录名和密码登录 https://print.centralelille.fr，提交文档后到打印机前刷 badge（badge）[1]。\n- 或用 Centrale Lille 邮箱把文档发到 print@centralelille.fr，附件会自动进入待打印，随后到打印机前刷 badge [1]。\n- 也可连接 USB 密钥，格式为 FAT（FAT32、ExFAT）[1]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-095 · Notice SafeQ (impression) · L’imprimante n’est pas installée sur votre ordinateur ? · p.1]",
+     "doc_id": "cl-095",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/wp-content/uploads/sites/34/2025/07/Notice-SafeQ-v2.pdf",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[L’imprimante n’est pas installée sur votre ordinateur ?] • Connectez-vous à https://print.centralelille.fr avec votre login et mot de passe habituel depuis le réseau de Centrale Lille. Téléchargez votre document, rendez-vous devant l’imprimante puis passez votre badge devant le lecteur. • Envoyez votre document par e-mail à print@centralelille.fr depuis une adresse Centrale Lille La pièce jointe sera automatiquement sélectionnée pour l’impression. RDV devant l’imprimante puis passez votre badge devant le lecteur. • Connectez une clé USB en Fat (Fat32, Ex-Fat) !"
+    }
+   ],
+   "retrieved": [
+    "[cl-095 · Notice SafeQ (impression) · L’imprimante n’est pas installée sur votre ordinateur ? · p.1]",
+    "[cl-095 · Notice SafeQ (impression) · MODE D’EMPLOI - IMPRIMANTE SAFE Q (Client installé) › IMPRIMER PHOTOCOPIER SCANNER · p.1]",
+    "[cl-080 · Outils numériques · Les imprimantes SafeQ]",
+    "[cl-080 · Outils numériques · Les applications]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Emergencies › Dining / Where to eat Printing · p.49 · 2026-27]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Administrative procedures › Means Access Print badge Student of payment badge · p.26 · 2026-27]"
+   ],
+   "latency": {
+    "retrieve": 0.23,
+    "generate": 3.03
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "打印机未安装在你的电脑上也能打印",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文标题提出该情形，并给出打印操作步骤，说明可以打印。"
+     },
+     {
+      "text": "在 Centrale Lille 网络下，用常用登录名和密码登录 https://print.centralelille.fr",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文要求从 Centrale Lille 网络用常用登录名和密码连接该网址。"
+     },
+     {
+      "text": "提交文档后到打印机前刷 badge",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文要求提交文档，然后到打印机前刷 badge。"
+     },
+     {
+      "text": "可以用 Centrale Lille 邮箱把文档发到 print@centralelille.fr",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文写明从 Centrale Lille 邮箱地址发送文档到该邮箱。"
+     },
+     {
+      "text": "附件会自动进入待打印",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文说明附件会被自动选中用于打印。"
+     },
+     {
+      "text": "随后到打印机前刷 badge",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文要求到打印机前刷 badge。"
+     },
+     {
+      "text": "也可连接 USB 密钥",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文写有连接 clé USB 的操作。"
+     },
+     {
+      "text": "USB 密钥格式为 FAT（FAT32、ExFAT）",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文写明 clé USB 使用 Fat（Fat32、Ex-Fat）格式。"
+     }
+    ],
+    "points": [
+     {
+      "point": "可以：在校园网内登录 print.centralelille.fr 上传文件，再到打印机前刷卡",
+      "covered": true
+     },
+     {
+      "point": "或用学校邮箱把文件作为附件发到 print@centralelille.fr",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-013": {
+   "question": "Je suis étudiant hors UE, comment m’inscrire à la sécurité sociale en arrivant en France ?",
+   "answer": "En tant qu’étudiant hors UE, vous devez vous inscrire obligatoirement et gratuitement à l’Assurance Maladie dès votre arrivée en France [1][2][3]. L’inscription se fait en ligne sur etudiant-etranger.ameli.fr [4][1][3]. Cette affiliation permet notamment le remboursement de 70 % de vos frais de santé (consultations, médicaments, hospitalisation, examens) [1][2]. Centrale Lille vous encourage aussi à souscrire une assurance santé complète ou complémentaire pour les frais non couverts [1][2].",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-014 · Preparing for your arrival · Preparing for your arrival › If you are a national of a country outside the European Union and you have a certificate of registration]",
+     "doc_id": "cl-014",
+     "source_url": "https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/preparer-son-arrivee/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-015 · Préparer son arrivée · L'assurance maladie › Si vous êtes ressortissant d’un pays hors Union Européenne et vous disposez d’une attestation d’inscription]"
+     ],
+     "text": "[Preparing for your arrival › If you are a national of a country outside the European Union and you have a certificate of registration] You must register compulsorily and free of charge on the Assurance Maladie website : etudiant-etranger.ameli.fr upon your arrival in France. 70% of your healthcare costs will be reimbursed (medical consultations, medicines, hospitalisation, laboratory tests, etc.). To cover expenses not covered by French Social Security, Centrale Lille encourages its international students to take out comprehensive health insurance or supplementary health insurance . Many service providers offer solutions at competitive rates. Feel free to inquire before your arrival."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Health insurance · p.11 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Preparing your arrival › Health insurance] To be eligible for healthcare coverage from the French Social Security system, please follow the instructions below according to your nationality: If you are a national of the European Union, you can apply to the social security organisation in your home country for a European Health Insurance Card (EHIC), which will enable you to have your basic medical care covered in France. If you are a national of a country outside the European Union, and you have a certificate of registration, you must register compulsorily on the Health Insurance website as soon as you arrive in France. Registration is free. 70% of your healthcare costs will be reimbursed (medical consultations, medicines, hospitalisation, laboratory tests, among other things.). … 70% of your healthcare costs will be reimbursed (medical consultations, medicines, hospitalisation, laboratory tests, among other things.). However, students coming for just one semester are advised to take out private insurance before they arrive, as the duration of their mobility is often too short to receive their health insurance card before they leave. To cover expenses not covered by French Social Security, Centrale Lille encourages its international students to take out comprehensive health insurance or supplementary health insurance. Many service providers offer solutions at competitive rates. Feel free to inquire before your arrival."
+    },
+    {
+     "n": 3,
+     "citation": "[cl-002 · Fact Sheet 2026-27 · EU students are strongly advised to request the European · p.5 · 2026-27]",
+     "doc_id": "cl-002",
+     "source_url": "https://centralelille.fr/wp-content/uploads/Centrale-Lille-Fact-Sheet-2026-27_Sept-2026.pdf",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[EU students are strongly advised to request the European] Health Insurance Card prior to their arrival. International students must be covered by a valid travel insurance including health, hospital and repatriation expenses for their travel to France and at least the first month of mobility. Upon arrival, non-EU international students will have to register to the French Health Insurance system (free of charge, online registration): https://etudiant-etranger.ameli.fr/#/ Accommodation at Centrale Lille Other mandatory insurance coverage: Civil Liability Insurance Student Residences (for all students, subscription prior to arrival recommended) & Housing Insurance (students accommodated in CROUS Students might be hosted in one of the following Residences only). residence hall: Other non-mandatory insurance coverage: … Other non-mandatory insurance coverage: additional health - Leonard de Vinci Student Residence (managed insurance cover. by Centrale Lille), located within 10 minutes walking distance from Centrale Lille. - CROUS residences on campus Advanced booking is mandatory and room allocation Welcome & Orientation activities subject to availability & priority."
+    },
+    {
+     "n": 4,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Administrative procedures › Registering with Social Security · p.24 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Administrative procedures › Registering with Social Security] Social security affiliation is free and compulsory for all students in France. To benefit from French social security and be reimbursed for part of your healthcare costs (doctor's consultations, medical examinations, etc.), you need to take certain steps. They vary according to your situation and nationality. You must register with the French Social Security, at http://etudiant-etranger.ameli.fr if: • you are a European student (EU/EEA and Switzerland), but you do not have a European Health Insurance Card or private insurance, • you are a European student with an S1 form, • you are not a European student."
+    }
+   ],
+   "retrieved": [
+    "[cl-050 · Welcome guide for international students 2026-27 · Administrative procedures › Registering with Social Security · p.24 · 2026-27]",
+    "[cl-014 · Preparing for your arrival · Preparing for your arrival › If you are a national of a country outside the European Union and you have a certificate of registration]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Health insurance · p.11 · 2026-27]",
+    "[cl-014 · Preparing for your arrival · Preparing for your arrival › If you are a European Union national]",
+    "[cl-002 · Fact Sheet 2026-27 · EU students are strongly advised to request the European · p.5 · 2026-27]",
+    "[cl-015 · Préparer son arrivée · Préparer son arrivée]"
+   ],
+   "latency": {
+    "retrieve": 1.02,
+    "generate": 2.73
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "En tant qu’étudiant hors UE, vous devez vous inscrire obligatoirement et gratuitement à l’Assurance Maladie dès votre arrivée en France.",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "Les passages cités indiquent que les étudiants non-UE doivent s’inscrire obligatoirement et gratuitement à l’Assurance Maladie à leur arrivée."
+     },
+     {
+      "text": "L’inscription se fait en ligne sur etudiant-etranger.ameli.fr.",
+      "citations": [
+       4,
+       1,
+       3
+      ],
+      "supported": true,
+      "reason": "Les passages cités mentionnent l’inscription sur le site etudiant-etranger.ameli.fr, et [3] précise une inscription en ligne."
+     },
+     {
+      "text": "Cette affiliation permet notamment le remboursement de 70 % de vos frais de santé (consultations, médicaments, hospitalisation, examens).",
+      "citations": [
+       1,
+       2
+      ],
+      "supported": true,
+      "reason": "Les passages [1] et [2] indiquent le remboursement de 70 % des frais de santé avec les mêmes exemples."
+     },
+     {
+      "text": "Centrale Lille vous encourage aussi à souscrire une assurance santé complète ou complémentaire pour les frais non couverts.",
+      "citations": [
+       1,
+       2
+      ],
+      "supported": true,
+      "reason": "Les passages [1] et [2] indiquent que Centrale Lille encourage les étudiants internationaux à souscrire une assurance santé complète ou complémentaire pour les frais non couverts."
+     }
+    ],
+    "points": [
+     {
+      "point": "到达后在 etudiant-etranger.ameli.fr 在线注册",
+      "covered": true
+     },
+     {
+      "point": "注册免费",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-014": {
+   "question": "我想休学一年去实习或读别的项目，学校允许吗？什么时候可以休？",
+   "answer": "允许。这类休学是 césure（间隔年），为期一年 [1]。\n\n- 时间安排：césure 可安排在第 7 学期和第 8 学期之间，即 2 月开始；也可在第 8 学期末进行 [1]。\n- 身份：césure 期间你仍是学校学生（élève de l'école），并由导师全程陪同 [1]。\n- 用途：可用于完成个人目标、获得首次职业经历，或攻读另一个文凭，例如 Centrale Digital Lab [1]。\n\n资料未提及具体申请流程、截止日期和负责部门，建议向学校相关部门确认。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-031 · Césure · Mettre a profit une année de césure pour enrichir vos expériences]",
+     "doc_id": "cl-031",
+     "source_url": "https://ecole.centralelille.fr/ingenieur-centralien/la-deuxieme-annee/5954-2/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Mettre a profit une année de césure pour enrichir vos expériences] C’est l’opportunité d’un accomplissement personnel, d’une première expérience professionnelle ou encore d’obtenir un autre diplôme comme le Centrale Digital Lab par exemple. La césure dure un an et peut être faite entre les semestres 7 et 8 (en février) ou en fin de semestre 8. Vous restez alors élèves de l’école et un tuteur vous accompagne tout au long de cette expérience."
+    }
+   ],
+   "retrieved": [
+    "[cl-031 · Césure · Mettre a profit une année de césure pour enrichir vos expériences]",
+    "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · September February April July Autumn Semester Spring Semester Summer · p.4 · 2025-26 v0]",
+    "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · Double Degree: Year 1 & Year 2 Track › September Autumn Semester February Spring Semester July Summer · p.17 · 2025-26 v0]",
+    "[cl-042 · ITEEM Double Degree Curriculum · Overview of the Double Degree Curriculum › Professional Development and Experiential Learning · p.9 · v0]",
+    "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › September February April July Autumn Semester Spring Semester Summer · p.5 · 2026-27 v0]",
+    "[cl-001 · Academic Calendar Important Dates 2026-27 · G3 / Year 3 · p.1 · 2026-27 v0]"
+   ],
+   "latency": {
+    "retrieve": 2.17,
+    "generate": 4.04
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "允许。",
+      "citations": [],
+      "supported": null,
+      "reason": "该句没有引用编号，无法仅凭引用原文判断。"
+     },
+     {
+      "text": "这类休学是 césure（间隔年），为期一年。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文以 césure 为主题并说明 La césure dure un an。"
+     },
+     {
+      "text": "césure 可安排在第 7 学期和第 8 学期之间，即 2 月开始。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文称可在 semestres 7 et 8 之间（en février）进行。"
+     },
+     {
+      "text": "césure 也可在第 8 学期末进行。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文称可在 fin de semestre 8 进行。"
+     },
+     {
+      "text": "césure 期间你仍是学校学生（élève de l'école）。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文称 Vous restez alors élèves de l’école。"
+     },
+     {
+      "text": "césure 期间由导师全程陪同。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文称 un tuteur vous accompagne tout au long de cette expérience。"
+     },
+     {
+      "text": "césure 可用于完成个人目标、获得首次职业经历，或攻读另一个文凭，例如 Centrale Digital Lab。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文列举 accomplissement personnel、première expérience professionnelle、obtenir un autre diplôme，并以 Centrale Digital Lab 为例。"
+     }
+    ],
+    "points": [
+     {
+      "point": "可以，叫 césure，为期一年",
+      "covered": true
+     },
+     {
+      "point": "S7 和 S8 之间（2 月）或 S8 结束后",
+      "covered": true
+     },
+     {
+      "point": "期间仍是学校学生，有导师跟进",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-015": {
+   "question": "工学交替的劳动合同一般签多久？",
+   "answer": "工学交替（alternance）的劳动合同期限一般为 12 至 14 个月 [1]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-030 · Les stages · L’alternance, entre entreprise et école…]",
+     "doc_id": "cl-030",
+     "source_url": "https://ecole.centralelille.fr/ingenieur-centralien/les-stages/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[L’alternance, entre entreprise et école…] La formation à l’Ecole Centrale de Lille en dernière année permet d’approfondir une thématique disciplinaire ou sectorielle ainsi qu’une fonction ingénieriale. Les alternants en contrat de professionnalisation suivent à l’école : Un tronc commun et un parcours d’approfondissement (450h de face à face maximum) Un cours « Droit, étique et responsabilité de l’ingénieur » (50h de face à face) : ce cours regroupe l’ensemble des alternants de l’école Centrale de Lille et aborde, outre la responsabilité, le droit, l’éthique et la déontologie Des enseignements spécifiques : analyse du vécu, suivi et accompagnement (26h de face-à-face) Ils sont dispensés du suivi de la filière métier et de l’enseignement commun. … analyse du vécu, suivi et accompagnement (26h de face-à-face) Ils sont dispensés du suivi de la filière métier et de l’enseignement commun. Toutes les périodes en entreprise sont prises en compte dans les semaines de stage exigées dans le cadre du cursus. En particulier, la période à temps complet en entreprise constitue le travail de fin d’études. Le contrat de travail signé avec l’entreprise peut aller de 12 à 14 mois. Durant cette année d’alternance, vous êtes dispensé des droits d’inscription à l’école et vous êtes rémunéré par l’entreprise (minimum fixé à 80 % du SMIC)."
+    }
+   ],
+   "retrieved": [
+    "[cl-030 · Les stages · L’alternance, entre entreprise et école…]",
+    "[cl-071 · Academic affairs · Internships and Work-Study Programs]",
+    "[cl-049 · ENSCL International English-taught Exchange Programmes 2026-27 · Year 3 Semester or Full Year Exchange: › It is designed to help students develop decision making capabilities, autonomy and a sense of responsibilities and put into practice scientific and technical knowledge alongside · p.8 · 2026-27 v0]",
+    "[cl-049 · ENSCL International English-taught Exchange Programmes 2026-27 · Year 3 Semester or Full Year Exchange: › It is designed to help students develop decision making capabilities, autonomy and a sense of responsibilities and put into practice scientific and technical knowledge alongside · p.11 · 2026-27 v0]",
+    "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · Double Degree: Year 2 & Year 3 Track Work/Study training programme in Year 3 › Graduation Prerequisites · p.31 · 2025-26 v0]",
+    "[cl-040 · EC-Lille Double Degree Curriculum 2025-26 · Double Degree: Year 2 & Year 3 Track › supports the student’s transition to a professional capacity · p.27 · 2025-26 v0]"
+   ],
+   "latency": {
+    "retrieve": 1.18,
+    "generate": 1.26
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "工学交替（alternance）的劳动合同期限一般为 12 至 14 个月。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "引文明确写到与公司签订的劳动合同期限可以为 12 至 14 个月。"
+     }
+    ],
+    "points": [
+     {
+      "point": "12 到 14 个月",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-016": {
+   "question": "在读证明在哪里开？",
+   "answer": "在读证明（certificat de scolarité）可在线自行生成：[1] 在 ENT 的「Inscription Administrative」应用中，等教务（scolarité）确认行政注册后，点击「Certificat de scolarité」按钮即可生成 PDF。[1] 该证明也可作为注册证明，用于法国社保（Ameli）注册材料。[2]",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-070 · Scolarité · Le certificat de scolarité]",
+     "doc_id": "cl-070",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/scolarite-2/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-071 · Academic affairs · Certificate of Enrollment]"
+     ],
+     "text": "[Le certificat de scolarité] Le certificat de scolarité peut être édité dans l’application Inscription Administrative qui se trouve dans l’ ENT / Mes applications . Lorsque l’inscription administrative est validée par la scolarité, cliquer sur le bouton « Certificat de scolarité » afin de générer le PDF."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Administrative procedures › How do I register? · p.24 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Administrative procedures › How do I register?] • Go to https://etudiant-etranger.ameli.fr • Answer the questionnaire • You are eligible: start your registration • Here are the documents you need to register (additional documents may be required depending on your country of origin): - Proof of enrolment for the current academic year (school certificate or student card) - Proof of identity (passport or front and back of identity card) - Student visa - Proof of civil status (in original language with filiation) - Residence permit (or receipt or confirmation of validation of your VLS-TS registration) - Bank details (RIB) Once you have fully registered with the French social security system, you will be issued with a social security number and will be able to download your definitive Social Security certificate. … - Proof of enrolment for the current academic year (school certificate or student card) - Proof of identity (passport or front and back of identity card) - Student visa - Proof of civil status (in original language with filiation) - Residence permit (or receipt or confirmation of validation of your VLS-TS registration) - Bank details (RIB) Once you have fully registered with the French social security system, you will be issued with a social security number and will be able to download your definitive Social Security certificate. You will then be able to apply for a carte Vitale and open an ameli account."
+    }
+   ],
+   "retrieved": [
+    "[cl-070 · Scolarité · Le certificat de scolarité]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Administrative procedures › How do I register? · p.24 · 2026-27]",
+    "[cl-071 · Academic affairs · Attendance]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Administrative procedures › > You will receive a validation certificate in PDF format, which you should keep with your passport. You will also · p.23 · 2026-27]",
+    "[cl-079 · Campus life · The Student Multi-Service Card (CMS)]",
+    "[cl-071 · Academic affairs · Student Multi-Service Card (CMS)]"
+   ],
+   "latency": {
+    "retrieve": 0.21,
+    "generate": 1.08
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "在读证明（certificat de scolarité）可在线自行生成。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文说可在 ENT 的 Inscription Administrative 应用中编辑该证明，并在点击按钮后生成 PDF，也就是可以自行在线生成。"
+     },
+     {
+      "text": "在 ENT 的「Inscription Administrative」应用中，等教务（scolarité）确认行政注册后，点击「Certificat de scolarité」按钮即可生成 PDF。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文明确写明：当 scolarité 确认行政注册后，点击「Certificat de scolarité」按钮就能生成 PDF，该应用位于 ENT 中。"
+     },
+     {
+      "text": "在读证明也可作为注册证明，用于法国社保（Ameli）注册材料。",
+      "citations": [
+       2
+      ],
+      "supported": true,
+      "reason": "原文把 school certificate 列为在 Ameli（etudiant-etranger.ameli.fr）注册时所需的在读证明之一，因此该说法成立。"
+     }
+    ],
+    "points": [
+     {
+      "point": "在 ENT 里自己生成下载（Inscription Administrative 应用，或 My file 栏）",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-017": {
+   "question": "学生卡丢了去哪里补办？",
+   "answer": "学生卡丢失后需付费补办（10€），并向会计部门（service comptabilité）申请，地点在 A 栋 A-004 办公室 [1][2][3]。新卡制作完成后，到所属课程的教务处（registrar’s office / scolarité）领取；相关证明也在那里领取 [1][2][3]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-079 · Campus life · The Student Multi-Service Card (CMS)]",
+     "doc_id": "cl-079",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/en/vie-de-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-078 · Vie de campus · La Carte Multi Service étudiante (CMS)]"
+     ],
+     "text": "[The Student Multi-Service Card (CMS)] The CMS card , or student card, is issued at the start of the academic year. It allows you to access buildings, print documents, and pay the CROUS via the IZLY platform. In case of lost: replacement cards are subject to a fee (€10) and must be requested from the accounting department, located in office A-004, building A . Proof of payment must be collected from the registrar’s office after the card has been issued."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-070 · Scolarité · La Carte Multi Service étudiante (CMS)]",
+     "doc_id": "cl-070",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/scolarite-2/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-071 · Academic affairs · Student Multi-Service Card (CMS)]"
+     ],
+     "text": "[La Carte Multi Service étudiante (CMS)] La carte CMS ou carte étudiante est remise à la rentrée, elle permet d’accéder aux bâtiments, d’imprimer des documents et de payer le CROUS via la plateforme IZLY . En cas de perte : le renouvellement est payant (10€) et doit faire l’objet d’une demande au service comptabilité qui se trouve au bureau A-004, bâtiment A . Un justificatif sera à retirer au service de la scolarité après édition."
+    },
+    {
+     "n": 3,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Administrative procedures › Lost badge · p.26 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Administrative procedures › Lost badge] Payment for services in the CROUS Lille uni- If you need a new badge, versity restaurants and cafeterias is made via you must go to the accounts the IZLY payment system. It's also a great way department in building A. to get great deals and simplify your spending There is a charge for renewing with friends. your badge (10 euros). Once your card has been reissued, To take full advantage of all the Izly services, it will be available from the download the mobile application from the App Registrar's Office of your Store, Google Play or Windows Phone Store. course. www.izly.fr Izly accounts are not managed by Centrale Lille; you must go through the Izly website. We invite you to take a look at the tutorials available on their site: https://help.izly.fr/tutoriels rof ediug emocleW"
+    }
+   ],
+   "retrieved": [
+    "[cl-079 · Campus life · The Student Multi-Service Card (CMS)]",
+    "[cl-070 · Scolarité · La Carte Multi Service étudiante (CMS)]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Administrative procedures › Lost badge · p.26 · 2026-27]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Administrative procedures › Means Access Print badge Student of payment badge · p.26 · 2026-27]",
+    "[cl-071 · Academic affairs · Webaurion Application]",
+    "[cl-080 · Outils numériques · Les identifiant et mot de passe]"
+   ],
+   "latency": {
+    "retrieve": 0.2,
+    "generate": 2.38
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "学生卡丢失后需付费补办（10€）。",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "三段原文均说明丢失后补办/更新需支付10€费用。"
+     },
+     {
+      "text": "需向会计部门（service comptabilité）申请。",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "[1]称须向accounting department申请，[2]称向service comptabilité提出申请，[3]也指向accounts department。"
+     },
+     {
+      "text": "会计部门地点在 A 栋 A-004 办公室。",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "[1][2]明确写A-004办公室、A栋；[3]至少说明在A栋。"
+     },
+     {
+      "text": "新卡制作完成后，到所属课程的教务处（registrar’s office / scolarité）领取。",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "[3]明确说卡重发后可从所属课程的Registrar's Office领取。"
+     },
+     {
+      "text": "相关证明也在教务处领取。",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "[1][2]均说明付款/相关证明在卡发行后到registrar’s office/scolarité领取。"
+     }
+    ],
+    "points": [
+     {
+      "point": "A 栋的财务部门（A-004 办公室）",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-018": {
+   "question": "间隔年期间出国交流，还能拿 Erasmus+ 奖学金吗？",
+   "answer": "不能。Erasmus+ 奖学金的申请条件明确要求：交流不能安排在间隔年（année de césure）或休假年（année sabbatique）期间 [1]。其他要点如下：\n- 该项目面向进行学习或实习交流的学生，交流时长须为 2 至 12 个月，并且交流地点须在欧盟成员国及 Islande、Liechtenstein、Norvège、Turquie、Macédoine du Nord、Royaume-Uni、Serbie、Suisse 等名单内国家 [1]。\n- 同样排除间隔年或休假年的还有 UFA 补贴 [2] 和 Mermoz 助学金 [3]。\n- 此外，交换生通常向母校申请 Erasmus+ 补助，这类补助完全由母校负责，建议向所在学校的学生交流办公室咨询 [4]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-029 · Financer ma mobilité (sortant) · Financer ma mobilité › Bourse Erasmus +]",
+     "doc_id": "cl-029",
+     "source_url": "https://centralelille.fr/international/partir-a-linternational/financer-ma-mobilite/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-028 · Financing my mobility (outgoing) · Financing my mobility › Erasmus+ grant]"
+     ],
+     "text": "[Financer ma mobilité › Bourse Erasmus +] La bourse Erasmus + est une aide financée par la commission européenne qui s’adresse aux étudiants effectuant une mobilité d’études ou de stage. Les critères d’éligibilité à cette bourse sont les suivants : Effectuer une mobilité dans un des pays membres de l’Union européenne ainsi que l’Islande, le Liechtenstein, la Norvège, la Turquie, la Macédoine du Nord, le Royaume-Uni, la Serbie, et la Suisse Effectuer une mobilité de 2 à 12 mois Ne pas effectuer la mobilité pendant une année de césure ou une année sabbatique"
+    },
+    {
+     "n": 2,
+     "citation": "[cl-028 · Financing my mobility (outgoing) · Financing my mobility › UFA allowance]",
+     "doc_id": "cl-028",
+     "source_url": "https://centralelille.fr/en/international/partir-a-linternational/financer-ma-mobilite/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-029 · Financer ma mobilité (sortant) · Financer ma mobilité › Allocation UFA]"
+     ],
+     "text": "[Financing my mobility › UFA allowance] The UFA allowance is a subsidy financed by the French-German University. It provides funding for study periods or work placements (in companies or research laboratories) lasting from 2 to 12 months per academic year. The eligibility criteria for this grant are as follows: Follow an integrated curriculum supported by the UFA Be duly registered with the UFA, and be in a mobility phase (compulsory study period or work placement in the partner country or third country) Not be doing the traineeship abroad during a gap year or a sabbatical year"
+    },
+    {
+     "n": 3,
+     "citation": "[cl-028 · Financing my mobility (outgoing) · Financing my mobility › Mermoz grant]",
+     "doc_id": "cl-028",
+     "source_url": "https://centralelille.fr/en/international/partir-a-linternational/financer-ma-mobilite/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-029 · Financer ma mobilité (sortant) · Financer ma mobilité › Bourse Mermoz]"
+     ],
+     "text": "[Financing my mobility › Mermoz grant] The Mermoz grant is a subsidy based on social criteria funded by the Hauts-de-France Region which is aimed at students doing study periods or work placements abroad. The eligibility criteria for this grant are as follows: Have a family income quotient that is less than or equal to €30,000 Do a placement abroad of at least 4 weeks for studies or 12 weeks for internships Not be receiving international mobility aid from another French region Not be doing the placement abroad during a gap year or a sabbatical year Students enrolled at more than one institution can only claim a grant from the institution where they are studying. International students must have been resident in France for at least 2 years. Not have already received the Mermoz grant"
+    },
+    {
+     "n": 4,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Other scholarship and mobility support programmes · p.9 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Preparing your arrival › Other scholarship and mobility support programmes] Students from partner universities taking part in the Erasmus+ programme can apply for an Erasmus grant from their university to finance all or part of their mobility. These Erasmus+ grants are entirely the responsibility of the home university. Each country also offers a wide range of programmes to support travel and student mobility at local, regional, or national level. Check with your university’s student mobility office for more information. In addition to the Eiffel programme, and as part of the policy to make French higher education more attractive to local students, embassies, French consulates and French institutes abroad also offer their own programmes to fund student mobility to France (sometimes in conjunction with Campus France). … In addition to the Eiffel programme, and as part of the policy to make French higher education more attractive to local students, embassies, French consulates and French institutes abroad also offer their own programmes to fund student mobility to France (sometimes in conjunction with Campus France). You are therefore strongly advised to contact the Campus France office or the French Institute nearest to your place of residence for further information. They'll be able to tell you which funding programmes you may be eligible for. Finally, some companies are developing funding programmes to enable local students to study abroad. It's up to you to explore all the options available to you in your home country. rof ediug emocleW"
+    }
+   ],
+   "retrieved": [
+    "[cl-029 · Financer ma mobilité (sortant) · Financer ma mobilité › Bourse Erasmus +]",
+    "[cl-020 · Financing your mobility (incoming) · Financing your mobility › Scholarship et support programmes]",
+    "[cl-028 · Financing my mobility (outgoing) · Financing my mobility › UFA allowance]",
+    "[cl-028 · Financing my mobility (outgoing) · Financing my mobility › Mermoz grant]",
+    "[cl-074 · Aides financières · Aides financières]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Other scholarship and mobility support programmes · p.9 · 2026-27]"
+   ],
+   "latency": {
+    "retrieve": 1.31,
+    "generate": 2.77
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "间隔年期间出国交流不能拿 Erasmus+ 奖学金。",
+      "citations": [],
+      "supported": null,
+      "reason": "该结论句本身未标注引用；按规则只看本句引用，故记 null。"
+     },
+     {
+      "text": "Erasmus+ 奖学金的申请条件明确要求：交流不能安排在间隔年（année de césure）或休假年（année sabbatique）期间。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文资格条件明确列出不得在间隔年或休假年进行交流。"
+     },
+     {
+      "text": "Erasmus+ 项目面向进行学习或实习交流的学生。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文说明该奖学金面向进行学习或实习流动的学生。"
+     },
+     {
+      "text": "Erasmus+ 交流时长须为 2 至 12 个月。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文资格条件列出交流时长须为 2 至 12 个月。"
+     },
+     {
+      "text": "Erasmus+ 交流地点须在欧盟成员国及 Islande、Liechtenstein、Norvège、Turquie、Macédoine du Nord、Royaume-Uni、Serbie、Suisse 等名单内国家。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文列出欧盟成员国以及这些指定国家作为可交流国家。"
+     },
+     {
+      "text": "UFA 补贴同样排除间隔年或休假年。",
+      "citations": [
+       2
+      ],
+      "supported": true,
+      "reason": "原文 UFA 资格条件包含不得在间隔年或休假年进行国外实习。"
+     },
+     {
+      "text": "Mermoz 助学金同样排除间隔年或休假年。",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "原文 Mermoz 资格条件包含不得在间隔年或休假年进行国外 placement。"
+     },
+     {
+      "text": "交换生通常向母校申请 Erasmus+ 补助。",
+      "citations": [
+       4
+      ],
+      "supported": true,
+      "reason": "原文说明参加 Erasmus+ 的伙伴大学学生可向所在大学申请 Erasmus 补助。"
+     },
+     {
+      "text": "这类 Erasmus+ 补助完全由母校负责。",
+      "citations": [
+       4
+      ],
+      "supported": true,
+      "reason": "原文明确说这些 Erasmus+ 补助完全由母校负责。"
+     }
+    ],
+    "points": [
+     {
+      "point": "不能：间隔年或学术休假期间的出国不符合条件",
+      "covered": true
+     }
+    ]
+   }
+  },
+  "dev-019": {
+   "question": "Léonard de Vinci 宿舍离学校走路要多久？",
+   "answer": "结论：Léonard de Vinci 宿舍（Résidence Léonard De Vinci）离学校步行约 15 分钟 [1][2][3]。\n\n补充：该宿舍专门提供给里尔中央理工（École Centrale de Lille）的学生 [1][3]，提供设施齐全的单人和双人 studio，带独立厨房和卫生间 [1][2][3]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-078 · Vie de campus · Les résidences]",
+     "doc_id": "cl-078",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/vie-de-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-079 · Campus life · Residences]"
+     ],
+     "text": "[Les résidences] 🏡 ​ Les résidences CROUS proposent plusieurs types de chambres individuelles allant de 9m 2 à 18m 2 avec sanitaires et cuisine partagés ou individuels suivant le type de chambre. La connexion Wifi, la laverie, les salles de travail et de convivialité sont accessibles aux étudiants. Ces résidences sont éligibles à l’aide personnalisée au logement (APL). Centrale Lille est en partenariat avec le CROUS pour proposer des logements aux étudiants de l’ITEEM à la résidence Eiffel et aux étudiants de l’IG2I à la résidence Moreau . 🏡 ​ La résidence Léonard De Vinci est dédiée aux étudiants de l’École Centrale de Lille et située à 15 minutes à pied de l’école. Cette résidence propose des studios simples et doubles entièrement meublées avec cuisine et toilettes individuels. … Cette résidence propose des studios simples et doubles entièrement meublées avec cuisine et toilettes individuels. Pour plus de renseignements sur la Rez’ . 🏡​ La plateforme Centrale Lille x ImmoJeune Vous bénéficiez de l’accès à une plateforme de recherche de logements proches du campus ou sur la métropole lilloise : https://centralelille.immo-jeune.com . Afin de pouvoir vous connecter sur le site, vous aurez besoin d’un code campus à demander au pôle chargé de votre admission à Centrale Lille. Ces résidences sont éligibles à l’ aide personnalisée au logement (APL) ."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › International students at the École Centrale de Lille are housed in · p.12 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Settling in France › International students at the École Centrale de Lille are housed in] the Résidence Leonard De Vinci. Located 15 minutes' walk from the school, this hall of residence offers fully furnished single and double studios with individual kitchens and toilets. Paid Wi-Fi ac- cess, a study room, a laundry room, a gym, and a barbecue area are also available to students. This residence is eligible for the Aide personnalisée au logement (APL), a housing allowance designed to reduce the student's More information monthly rent payments. on the Rez' https://www.residence-vinci.fr/en"
+    },
+    {
+     "n": 3,
+     "citation": "[cl-018 · Life on campus · Life on campus › The L e onard o de Vinci Residence]",
+     "doc_id": "cl-018",
+     "source_url": "https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/vie-sur-le-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-019 · Vie sur le campus · La vie sur le campus › La Résidence Léonard de Vinci]"
+     ],
+     "text": "[Life on campus › The L e onard o de Vinci Residence] International students at the École Centrale de Lille are housed in the Leonard o D a Vinci Residence . Located 15 minutes’ walk from the school, this hall of residence offers fully furnished single and double studios with individual kitchens and toilets. Students also have access to Wi-Fi, a study room, laundry facilities, a gym, and a barbecue area. This residence is eligible for the Aide personnalisée au logement (APL), a housing allowance designed to reduce the student’s monthly rent payments."
+    }
+   ],
+   "retrieved": [
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › Accommodation · p.12 · 2026-27]",
+    "[cl-078 · Vie de campus · Les résidences]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › International students at the École Centrale de Lille are housed in · p.12 · 2026-27]",
+    "[cl-018 · Life on campus · Life on campus › The L e onard o de Vinci Residence]",
+    "[cl-018 · Life on campus · Life on campus › CROUS Halls of Residence]",
+    "[cl-073 · International (student life) · Finding Accommodation When Arriving at Centrale Lille]"
+   ],
+   "latency": {
+    "retrieve": 1.15,
+    "generate": 2.31
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "Léonard de Vinci 宿舍（Résidence Léonard De Vinci）离学校步行约 15 分钟。",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "[1]写明距学校步行15分钟，[2][3]也写明15分钟步行。"
+     },
+     {
+      "text": "该宿舍专门提供给里尔中央理工（École Centrale de Lille）的学生。",
+      "citations": [
+       1,
+       3
+      ],
+      "supported": true,
+      "reason": "[1]写明该宿舍专供École Centrale de Lille学生，[3]也说明该校国际学生入住该宿舍。"
+     },
+     {
+      "text": "该宿舍提供设施齐全的单人和双人 studio，带独立厨房和卫生间。",
+      "citations": [
+       1,
+       2,
+       3
+      ],
+      "supported": true,
+      "reason": "三段原文均提到提供带独立厨房和卫生间的全套家具单/双人studio。"
+     }
+    ],
+    "points": [
+     {
+      "point": "官网和欢迎手册写步行约 15 分钟",
+      "covered": true
+     },
+     {
+      "point": "S8/S9 项目介绍和 Fact Sheet 写 10 分钟以内",
+      "covered": false
+     }
+    ]
+   }
+  },
+  "dev-020": {
+   "question": "学校有多少个硕士项目？其中几个是全英文授课？",
+   "answer": "资料中没有关于学校硕士项目数量、以及其中全英文授课项目数量的信息，因此无法回答。[1][2][3][4][5][6] 现有资料只涉及英文授课的交换学期（English-Taught Exchange Semester，30 ECTS）等交换项目课程结构，未提及硕士项目统计[1][2][3]。建议向学校国际交流相关部门（如负责 International Exchange Programmes 的部门）咨询，但资料中未给出具体联系方式。",
+   "found": false,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.7 · 2026-27 v0]",
+     "doc_id": "cl-048",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/Z5wZBtEXtTkYBDA/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[English-taught Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS)] Discipline Electives (24 ECTS) Common Core Courses (1 ECTS) ▪ 6 electives to choose in any department ▪ French Language Classes (FLE, 1 ECTS) o CMA (Chemistry and Materials) 7 o EEA (Electronics, Electrotechnics, Automatics) Other components (5 ECTS) o ESO (Enterprise and Society) ▪ Research Immersion Project (IRE, 5 ECTS) o MIN (Mathematics and Computer Science) o MSO (Mechanisms & Structures) NB : select 1 course per block (A1, A2, A3, B1, B2, B3). See next slide for the list of English-Taught electives offered in Spring."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-003 · S8 programme presentation (ENG) · The exchange programme · p.3 · 2026]",
+     "doc_id": "cl-003",
+     "source_url": "https://centralelille.fr/wp-content/uploads/pdf/2026-presentation-s8-ENG_compressed.pdf",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[The exchange programme] École Centrale de Lille has designed a semester-long programme fully taught in English and granting Full Semester access to a large selection of course units to international students coming from our academic Programme partners worldwide."
+    },
+    {
+     "n": 3,
+     "citation": "[cl-044 · EC-Lille International Exchange Programmes 2026-27 · International Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.22 · 2026-27 v0]",
+     "doc_id": "cl-044",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/X2fQK75mDYoM8FK/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[International Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS)] Discipline Electives (24 ECTS) Common Core Courses (1 ECTS) ▪ 6 electives to choose in any department ▪ French Language Classes (FLE, 1 ECTS) o CMA (Chemistry and Materials) 22 o EEA (Electronics, Electrotechnics, Automatics) Other components (5 ECTS) o ESO (Enterprise and Society) ▪ Research Immersion Project (IRE, 5 ECTS) o MIN (Mathematics and Computer Science) o MSO (Mechanisms & Structures) NB : select 1 course per block (A1, A2, A3, B1, B2, B3). See next slide for the list of English-Taught electives offered in Spring."
+    },
+    {
+     "n": 4,
+     "citation": "[cl-049 · ENSCL International English-taught Exchange Programmes 2026-27 · Year 3 Semester or Full Year Exchange: › Major-related Courses (13 ECTS) Optimisation and Reliability of Materials Modern Foreign Languages (2 ECTS) · p.13 · 2026-27 v0]",
+     "doc_id": "cl-049",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/C95C2DQDXBJReFC/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Year 3 Semester or Full Year Exchange: › Major-related Courses (13 ECTS) Optimisation and Reliability of Materials Modern Foreign Languages (2 ECTS)] (Taught in English language) ▪ English Language (LVA, 2 ECTS) or ▪ Materials and Engineering (4 ECTS): Damage and Reliability ▪ Second Modern Foreign Language (LVB, 2 ECTS): French 13 of Materials / Finite elements method / Digital approaches and Language / French Culture and Society artificial intelligence ▪ The “Material Solutions” (5 ECTS): High Performance Experimental Practice (15 ECTS) Materials / Surface Treatments / End-of-life Materials ▪ Research Project (300 hrs, 2 days/week)"
+    },
+    {
+     "n": 5,
+     "citation": "[cl-045 · ENSCL International Exchange Programmes 2026-27 · International Exchange Programmes (non ) degree › Major-related Courses (13 ECTS) Optimisation and Reliability of Materials Modern Foreign Languages (2 ECTS) · p.21 · 2026-27 v0]",
+     "doc_id": "cl-045",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/S7rBxGDRTNyLiWX/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[International Exchange Programmes (non ) degree › Major-related Courses (13 ECTS) Optimisation and Reliability of Materials Modern Foreign Languages (2 ECTS)] (Taught in English language) ▪ English Language (LVA, 2 ECTS) or ▪ Materials and Engineering (4 ECTS): Damage and Reliability ▪ Second Modern Foreign Language (LVB, 2 ECTS): French 21 of Materials / Finite elements method / Digital approaches and Language / French Culture and Society artificial intelligence ▪ The “Material Solutions” (5 ECTS): High Performance Experimental Practice (15 ECTS) Materials / Surface Treatments / End-of-life Materials ▪ Research Project (300 hrs, 2 days/week)"
+    },
+    {
+     "n": 6,
+     "citation": "[cl-041 · ENSCL Double Degree 2026-27 · Double Degree: Year 1 & Year 2 Track › Common Core Courses (23 ECTS) Modern Foreign Languages (3 ECTS) · p.8 · 2026-27 v0]",
+     "doc_id": "cl-041",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/aATFxGK2C8fbgYF/download",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Double Degree: Year 1 & Year 2 Track › Common Core Courses (23 ECTS) Modern Foreign Languages (3 ECTS)] ▪ Organic and Polymer Chemistry (6 ECTS): Structure and ▪ English Language (LVA, 1.5 ECTS) reactivity of organic molecules – Part II / Applied molecular ▪ Second Modern Foreign Language (LVB, 1.5 ECTS): spectroscopy - Part II / Polymer Chemistry German, Spanish, Italian, Japanese or French ▪ Synthesis and Analysis of Solids (7 ECTS): Analysis of ▪ Optional: Third Modern Foreign Language (LVC, no ECTS) 8 solids / Mechanical Analysis / Inorganic Synthesis / Treatment of Analytical Data"
+    }
+   ],
+   "retrieved": [
+    "[cl-048 · EC-Lille English-taught Exchange Programmes 2026-27 · English-taught Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.7 · 2026-27 v0]",
+    "[cl-003 · S8 programme presentation (ENG) · The exchange programme · p.3 · 2026]",
+    "[cl-044 · EC-Lille International Exchange Programmes 2026-27 · International Exchange Programmes (non degree) › English-Taught Exchange Semester (30 ECTS) · p.22 · 2026-27 v0]",
+    "[cl-049 · ENSCL International English-taught Exchange Programmes 2026-27 · Year 3 Semester or Full Year Exchange: › Major-related Courses (13 ECTS) Optimisation and Reliability of Materials Modern Foreign Languages (2 ECTS) · p.13 · 2026-27 v0]",
+    "[cl-045 · ENSCL International Exchange Programmes 2026-27 · International Exchange Programmes (non ) degree › Major-related Courses (13 ECTS) Optimisation and Reliability of Materials Modern Foreign Languages (2 ECTS) · p.21 · 2026-27 v0]",
+    "[cl-041 · ENSCL Double Degree 2026-27 · Double Degree: Year 1 & Year 2 Track › Common Core Courses (23 ECTS) Modern Foreign Languages (3 ECTS) · p.8 · 2026-27 v0]"
+   ],
+   "latency": {
+    "retrieve": 0.22,
+    "generate": 1.89
+   }
+  },
+  "dev-021": {
+   "question": "我是非欧盟学生，拿着学生签证到了法国，要先办哪两件手续？",
+   "answer": "资料没有明确写「抵达后必须依次办两件手续」，但相关要求有这些：\n\n1. 签证生效手续（validation du visa）：资料说学生抵达后有三个月时间完成签证 validation（valider leur visa）[1]。持 VLS-TS étudiant 的学生，该签证同时具有居留证效力 [2][1]。\n\n2. 居留证／居留证续签：如果在「学生」VLS-TS 或居留证有效期之后还要继续在法国学习，须在居留证件到期前 4 至 2 个月通过 ANEF 网站申请更新；未遵守最少 2 个月期限需缴 180 欧元费用，另加学生居留证本身的 75 欧元费用 [3]。\n\n其他抵达后的行政手续（居留证或签证 validation、疾病保险/互助保险、租房合同、开银行账户、行政注册 inscription administrative）可在迎新周（semaine d'accueil）期间由学生社团和行政部门协助完成 [4]。国际与学术关系处（pôle relations internationales et académiques）也可提供帮助：预约办公室 E-108b，或邮件 international.mobility@centralelille.fr [3]。\n\n具体「两件」是哪两件，资料未说明，建议按上面第 1、2 点并联系该处确认 [3]。",
+   "found": true,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-015 · Préparer son arrivée · Préparer son arrivée › Effectuer sa demande de visa]",
+     "doc_id": "cl-015",
+     "source_url": "https://centralelille.fr/international/venir-etudier-a-centrale-lille/preparer-son-arrivee/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-014 · Preparing for your arrival · Preparing for your arrival › Applying for a visa]"
+     ],
+     "text": "[Préparer son arrivée › Effectuer sa demande de visa] Un visa étudiant n’est pas nécessaire pour les étudiants ressortissants d'un pays de l'Espace économique européen ou de Suisse. Les étudiants extra-communautaires devront obtenir un visa de type « VLS-TS étudiant » pour venir étudier en France. Nous leur conseillons de commencer les démarches le plus tôt possible car celles-ci peuvent prendre plusieurs semaines. Pour ce faire, ils devront se rapprocher de l’ Espace Campus France ( www.campusfrance.org/fr/espaces ) le plus proche de leur lieu de résidence puis s’enregistrer sur la plateforme Études en France et suivre la procédure pré-consulaire simplifiée de demande de visa. Pour les pays n’ayant pas accès à la plateforme Études en France , les étudiants devront se rapprocher du consulat de France dont dépend leur lieu de résidence. … Pour les pays n’ayant pas accès à la plateforme Études en France , les étudiants devront se rapprocher du consulat de France dont dépend leur lieu de résidence. Les étudiants extra-communautaires venant d’une université partenaire européenne, s’ils remplissent les critères, pourront passer par une procédure spécifique simplifiée. Pour plus d’informations à ce sujet, nous vous invitons à nous contacter via l’adresse . Plus d’informations sur les visas étudiants : https://france-visas.gouv.fr/en-US/web/france-visas/student À leur arrivée, les étudiants ont trois mois pour valider leur visa . Le pôle relations internationales et académiques de Centrale Lille les accompagne dans cette démarche"
+    },
+    {
+     "n": 2,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Applying for a visa · p.10 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Preparing your arrival › Applying for a visa] A student visa is not required for students from countries within the European Economic Area or Switzerland. If you are not a national of a country in the European Economic Area or Switzerland, you must obtain a visa to enter and study in France. To find out what type of visa you need, the France visas website lets you run a simulation. In most cases, you will need to obtain a long- stay visa valid as a residence permit (VLS-TS étudiant)."
+    },
+    {
+     "n": 3,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Guidance and support services › If you are continuing your studies in France beyond the period of validity of your \"student\" VLS-TS or residence permit, you must Student residency permit · p.56 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Guidance and support services › If you are continuing your studies in France beyond the period of validity of your \"student\" VLS-TS or residence permit, you must Student residency permit] apply for renewal on the ANEF website (https://administration- To help you with the administrative formalities etrangers-en-france.interieur.gouv.fr/particuliers/#/), between 4 involved in obtaining or renewing your student and 2 months before the expiry date of your residence document. residence permit, the International and Academic Relations Department can provide Please note that if you fail to comply with the minimum 2-month you with assistance: deadline, you will be required to pay a fee of 180 euros, in addition • by appointment, office E-108b to the 75 euros corresponding to the cost of a student residence permit. • at information sessions organised each year The same procedure must be followed when each residence permit expires, if the stay in France is extended. … • at information sessions organised each year The same procedure must be followed when each residence permit expires, if the stay in France is extended. • by email international.mobility@centralelille.fr"
+    },
+    {
+     "n": 4,
+     "citation": "[cl-017 · Accueil et accompagnement · Accueil et accompagnement › Accompagnement pour les démarches administratives]",
+     "doc_id": "cl-017",
+     "source_url": "https://centralelille.fr/international/venir-etudier-a-centrale-lille-2/accueil-et-accompagnement/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Accueil et accompagnement › Accompagnement pour les démarches administratives] Intégrer l’établissement en tant qu’étudiant international nécessite différentes formalités administratives qui peuvent sembler complexes. Un certain nombre de ces démarches se font en ligne et en amont de votre arrivée. L’un des objectifs de la semaine d’accueil est justement de faciliter l’accomplissement des quelques démarches administratives à faire une fois sur place. Qu’il s’agisse du permis de séjour ou de la validation du visa, de l’assurance maladie ou de la mutuelle, du contrat de location, de l’ouverture d’un compte en banque, ou de l’inscription administrative, les associations étudiantes et l’administration vous aident pour effectuer ou finaliser toutes ces démarches."
+    }
+   ],
+   "retrieved": [
+    "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Applying for a visa · p.10 · 2026-27]",
+    "[cl-015 · Préparer son arrivée · Préparer son arrivée › Effectuer sa demande de visa]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Guidance and support services › If you are continuing your studies in France beyond the period of validity of your \"student\" VLS-TS or residence permit, you must Student residency permit · p.56 · 2026-27]",
+    "[cl-002 · Fact Sheet 2026-27 · Centrale Lille provides a comprehensive support to international students until they complete their mobility · p.5 · 2026-27]",
+    "[cl-017 · Accueil et accompagnement · Accueil et accompagnement › Accompagnement pour les démarches administratives]",
+    "[cl-079 · Campus life · Residences]"
+   ],
+   "latency": {
+    "retrieve": 1.18,
+    "generate": 4.14
+   },
+   "judge": {
+    "claims": [
+     {
+      "text": "学生抵达后有三个月时间完成签证 validation（valider leur visa）。",
+      "citations": [
+       1
+      ],
+      "supported": true,
+      "reason": "原文[1]明确说学生抵达后有三个月的期限来验证签证。"
+     },
+     {
+      "text": "持 VLS-TS étudiant 的学生，该签证同时具有居留证效力。",
+      "citations": [
+       2,
+       1
+      ],
+      "supported": true,
+      "reason": "原文[2]说明长期签证可作为居留证使用，即 VLS-TS étudiant。"
+     },
+     {
+      "text": "如果在「学生」VLS-TS 或居留证有效期之后还要继续在法国学习，须在居留证件到期前 4 至 2 个月通过 ANEF 网站申请更新。",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "原文[3]明确要求在居留证件到期前 4 至 2 个月通过 ANEF 网站申请续签。"
+     },
+     {
+      "text": "未遵守最少 2 个月期限需缴 180 欧元费用，另加学生居留证本身的 75 欧元费用。",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "原文[3]明确说未遵守最少 2 个月期限需缴 180 欧元，另加学生居留证的 75 欧元费用。"
+     },
+     {
+      "text": "其他抵达后的行政手续包括居留证或签证 validation、疾病保险/互助保险、租房合同、开银行账户、行政注册 inscription administrative。",
+      "citations": [
+       4
+      ],
+      "supported": true,
+      "reason": "原文[4]列举了居留证或签证验证、疾病保险或互助保险、租房合同、开银行账户、行政注册等手续。"
+     },
+     {
+      "text": "这些手续可在迎新周（semaine d'accueil）期间由学生社团和行政部门协助完成。",
+      "citations": [
+       4
+      ],
+      "supported": true,
+      "reason": "原文[4]说迎新周的目标之一是便利办理这些手续，且学生社团和行政部门会帮助完成或最终完成这些手续。"
+     },
+     {
+      "text": "国际与学术关系处（pôle relations internationales et académiques）可提供帮助。",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "原文[3]说国际与学术关系处可在办理或续签学生居留证的行政手续方面提供协助。"
+     },
+     {
+      "text": "可通过预约办公室 E-108b 或邮件 international.mobility@centralelille.fr 联系该处。",
+      "citations": [
+       3
+      ],
+      "supported": true,
+      "reason": "原文[3]列出了预约办公室 E-108b 和邮件 international.mobility@centralelille.fr 两种联系/协助方式。"
+     }
+    ],
+    "points": [
+     {
+      "point": "入境 3 个月内在线验证 VLS-TS 签证",
+      "covered": true
+     },
+     {
+      "point": "在 etudiant-etranger.ameli.fr 注册法国医保",
+      "covered": false
+     }
+    ]
+   }
+  },
+  "dev-022": {
+   "question": "在 Villeneuve d'Ascq 校区有人受伤该打什么电话？Léonard de Vinci 宿舍有除颤器吗？",
+   "answer": "未找到依据：现有资料没有任何关于校区受伤急救电话或紧急号码的信息 [1][2][3][4][5][6]，也没有提到 Léonard de Vinci 宿舍是否配备除颤器（défibrillateur）[1][2][3][5]。资料只涉及住宿、APL/ALS 房补及 CROUS 宿舍等信息 [1][2][3][4][5][6]。建议向学校接待或国际学生服务部门确认；如需房补相关事宜，可向 CAF 咨询 [4]，住宿问题可联系负责你入学的部门（pôle chargé de votre admission）[5]。",
+   "found": false,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › International students at the École Centrale de Lille are housed in · p.12 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Settling in France › International students at the École Centrale de Lille are housed in] the Résidence Leonard De Vinci. Located 15 minutes' walk from the school, this hall of residence offers fully furnished single and double studios with individual kitchens and toilets. Paid Wi-Fi ac- cess, a study room, a laundry room, a gym, and a barbecue area are also available to students. This residence is eligible for the Aide personnalisée au logement (APL), a housing allowance designed to reduce the student's More information monthly rent payments. on the Rez' https://www.residence-vinci.fr/en"
+    },
+    {
+     "n": 2,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › Accommodation · p.12 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Settling in France › Accommodation] If you are an exchange student, Centrale Lille will offer you a room. It can be located in the Léonard de Vinci residence or in a CROUS residence."
+    },
+    {
+     "n": 3,
+     "citation": "[cl-018 · Life on campus · Life on campus › The L e onard o de Vinci Residence]",
+     "doc_id": "cl-018",
+     "source_url": "https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/vie-sur-le-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-019 · Vie sur le campus · La vie sur le campus › La Résidence Léonard de Vinci]"
+     ],
+     "text": "[Life on campus › The L e onard o de Vinci Residence] International students at the École Centrale de Lille are housed in the Leonard o D a Vinci Residence . Located 15 minutes’ walk from the school, this hall of residence offers fully furnished single and double studios with individual kitchens and toilets. Students also have access to Wi-Fi, a study room, laundry facilities, a gym, and a barbecue area. This residence is eligible for the Aide personnalisée au logement (APL), a housing allowance designed to reduce the student’s monthly rent payments."
+    },
+    {
+     "n": 4,
+     "citation": "[cl-075 · Financial aid · Housing assistance]",
+     "doc_id": "cl-075",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/en/financial-aid/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-074 · Aides financières · Les aides aux logements]"
+     ],
+     "text": "[Housing assistance] To help you pay your rent and utilities, you may be eligible for Personalized Housing Assistance (APL) or Social Housing Assistance (ALS) . These benefits are calculated based on your income and are paid by the Family Allowance Fund (CAF) under certain conditions. . You must be a tenant or co-tenant and have a lease in your name to be eligible for financial assistance. ALS can be granted for a room in a student residence or university hall of residence, as well as for a studio, apartment, or house in the city. It is the most common form of assistance paid to students. APL is paid directly by the CAF to approved housing providers. Most housing is subsidized, particularly that managed by HLM organizations and CROUS residences. … Most housing is subsidized, particularly that managed by HLM organizations and CROUS residences. These residences are eligible for personalized housing assistance (APL). Learn more here ."
+    },
+    {
+     "n": 5,
+     "citation": "[cl-078 · Vie de campus · Les résidences]",
+     "doc_id": "cl-078",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/vie-de-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-079 · Campus life · Residences]"
+     ],
+     "text": "[Les résidences] 🏡 ​ Les résidences CROUS proposent plusieurs types de chambres individuelles allant de 9m 2 à 18m 2 avec sanitaires et cuisine partagés ou individuels suivant le type de chambre. La connexion Wifi, la laverie, les salles de travail et de convivialité sont accessibles aux étudiants. Ces résidences sont éligibles à l’aide personnalisée au logement (APL). Centrale Lille est en partenariat avec le CROUS pour proposer des logements aux étudiants de l’ITEEM à la résidence Eiffel et aux étudiants de l’IG2I à la résidence Moreau . 🏡 ​ La résidence Léonard De Vinci est dédiée aux étudiants de l’École Centrale de Lille et située à 15 minutes à pied de l’école. Cette résidence propose des studios simples et doubles entièrement meublées avec cuisine et toilettes individuels. … Cette résidence propose des studios simples et doubles entièrement meublées avec cuisine et toilettes individuels. Pour plus de renseignements sur la Rez’ . 🏡​ La plateforme Centrale Lille x ImmoJeune Vous bénéficiez de l’accès à une plateforme de recherche de logements proches du campus ou sur la métropole lilloise : https://centralelille.immo-jeune.com . Afin de pouvoir vous connecter sur le site, vous aurez besoin d’un code campus à demander au pôle chargé de votre admission à Centrale Lille. Ces résidences sont éligibles à l’ aide personnalisée au logement (APL) ."
+    },
+    {
+     "n": 6,
+     "citation": "[cl-003 · S8 programme presentation (ENG) · Welcoming International Students › the Léonard de Vinci Residence located 10 minutes walking distance from the Quality Certification · p.6 · 2026]",
+     "doc_id": "cl-003",
+     "source_url": "https://centralelille.fr/wp-content/uploads/pdf/2026-presentation-s8-ENG_compressed.pdf",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Welcoming International Students › the Léonard de Vinci Residence located 10 minutes walking distance from the Quality Certification] school. The residence offers a very friendly environment with regular events being organised all year long. Our commitment to providing high quality support and guidance to international Students may choose between two types students has been recognised at the highest of flats: individual studios (circa 20sqm, level with the award of the Bienvenue en incl. a bedroom, a kitchenette, an en suite France 3* quality certification (2025-2030). shower room with toilets) or 2-person flats (circa 40sqm with two individual bedrooms, IN ADDITION a common kitchen and a shared shower FRCOLMU B€ T2I8M9E TO €499 AN ARRIVAL KIT MONTHLY ALL CHARGES IS AVAILABLE ON room with separate toilets). INCLUDED DEMAND FOR A FEE Photo @clubtime.eclille on facebook YB KROWESRUOC YB RETSEMES"
+    }
+   ],
+   "retrieved": [
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › International students at the École Centrale de Lille are housed in · p.12 · 2026-27]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › Accommodation · p.12 · 2026-27]",
+    "[cl-018 · Life on campus · Life on campus › The L e onard o de Vinci Residence]",
+    "[cl-075 · Financial aid · Housing assistance]",
+    "[cl-078 · Vie de campus · Les résidences]",
+    "[cl-003 · S8 programme presentation (ENG) · Welcoming International Students › the Léonard de Vinci Residence located 10 minutes walking distance from the Quality Certification · p.6 · 2026]"
+   ],
+   "latency": {
+    "retrieve": 1.43,
+    "generate": 2.08
+   }
+  },
+  "dev-023": {
+   "question": "Léonard de Vinci 宿舍可以养猫吗？",
+   "answer": "资料中没有关于 Léonard de Vinci 宿舍能否养宠物的规定，因此无法回答。资料只提到该宿舍的房型（配备独立厨房和卫生间的单人或双人 studio）及相关设施 [1][2][3]。如需了解宿规，资料建议向该宿舍（la Rez'）咨询更多信息 [1][2]，也可联系负责你入学的部门（pôle chargé de votre admission）[1] 或行政办公室、国际关系办公室 [4]。",
+   "found": false,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-078 · Vie de campus · Les résidences]",
+     "doc_id": "cl-078",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/vie-de-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-079 · Campus life · Residences]"
+     ],
+     "text": "[Les résidences] 🏡 ​ Les résidences CROUS proposent plusieurs types de chambres individuelles allant de 9m 2 à 18m 2 avec sanitaires et cuisine partagés ou individuels suivant le type de chambre. La connexion Wifi, la laverie, les salles de travail et de convivialité sont accessibles aux étudiants. Ces résidences sont éligibles à l’aide personnalisée au logement (APL). Centrale Lille est en partenariat avec le CROUS pour proposer des logements aux étudiants de l’ITEEM à la résidence Eiffel et aux étudiants de l’IG2I à la résidence Moreau . 🏡 ​ La résidence Léonard De Vinci est dédiée aux étudiants de l’École Centrale de Lille et située à 15 minutes à pied de l’école. Cette résidence propose des studios simples et doubles entièrement meublées avec cuisine et toilettes individuels. … Cette résidence propose des studios simples et doubles entièrement meublées avec cuisine et toilettes individuels. Pour plus de renseignements sur la Rez’ . 🏡​ La plateforme Centrale Lille x ImmoJeune Vous bénéficiez de l’accès à une plateforme de recherche de logements proches du campus ou sur la métropole lilloise : https://centralelille.immo-jeune.com . Afin de pouvoir vous connecter sur le site, vous aurez besoin d’un code campus à demander au pôle chargé de votre admission à Centrale Lille. Ces résidences sont éligibles à l’ aide personnalisée au logement (APL) ."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › International students at the École Centrale de Lille are housed in · p.12 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Settling in France › International students at the École Centrale de Lille are housed in] the Résidence Leonard De Vinci. Located 15 minutes' walk from the school, this hall of residence offers fully furnished single and double studios with individual kitchens and toilets. Paid Wi-Fi ac- cess, a study room, a laundry room, a gym, and a barbecue area are also available to students. This residence is eligible for the Aide personnalisée au logement (APL), a housing allowance designed to reduce the student's More information monthly rent payments. on the Rez' https://www.residence-vinci.fr/en"
+    },
+    {
+     "n": 3,
+     "citation": "[cl-018 · Life on campus · Life on campus › The L e onard o de Vinci Residence]",
+     "doc_id": "cl-018",
+     "source_url": "https://centralelille.fr/en/international/venir-etudier-a-centrale-lille/vie-sur-le-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-019 · Vie sur le campus · La vie sur le campus › La Résidence Léonard de Vinci]"
+     ],
+     "text": "[Life on campus › The L e onard o de Vinci Residence] International students at the École Centrale de Lille are housed in the Leonard o D a Vinci Residence . Located 15 minutes’ walk from the school, this hall of residence offers fully furnished single and double studios with individual kitchens and toilets. Students also have access to Wi-Fi, a study room, laundry facilities, a gym, and a barbecue area. This residence is eligible for the Aide personnalisée au logement (APL), a housing allowance designed to reduce the student’s monthly rent payments."
+    },
+    {
+     "n": 4,
+     "citation": "[cl-073 · International (student life) · Finding Accommodation When Arriving at Centrale Lille]",
+     "doc_id": "cl-073",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/en/international/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Finding Accommodation When Arriving at Centrale Lille] ImmoJeune is a partner platform of Centrale Lille Insitut : 🔗 https://centralelille.immojeune.com This service is available to students, interns, PhD candidates, and postdoctoral researchers for rental periods starting from one semester. This is an additional housing option complementing the Vinci residence and the CROUS residences . How It Works? Contact the administration (Academic Office, International Relations Office, or Human Resources) to obtain a Campus Code . Create an account on the platform using your email address, a password, and your campus (Villeneuve d’Ascq or Lens). Search for accommodation independently. Users manage their own searches and contact landlords or managers directly (private student residences, shared flats, individual landlords, etc.)."
+    }
+   ],
+   "retrieved": [
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › Accommodation · p.12 · 2026-27]",
+    "[cl-078 · Vie de campus · Les résidences]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Settling in France › International students at the École Centrale de Lille are housed in · p.12 · 2026-27]",
+    "[cl-018 · Life on campus · Life on campus › The L e onard o de Vinci Residence]",
+    "[cl-018 · Life on campus · Life on campus › CROUS Halls of Residence]",
+    "[cl-073 · International (student life) · Finding Accommodation When Arriving at Centrale Lille]"
+   ],
+   "latency": {
+    "retrieve": 1.43,
+    "generate": 2.63
+   }
+  },
+  "dev-024": {
+   "question": "里尔哪家火锅最好吃？",
+   "answer": "资料中没有关于里尔火锅店的信息，无法推荐。资料只提供了校园餐饮信息：里尔校区有大学食堂（如 R.U Barrois、R.U Sully）、CROUS 餐饮服务及各类咖啡厅、面包店等，可使用 Izly 卡支付 [1][2]。关于校外餐饮推荐，资料没有相关内容，建议直接咨询学校相关部门或国际学生服务。",
+   "found": false,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Life on campus › Lille Campus de la cité scientifique · p.29 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Life on campus › Lille Campus de la cité scientifique] Gand 1 Sully University Restaurant 8 (S)pace' Parisel 2 SUP cafeterias 9 ENSCL cafeterias 3 Maison des Elèves Cafeterias 10 Barrois University Restaurant 4 Culture Cafés 11 O Kiosk sandwich shops 5 3.14 Cafeterias 12 Bonduelle La Boutique outlets 6 Friterie food trucks 13 La Famille bakeries 7 SN1 Cafeterias Possibility of paying with the Izly card 29 rof ediug emocleW"
+    },
+    {
+     "n": 2,
+     "citation": "[cl-079 · Campus life · University restaurants]",
+     "doc_id": "cl-079",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/en/vie-de-campus/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-078 · Vie de campus · Les restaurants universitaires]"
+     ],
+     "text": "[University restaurants] 🍽️ As a student at Centrale Lille, you have access to CROUS catering services . 📍 There are two university restaurants on the Villeneuve d’Ascq campus and near the Centrale Lille buildings: the R.U Barrois and the R.U Sully . 📍 On the Lens campus , the university restaurant is located just opposite the IG2I. You can view menus and check opening hours here ."
+    }
+   ],
+   "retrieved": [
+    "[cl-050 · Welcome guide for international students 2026-27 · Life on campus › Lille Campus de la cité scientifique · p.29 · 2026-27]",
+    "[cl-079 · Campus life · University restaurants]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Life on campus · p.28 · 2026-27]",
+    "[cl-018 · Life on campus · Life on campus › Campus life, sport and facilities]",
+    "[cl-079 · Campus life · Nearby]",
+    "[cl-018 · Life on campus · Life on campus › Accommodation]"
+   ],
+   "latency": {
+    "retrieve": 5.1,
+    "generate": 2.31
+   }
+  },
+  "dev-025": {
+   "question": "Est-ce que l’école rembourse les billets d’avion des étudiants internationaux ?",
+   "answer": "Aucune des informations disponibles ne mentionne un remboursement des billets d'avion pour les étudiants internationaux; je ne peux donc pas le confirmer. Les documents indiquent seulement que Centrale Lille accompagne financièrement les étudiants et qu'ils peuvent candidater à trois principaux dispositifs d'aide gérés par l'école, d'autres dispositifs existant selon leur situation [1][2]. Pour les bourses de mobilité, il est aussi conseillé de se renseigner auprès de l'université d'origine (programme Erasmus+), des ambassades, consulats, instituts français ou du bureau Campus France le plus proche [3]. Pour savoir si les frais de transport peuvent être pris en charge, adressez-vous au service en charge des aides à la mobilité internationale de Centrale Lille [1][2].",
+   "found": false,
+   "warnings": [],
+   "error": null,
+   "sources": [
+    {
+     "n": 1,
+     "citation": "[cl-072 · International (vie étudiante) · Comment financer sa mobilité internationale ?]",
+     "doc_id": "cl-072",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/international-2/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [],
+     "text": "[Comment financer sa mobilité internationale ?] Centrale Lille accompagne financièrement les étudiants pour leur permettre d’envisager sereinement leur séjour à l’étranger. Les étudiants ont la possibilité de postuler aux trois principaux dispositifs d’aide gérés par Centrale Lille. D’autres dispositifs existent également en fonction de la situation des étudiants. 👉 En savoir plus ici ."
+    },
+    {
+     "n": 2,
+     "citation": "[cl-074 · Aides financières · L'aide à la mobilité internationale]",
+     "doc_id": "cl-074",
+     "source_url": "https://ma-vie-etudiante.centralelille.fr/aides-financieres-2/",
+     "validity": "unknown",
+     "access": "public",
+     "also_in": [
+      "[cl-075 · Financial aid · International Mobility Support]"
+     ],
+     "text": "[L'aide à la mobilité internationale] Centrale Lille encourage les mobilités à l’international et accompagne financièrement les étudiants pour leur permettre d’envisager sereinement leur séjour à l’étranger. Les étudiants ont la possibilité de postuler aux trois principaux dispositifs d’aide gérés par Centrale Lille. D’autres dispositifs existent également en fonction de la situation des étudiants. En savoir plus ici ."
+    },
+    {
+     "n": 3,
+     "citation": "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Other scholarship and mobility support programmes · p.9 · 2026-27]",
+     "doc_id": "cl-050",
+     "source_url": "https://nextcloud.centralelille.fr/index.php/s/PkgGqjiCWAbGSGc/download",
+     "validity": "active",
+     "access": "public",
+     "also_in": [],
+     "text": "[Preparing your arrival › Other scholarship and mobility support programmes] Students from partner universities taking part in the Erasmus+ programme can apply for an Erasmus grant from their university to finance all or part of their mobility. These Erasmus+ grants are entirely the responsibility of the home university. Each country also offers a wide range of programmes to support travel and student mobility at local, regional, or national level. Check with your university’s student mobility office for more information. In addition to the Eiffel programme, and as part of the policy to make French higher education more attractive to local students, embassies, French consulates and French institutes abroad also offer their own programmes to fund student mobility to France (sometimes in conjunction with Campus France). … In addition to the Eiffel programme, and as part of the policy to make French higher education more attractive to local students, embassies, French consulates and French institutes abroad also offer their own programmes to fund student mobility to France (sometimes in conjunction with Campus France). You are therefore strongly advised to contact the Campus France office or the French Institute nearest to your place of residence for further information. They'll be able to tell you which funding programmes you may be eligible for. Finally, some companies are developing funding programmes to enable local students to study abroad. It's up to you to explore all the options available to you in your home country. rof ediug emocleW"
+    }
+   ],
+   "retrieved": [
+    "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Health insurance · p.11 · 2026-27]",
+    "[cl-014 · Preparing for your arrival · Preparing for your arrival › If you are a national of a country outside the European Union and you have a certificate of registration]",
+    "[cl-072 · International (vie étudiante) · Comment financer sa mobilité internationale ?]",
+    "[cl-074 · Aides financières · L'aide à la mobilité internationale]",
+    "[cl-050 · Welcome guide for international students 2026-27 · Preparing your arrival › Other scholarship and mobility support programmes · p.9 · 2026-27]",
+    "[cl-002 · Fact Sheet 2026-27 · EU students are strongly advised to request the European · p.5 · 2026-27]"
+   ],
+   "latency": {
+    "retrieve": 1.72,
+    "generate": 2.55
+   }
+  }
+ }
+}

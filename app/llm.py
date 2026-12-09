@@ -26,7 +26,11 @@ def chat_json(prompt: str, *, system: str | None = None, max_tokens: int = 400, 
             timeout=timeout,
         )
         resp.raise_for_status()
-        data = json.loads(resp.json()["choices"][0]["message"]["content"])
+        choice = resp.json()["choices"][0]
+        if choice.get("finish_reason") == "length":
+            # 推理 token 也算在 max_tokens 里：推理用完额度时正文为空或写到一半，报清楚原因
+            raise LLMError(f"输出被截断（max_tokens={max_tokens} 不够，推理占掉了大部分）")
+        data = json.loads(choice["message"]["content"])
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
         raise LLMError(f"{type(e).__name__}: {e}") from e
     if not isinstance(data, dict):

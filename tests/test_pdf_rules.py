@@ -94,3 +94,17 @@ def test_short_fragment_annex_collapses_into_figure():
     lines = [Line(1, "Annexe 2 : schéma", 11, True)] + [Line(1, t, 11) for t in frag] + [Line(2, "corps " * 10, 11)] * 3
     annex = next(s for s in build_sections("cl-x", "Doc", lines) if s.number == "Annexe 2")
     assert annex.kind == "figure"
+
+
+def _chars(text):
+    return [{"text": ch, "upright": True} for ch in text]
+
+
+def test_lacks_spaces_only_for_pages_without_space_chars():
+    # 正常排版：空格约占字母的 20%，照旧用默认规则；整页几乎没有空格字符（cl-044 那种）才按字号比例判断
+    from types import SimpleNamespace
+    from app.ingest.pdf_parser import lacks_spaces
+    normal = SimpleNamespace(chars=_chars("Discipline Electives give students a choice of courses " * 3))
+    glued = SimpleNamespace(chars=_chars("DisciplineElectives(24ECTS)CommonCoreCourses(1ECTS)" * 3))
+    short = SimpleNamespace(chars=_chars("GUIDE"))                  # 字太少不判断
+    assert not lacks_spaces(normal) and lacks_spaces(glued) and not lacks_spaces(short)

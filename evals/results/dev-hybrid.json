@@ -17,11 +17,11 @@
    "n": 5
   },
   "fact": {
-   "hit@1": 0.5,
-   "hit@3": 0.75,
-   "hit@6": 0.75,
-   "recall@6": 0.75,
-   "rr": 0.625,
+   "hit@1": 0.625,
+   "hit@3": 0.875,
+   "hit@6": 0.875,
+   "recall@6": 0.875,
+   "rr": 0.75,
    "n": 8
   },
   "multi_hop": {
@@ -33,19 +33,19 @@
    "n": 1
   },
   "semantic": {
-   "hit@1": 0.333,
-   "hit@3": 0.667,
+   "hit@1": 0.5,
+   "hit@3": 0.833,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.575,
+   "rr": 0.7,
    "n": 6
   },
   "全部": {
-   "hit@1": 0.5,
-   "hit@3": 0.682,
-   "hit@6": 0.773,
-   "recall@6": 0.818,
-   "rr": 0.657,
+   "hit@1": 0.591,
+   "hit@3": 0.773,
+   "hit@6": 0.818,
+   "recall@6": 0.864,
+   "rr": 0.736,
    "n": 22
   }
  },
@@ -158,16 +158,16 @@
    "lang": "en",
    "question": "In the English-taught exchange semester at École Centrale de Lille, how many ECTS are discipline electives?",
    "ranks": [
-    null
+    1
    ],
    "ranks_top20": [
-    null
+    1
    ],
-   "hit@1": 0.0,
-   "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.0,
-   "rr": 0.0
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
   },
   {
    "id": "dev-008",
@@ -175,16 +175,16 @@
    "lang": "zh",
    "question": "选修课可以全部选同一个方向的吗？",
    "ranks": [
-    4
+    1
    ],
    "ranks_top20": [
-    4
+    1
    ],
-   "hit@1": 0.0,
-   "hit@3": 0.0,
+   "hit@1": 1.0,
+   "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.25
+   "rr": 1.0
   },
   {
    "id": "dev-009",
@@ -385,8 +385,8 @@
     null
    ],
    "ranks_top20": [
-    15,
-    2
+    17,
+    4
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,
@@ -405,7 +405,7 @@
    ],
    "ranks_top20": [
     2,
-    7
+    8
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,

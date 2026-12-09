@@ -5,12 +5,18 @@ from app.retrieval.embed import Embedder, to_pgvector
 
 
 def embed_missing(conn: psycopg.Connection, embedder: Embedder, batch: int = 64) -> int:
-    """给还没有向量的 chunk 生成向量。重复运行只补新的；换模型时 model 不同，会整批重算。"""
-    rows = conn.execute(
-        "SELECT c.chunk_id, c.text FROM chunk c LEFT JOIN embedding e "
-        "ON e.chunk_id = c.chunk_id AND e.model = %s WHERE e.chunk_id IS NULL ORDER BY c.chunk_id",
-        (embedder.name,),
-    ).fetchall()
+    """给还没有向量的 chunk 生成向量。重复运行只补新的；换模型时 model 不同，会整批重算。
+
+    SELECT 也要放在 transaction 里：psycopg 默认不自动提交，裸 execute 会隐式开启一个事务，
+    后面每批的 conn.transaction() 就变成这个事务里的保存点；调用方直接 close() 时整批向量被回滚
+    （入库脚本踩过：提示"已生成 862 个"，库里一个都没有）。
+    """
+    with conn.transaction():
+        rows = conn.execute(
+            "SELECT c.chunk_id, c.text FROM chunk c LEFT JOIN embedding e "
+            "ON e.chunk_id = c.chunk_id AND e.model = %s WHERE e.chunk_id IS NULL ORDER BY c.chunk_id",
+            (embedder.name,),
+        ).fetchall()
     for i in range(0, len(rows), batch):
         part = rows[i:i + batch]
         vecs = embedder.encode([text for _, text in part])

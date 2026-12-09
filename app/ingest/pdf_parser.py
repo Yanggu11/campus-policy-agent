@@ -28,15 +28,52 @@ def clean_table(rows: list[list[str | None]]) -> list[list[str]]:
     return out
 
 
+# 两个字之间的空隙超过"字号 × 这个比例"才算词间空格。pdfplumber 默认用固定的 3pt：
+# 有些 PDF 根本没有空格字符，词间只靠约 2.7pt 的空隙，于是整行粘成 DisciplineElectives(24ECTS)（cl-040~049）。
+# 按字号的比例算：11pt 的字约 1.65pt；词内字距一般不到 0.1pt，不会被拆开。
+# 但字距拉宽的标题（G U I D E）会被拆成单个字母，所以只在"这一页几乎没有空格字符"时才用：
+# 正常排版的页面空格约占字母数的 19%–22%，出问题的页面低于 8%（全部 PDF 对比过，见学习库踩坑记录）
+X_TOL_RATIO = 0.15
+LOW_SPACE = 0.10
+
+
+def lacks_spaces(page) -> bool:
+    chars = [c for c in page.chars if c.get("upright", True)]
+    letters = sum(c["text"].isalpha() for c in chars)
+    return letters > 50 and sum(c["text"] == " " for c in chars) / letters < LOW_SPACE
+
+
+def page_text_lines(page) -> list[dict]:
+    """一页的文字行（带字符）。
+
+    - dedupe_chars：伪粗体把同一个字在同一位置画两遍，不去重会抽成 CChhaalllleennggeess
+    - 页面几乎没有空格字符时，才按字号比例判断词间空格（见 X_TOL_RATIO）
+    - 只对直立的字用按字号比例的空格判断：旋转的字（图里的竖排标签）坐标方向不同，用比例会拆成一个个字母，
+      所以旋转的字仍按默认规则抽，再按行的位置合并回来
+    """
+    page = page.dedupe_chars(tolerance=1)
+    if not lacks_spaces(page):
+        return page.extract_text_lines(return_chars=True)
+    upright = page.filter(lambda o: o.get("object_type") != "char" or o.get("upright", True))
+    rotated = page.filter(lambda o: o.get("object_type") == "char" and not o.get("upright", True))
+    lines = upright.extract_text_lines(return_chars=True, x_tolerance_ratio=X_TOL_RATIO)
+    if rotated.chars:
+        lines += rotated.extract_text_lines(return_chars=True)
+        lines.sort(key=lambda ln: (round(ln["top"]), ln["x0"]))
+    return lines
+
+
 def extract_lines(path: Path) -> list[Line]:
     lines = []
     with pdfplumber.open(path) as pdf:
         for page_no, page in enumerate(pdf.pages, start=1):
             # 至少 3 行 3 列才算表格；表格区域里的文字不按普通行读，整张表在第一次碰到时放一个占位行
-            tables = [(t.bbox, clean_table(t.extract())) for t in page.find_tables()]
+            dedup = page.dedupe_chars(tolerance=1)
+            kw = {"x_tolerance_ratio": X_TOL_RATIO} if lacks_spaces(dedup) else {}
+            tables = [(t.bbox, clean_table(t.extract(**kw))) for t in dedup.find_tables()]
             tables = [(b, rows) for b, rows in tables if len(rows) >= 3 and max(map(len, rows)) >= 3]
             placed = set()
-            for ln in page.extract_text_lines(return_chars=True):
+            for ln in page_text_lines(page):
                 chars = [c for c in ln["chars"] if c["text"].strip()]
                 text = ln["text"].strip()
                 if not chars or not text:

@@ -9,19 +9,19 @@
    "n": 2
   },
   "cross_lingual": {
-   "hit@1": 0.8,
+   "hit@1": 1.0,
    "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.9,
+   "rr": 1.0,
    "n": 5
   },
   "fact": {
-   "hit@1": 0.625,
-   "hit@3": 0.875,
-   "hit@6": 0.875,
-   "recall@6": 0.875,
-   "rr": 0.729,
+   "hit@1": 0.75,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 0.854,
    "n": 8
   },
   "multi_hop": {
@@ -41,11 +41,11 @@
    "n": 6
   },
   "全部": {
-   "hit@1": 0.5,
-   "hit@3": 0.727,
-   "hit@6": 0.818,
-   "recall@6": 0.818,
-   "rr": 0.697,
+   "hit@1": 0.591,
+   "hit@3": 0.773,
+   "hit@6": 0.864,
+   "recall@6": 0.864,
+   "rr": 0.765,
    "n": 22
   }
  },
@@ -158,16 +158,16 @@
    "lang": "en",
    "question": "In the English-taught exchange semester at École Centrale de Lille, how many ECTS are discipline electives?",
    "ranks": [
-    null
+    1
    ],
    "ranks_top20": [
-    null
+    1
    ],
-   "hit@1": 0.0,
-   "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.0,
-   "rr": 0.0
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
   },
   {
    "id": "dev-008",
@@ -212,7 +212,7 @@
     null
    ],
    "ranks_top20": [
-    5
+    7
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,
@@ -345,16 +345,16 @@
    "lang": "zh",
    "question": "间隔年期间出国交流，还能拿 Erasmus+ 奖学金吗？",
    "ranks": [
-    2
+    1
    ],
    "ranks_top20": [
-    2
+    1
    ],
-   "hit@1": 0.0,
+   "hit@1": 1.0,
    "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.5
+   "rr": 1.0
   },
   {
    "id": "dev-019",
@@ -386,7 +386,7 @@
    ],
    "ranks_top20": [
     null,
-    9
+    13
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,

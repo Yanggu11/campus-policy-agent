@@ -10,6 +10,12 @@ class LLMError(Exception):
     """大模型调用失败：网络错误、超时、返回内容不是合法 JSON 等。调用方据此走兜底逻辑。"""
 
 
+def first_json(content: str):
+    """解析第一个 JSON 值。模型偶尔在一个对象后面再写一个（12-10 dev-025："Extra data"），后面的不要。"""
+    data, _ = json.JSONDecoder().raw_decode(content.strip())
+    return data
+
+
 def chat_json(prompt: str, *, system: str | None = None, max_tokens: int = 400, timeout: float = 8.0) -> dict:
     """发一轮对话，要求返回 JSON 对象。
 
@@ -30,7 +36,7 @@ def chat_json(prompt: str, *, system: str | None = None, max_tokens: int = 400, 
         if choice.get("finish_reason") == "length":
             # 推理 token 也算在 max_tokens 里：推理用完额度时正文为空或写到一半，报清楚原因
             raise LLMError(f"输出被截断（max_tokens={max_tokens} 不够，推理占掉了大部分）")
-        data = json.loads(choice["message"]["content"])
+        data = first_json(choice["message"]["content"])
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
         raise LLMError(f"{type(e).__name__}: {e}") from e
     if not isinstance(data, dict):

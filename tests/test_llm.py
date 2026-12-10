@@ -22,3 +22,15 @@ def test_truncated_output_reports_max_tokens(monkeypatch):
 def test_valid_json_object(monkeypatch):
     monkeypatch.setattr(llm.httpx, "post", fake_post('{"a": 1}'))
     assert llm.chat_json("q") == {"a": 1}
+
+
+def test_extra_json_after_first_object_ignored(monkeypatch):
+    # 模型偶尔输出两个 JSON 对象，取第一个，不当成失败
+    monkeypatch.setattr(llm.httpx, "post", fake_post('{"found": false, "answer": "x"}\n\n{"found": false}'))
+    assert llm.chat_json("q") == {"found": False, "answer": "x"}
+
+
+def test_not_json_still_an_error(monkeypatch):
+    monkeypatch.setattr(llm.httpx, "post", fake_post("not json"))
+    with pytest.raises(llm.LLMError):
+        llm.chat_json("q")

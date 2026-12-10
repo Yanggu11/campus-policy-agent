@@ -5,15 +5,22 @@
   英文 make-up exam 一次都没出现；用它做向量检索，补考条款掉到第 134 名，BM25 直接为零。
 - 问题里多出来的词会抢权重："补考怎么申请"被各种"申请流程"带偏，补考条款排第 20。
 
-三层做法（按需调用，见决策 004 的消融）：
-1. 术语表扩展（glossary.json，词都在文档里出现过）：命中就只用它，不调大模型
-2. 大模型改写：只在术语表没命中时调用，法语、英语各一种说法
-3. 原句一定保留：每种说法分别检索，最后 RRF 合并，改写跑偏了也有原句兜底
+做法：
+1. 大模型改写：每道题都调。问了几件事就拆成几条查询（最多 3 条），每条一种法语、一种英语说法；
+   问题里的具体对象（宿舍名、平台名、设备）保留
+2. 术语表（glossary.json，词都在文档里出现过）：只把命中的条目交给大模型当提示，让它用文档里的词；
+   一条都没命中时附上整张表，让它自己对应英文、法文或换了说法的问题（make-up exam → rattrapage）
+3. 大模型不可用或失败时，退回术语表关键词（命中的话），再不行只用原句
+4. 原句一定保留：每种说法分别检索，最后 RRF 合并，改写跑偏了也有原句兜底
 
-为什么命中术语表就不调大模型（13 题消融，2026-12-07）：
-- 原句+术语表 12/13，再加上大模型反而 11/13：它生成的长句（"échec à un examen possibilité de…"）把排序带偏
-- 大模型每次约 1.5 秒，而且 temperature=0 也不稳定，同一问题两次跑名次不同
-- 它真正有用的是术语表覆盖不到的问题（make-up exam：20 名外 → 第 6）
+为什么改成每题都调大模型（50 题对比，2026-12-10，学习库 实验记录 E14）：
+- 原来术语表命中就只用表里的关键词。问题短的时候没问题，问题里有别的内容时就丢了：
+  "Léonard de Vinci 宿舍有除颤器吗"只剩 logement résidence CROUS，除颤器那条掉出前 20。
+  丢分的 6 题全是这种情况，改写后 Hit@6 0.80，比不改写（0.84）还低
+- 新做法 Hit@6 0.89 / 0.91 / 0.91（三次改写，大模型不稳定），两件事的问题拆开后两边证据都能进前 6
+- 早先 13 题消融里大模型反而更差（决策 004），原因是旧提示把整句翻成长句；
+  新提示要求只留核心概念、按子问题拆开
+- 代价：每题多一次大模型调用（实测中位 1.4 秒，最慢 2.1 秒）
 """
 import json
 from dataclasses import dataclass, field
@@ -27,13 +34,17 @@ GLOSSARY = json.loads((Path(__file__).parent / "glossary.json").read_text(encodi
 
 PROMPT = """你是检索助手。把学生的问题改写成用于检索法国大学（Centrale Lille）规章制度的查询。
 要求：
-- 输出 JSON：{{"fr": "法语检索查询", "en": "英语检索查询"}}
-- 只保留问题的核心概念，去掉"怎么、如何、请问"这类词；不要回答问题
+- 输出 JSON：{{"queries": [{{"fr": "法语检索查询", "en": "英语检索查询"}}, ...]}}
+- 问题只问一件事时，queries 只有 1 项；问题同时问了几件不同的事（比如"A 是什么？B 怎么办？"），每件事各写 1 项，最多 3 项
+- 每项只保留那件事的核心概念，去掉"怎么、如何、请问"这类词；不要回答问题
+- 问题里的具体对象（地名、宿舍名、平台名、设备、数字等）要保留，它们是区分答案的关键
 - 专有名词（CVEC、VLS-TS、A+ 等）原样保留；不要加学校名（每份文档都有，加了没有区分度）
-- 如果问题涉及下面术语表里的概念（不管用哪种语言、哪种说法问），改写时使用表里的法语、英语用词（这些是文档里实际使用的词）
+- 如果问题涉及下面术语表里的概念，改写时使用表里的法语、英语用词（这些是文档里实际使用的词）
 术语表：
 {glossary}
 问题：{query}"""
+
+MAX_SUBQUERIES = 3
 
 
 @dataclass
@@ -48,12 +59,22 @@ class Rewrite:
 
 
 def matched_entries(query: str) -> list[dict]:
+    """问题命中的术语表条目。一个说法被另一个更长的说法包含时不算（"双学位"里的"学位"不算"毕业与学位"）。"""
     q = query.lower()
-    return [e for e in GLOSSARY if any(z in q for z in e["zh"])]
+    spans = []                                            # (起点, 终点, 条目序号)
+    for i, e in enumerate(GLOSSARY):
+        for z in e["zh"]:
+            start = q.find(z)
+            while start != -1:
+                spans.append((start, start + len(z), i))
+                start = q.find(z, start + 1)
+    kept = {i for s, t, i in spans
+            if not any(s2 <= s and t <= t2 and t2 - s2 > t - s for s2, t2, _ in spans)}
+    return [GLOSSARY[i] for i in sorted(kept)]
 
 
 def glossary_variants(query: str) -> list[str]:
-    """命中术语表时，生成一条法语、一条英语关键词查询（只用文档里出现过的词）。"""
+    """命中术语表时，生成一条法语、一条英语关键词查询（只用文档里出现过的词）。大模型不可用时的退路。"""
     entries = matched_entries(query)
     if not entries:
         return []
@@ -62,14 +83,26 @@ def glossary_variants(query: str) -> list[str]:
     return [fr, en]
 
 
+def glossary_hint(query: str) -> str:
+    """给大模型的术语提示：命中的条目；一条都没命中时给整张表（只含术语，不含文档原文）。"""
+    entries = matched_entries(query) or GLOSSARY
+    return "\n".join(f"- {e['concept']}：法语 {', '.join(e['fr'])}；英语 {', '.join(e['en'])}" for e in entries)
+
+
 @lru_cache(maxsize=512)
 def llm_variants(query: str) -> tuple[str, ...]:
-    """调大模型改写。同一个问题只调一次（缓存）。失败时抛 LLMError，由调用方退回只用原句。"""
-    # 只有术语表没命中中文说法时才会走到这里，所以附上整张表（只含术语，不含文档原文），
-    # 让大模型自己对应英文、法文或换了说法的问题，比如 make-up exam → rattrapage
-    hint = "\n".join(f"- {e['concept']}：法语 {', '.join(e['fr'])}；英语 {', '.join(e['en'])}" for e in GLOSSARY)
-    data = chat_json(PROMPT.format(glossary=hint, query=query), max_tokens=400, timeout=settings.rewrite_timeout)
-    return tuple(v.strip() for v in (data.get("fr", ""), data.get("en", "")) if isinstance(v, str) and v.strip())
+    """调大模型改写，返回每条子查询的法语、英语说法。同一个问题只调一次（缓存）。
+    失败时抛 LLMError，由调用方走退路。"""
+    data = chat_json(PROMPT.format(glossary=glossary_hint(query), query=query),
+                     max_tokens=600, timeout=settings.rewrite_timeout)
+    items = data.get("queries")
+    if not isinstance(items, list):
+        raise LLMError("改写结果里没有 queries 列表")
+    out = []
+    for it in items[:MAX_SUBQUERIES]:
+        if isinstance(it, dict):
+            out += [v.strip() for v in (it.get("fr"), it.get("en")) if isinstance(v, str) and v.strip()]
+    return tuple(out)
 
 
 def _dedupe(items: list[str], exclude: str) -> list[str]:
@@ -83,13 +116,17 @@ def _dedupe(items: list[str], exclude: str) -> list[str]:
 
 
 def rewrite(query: str, use_llm: bool = True) -> Rewrite:
-    """术语表命中 → 原句 + 术语表；没命中 → 原句 + 大模型改写；大模型不可用 → 只用原句。"""
+    """原句 + 大模型改写；大模型不可用或失败 → 原句 + 术语表关键词；都没有 → 只用原句。"""
+    failed = False
+    if use_llm and settings.deepseek_api_key:
+        try:
+            variants = _dedupe(list(llm_variants(query)), query)
+            if variants:
+                return Rewrite(query, variants, "llm")
+        except LLMError:
+            pass
+        failed = True
     gl = glossary_variants(query)
     if gl:
         return Rewrite(query, _dedupe(gl, query), "glossary")
-    if use_llm and settings.deepseek_api_key:
-        try:
-            return Rewrite(query, _dedupe(list(llm_variants(query)), query), "llm")
-        except LLMError:
-            return Rewrite(query, [], "none(llm 失败)")
-    return Rewrite(query, [], "none")
+    return Rewrite(query, [], "none(llm 失败)" if failed else "none")

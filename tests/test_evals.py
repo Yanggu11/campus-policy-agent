@@ -94,3 +94,13 @@ def test_judge_prompt_lists_sources_and_points():
     p = judge_prompt("CVEC 多少钱", "105 欧元 [1]。", SRC, ITEM["answer_points"])
     # 评判要看到出处（文档标题），和生成时一致
     assert "[1] 出处：[cl-071 · Tuition fees]\n[CVEC]" in p and "- 105 欧元" in p
+
+
+def test_judge_failure_left_out_of_averages():
+    # 评判失败的题不算 0 分：从要点覆盖、引用正确率的平均里拿掉，单独报数量
+    good = score_item(ITEM, {"found": True, "sources": SRC,
+                             "judge": {"claims": [{"citations": [1], "supported": True}], "points": [{"covered": True}] * 2}})
+    failed = score_item(dict(ITEM, id="b"), {"found": True, "sources": SRC, "judge_error": "截断"})
+    assert failed["judge_failed"] and not failed["refused"]
+    summ = summarize([ITEM, dict(ITEM, id="b")], {"a": good, "b": failed}, [1.0, 1.0])
+    assert summ["n_judge_failed"] == 1 and summ["point_coverage"] == 1.0 and summ["false_refusal_rate"] == 0.0

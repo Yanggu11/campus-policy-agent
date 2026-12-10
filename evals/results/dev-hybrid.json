@@ -2,34 +2,34 @@
  "summary": {
   "conflict": {
    "hit@1": 0.0,
-   "hit@3": 0.5,
-   "hit@6": 0.5,
-   "recall@6": 0.625,
-   "rr": 0.625,
+   "hit@3": 0.75,
+   "hit@6": 0.75,
+   "recall@6": 0.75,
+   "rr": 0.75,
    "n": 4
   },
   "cross_lingual": {
    "hit@1": 0.7,
-   "hit@3": 0.8,
-   "hit@6": 0.8,
-   "recall@6": 0.8,
-   "rr": 0.733,
+   "hit@3": 0.9,
+   "hit@6": 0.9,
+   "recall@6": 0.9,
+   "rr": 0.783,
    "n": 10
   },
   "fact": {
-   "hit@1": 0.692,
-   "hit@3": 0.923,
-   "hit@6": 0.923,
-   "recall@6": 0.923,
-   "rr": 0.808,
+   "hit@1": 0.769,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 0.872,
    "n": 13
   },
   "multi_hop": {
    "hit@1": 0.0,
-   "hit@3": 0.4,
-   "hit@6": 0.4,
-   "recall@6": 0.6,
-   "rr": 0.55,
+   "hit@3": 0.0,
+   "hit@6": 0.8,
+   "recall@6": 0.9,
+   "rr": 0.9,
    "n": 5
   },
   "semantic": {
@@ -37,15 +37,15 @@
    "hit@3": 0.846,
    "hit@6": 0.923,
    "recall@6": 0.923,
-   "rr": 0.785,
+   "rr": 0.788,
    "n": 13
   },
   "全部": {
-   "hit@1": 0.556,
-   "hit@3": 0.778,
-   "hit@6": 0.8,
-   "recall@6": 0.833,
-   "rr": 0.74,
+   "hit@1": 0.578,
+   "hit@3": 0.8,
+   "hit@6": 0.911,
+   "recall@6": 0.922,
+   "rr": 0.82,
    "n": 45
   }
  },
@@ -90,16 +90,16 @@
    "lang": "zh",
    "question": "G1 秋季学期哪天开始上课？",
    "ranks": [
-    2
+    1
    ],
    "ranks_top20": [
-    2
+    1
    ],
-   "hit@1": 0.0,
+   "hit@1": 1.0,
    "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.5
+   "rr": 1.0
   },
   {
    "id": "dev-004",
@@ -175,16 +175,16 @@
    "lang": "zh",
    "question": "选修课可以全部选同一个方向的吗？",
    "ranks": [
-    1
+    2
    ],
    "ranks_top20": [
-    1
+    2
    ],
-   "hit@1": 1.0,
+   "hit@1": 0.0,
    "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 1.0
+   "rr": 0.5
   },
   {
    "id": "dev-009",
@@ -209,16 +209,16 @@
    "lang": "en",
    "question": "Do international students have to take French classes?",
    "ranks": [
-    5
+    4
    ],
    "ranks_top20": [
-    5
+    4
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.2
+   "rr": 0.25
   },
   {
    "id": "dev-011",
@@ -226,16 +226,16 @@
    "lang": "zh",
    "question": "学校能帮我申请埃菲尔奖学金吗？",
    "ranks": [
-    2
+    1
    ],
    "ranks_top20": [
-    2
+    1
    ],
-   "hit@1": 0.0,
+   "hit@1": 1.0,
    "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.5
+   "rr": 1.0
   },
   {
    "id": "dev-012",
@@ -362,18 +362,18 @@
    "lang": "zh",
    "question": "Léonard de Vinci 宿舍离学校走路要多久？",
    "ranks": [
-    2,
-    null
+    1,
+    3
    ],
    "ranks_top20": [
-    3,
-    7
+    1,
+    3
    ],
    "hit@1": 0.0,
-   "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.5,
-   "rr": 0.5
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
   },
   {
    "id": "dev-020",
@@ -385,8 +385,8 @@
     null
    ],
    "ranks_top20": [
-    17,
-    4
+    8,
+    6
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,
@@ -400,18 +400,18 @@
    "lang": "zh",
    "question": "我是非欧盟学生，拿着学生签证到了法国，要先办哪两件手续？",
    "ranks": [
-    2,
-    null
+    1,
+    5
    ],
    "ranks_top20": [
-    2,
-    8
+    1,
+    5
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.5,
-   "rr": 0.5
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
   },
   {
    "id": "dev-022",
@@ -419,18 +419,18 @@
    "lang": "zh",
    "question": "在 Villeneuve d'Ascq 校区有人受伤该打什么电话？Léonard de Vinci 宿舍有除颤器吗？",
    "ranks": [
-    null,
-    null
+    1,
+    1
    ],
    "ranks_top20": [
-    18,
-    16
+    1,
+    1
    ],
-   "hit@1": 0.0,
-   "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.0,
-   "rr": 0.0
+   "hit@1": 1.0,
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
   },
   {
    "id": "dev-026",
@@ -562,7 +562,7 @@
     null
    ],
    "ranks_top20": [
-    20
+    14
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,
@@ -678,16 +678,16 @@
    "lang": "zh",
    "question": "Campus France 那个预注册平台上有多少所法国学校？",
    "ranks": [
-    null
+    2
    ],
    "ranks_top20": [
-    15
+    2
    ],
    "hit@1": 0.0,
-   "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.0,
-   "rr": 0.0
+   "hit@3": 1.0,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 0.5
   },
   {
    "id": "dev-041",
@@ -712,16 +712,16 @@
    "lang": "en",
    "question": "How many students are there in the Lille metropolitan area?",
    "ranks": [
-    1
+    2
    ],
    "ranks_top20": [
-    1
+    2
    ],
-   "hit@1": 1.0,
+   "hit@1": 0.0,
    "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 1.0
+   "rr": 0.5
   },
   {
    "id": "dev-043",
@@ -749,14 +749,14 @@
    "question": "Je suis en situation de handicap et j’ai aussi besoin d’un soutien psychologique : à qui dois-je m’adresser ?",
    "ranks": [
     1,
-    3
+    5
    ],
    "ranks_top20": [
     1,
-    3
+    5
    ],
    "hit@1": 0.0,
-   "hit@3": 1.0,
+   "hit@3": 0.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
    "rr": 1.0
@@ -767,18 +767,18 @@
    "lang": "zh",
    "question": "我是北航的，想申请中央理工全英文授课的硕士双学位：提名截止是哪天？要什么英语成绩？",
    "ranks": [
-    null,
-    null
+    1,
+    4
    ],
    "ranks_top20": [
-    11,
-    null
+    1,
+    4
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.0,
-   "rr": 0.0
+   "hit@6": 1.0,
+   "recall@6": 1.0,
+   "rr": 1.0
   },
   {
    "id": "dev-046",
@@ -786,18 +786,18 @@
    "lang": "en",
    "question": "For the spring S8 exchange programme, when is the nomination deadline and when will results be announced?",
    "ranks": [
-    2,
-    2
+    3,
+    3
    ],
    "ranks_top20": [
-    2,
-    2
+    3,
+    3
    ],
    "hit@1": 0.0,
    "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.5
+   "rr": 0.3333333333333333
   },
   {
    "id": "dev-047",
@@ -805,15 +805,15 @@
    "lang": "fr",
    "question": "Je suis en double diplôme à l’École Centrale de Lille : qui m’accompagne sur le plan pédagogique, et y a-t-il un soutien en mathématiques ?",
    "ranks": [
-    3,
+    5,
     1
    ],
    "ranks_top20": [
-    3,
+    5,
     1
    ],
    "hit@1": 0.0,
-   "hit@3": 1.0,
+   "hit@3": 0.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
    "rr": 1.0
@@ -824,7 +824,7 @@
    "lang": "zh",
    "question": "想在校外租房：学校合作的找房平台是哪个？没有法国担保人怎么办？",
    "ranks": [
-    4,
+    2,
     null
    ],
    "ranks_top20": [
@@ -835,7 +835,7 @@
    "hit@3": 0.0,
    "hit@6": 0.0,
    "recall@6": 0.5,
-   "rr": 0.25
+   "rr": 0.5
   }
  ]
 }

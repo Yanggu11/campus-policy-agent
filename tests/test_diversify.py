@@ -1,4 +1,4 @@
-from app.retrieval.diversify import diversify
+from app.retrieval.diversify import diversify, merge_sections
 from app.retrieval.hits import Hit
 
 
@@ -43,3 +43,14 @@ def test_pdf_translations_not_merged():
     hits = [hit("fr:0", 9, "cl-132", "x", url="ENT", translation_of="cl-123"),
             hit("en:0", 8, "cl-123", "x", url="ENT", translation_of="cl-132")]
     assert len(diversify(hits, k=5)) == 2
+
+
+def test_long_section_keeps_best_chunks_within_limit():
+    # 同一节命中很多块时，按得分挑块、总长不超过上限，再按原文顺序拼（dev-043：得分高的块排在后面被截掉）
+    hits = [hit("a:5", 9, "d1", "h3", seq=5, text="[S] " + "x" * 600),
+            hit("a:0", 8, "d1", "h3", seq=0, text="[S] " + "y" * 600),
+            hit("a:2", 7, "d1", "h3", seq=2, text="[S] " + "z" * 600)]
+    out = merge_sections(hits, max_chars=1300)
+    assert out[0].chunk_ids == ["a:5", "a:0"]               # 第三块放不下，丢掉
+    assert out[0].text == "[S] " + "y" * 600 + " … " + "x" * 600
+    assert len(out[0].text) <= 1300

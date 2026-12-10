@@ -8,150 +8,154 @@
  },
  "What login format do I use to connect to Eduroam?": {
   "variants": [
-   "format identifiant connexion Eduroam",
-   "Eduroam login format connection"
+   "format identifiant de connexion Eduroam",
+   "Eduroam login format credentials"
   ],
   "source": "llm"
  },
  "G1 秋季学期哪天开始上课？": {
   "variants": [
-   "G1 semestre d'automne date de début des cours calendrier",
-   "G1 autumn semester start of classes academic calendar"
+   "calendrier universitaire rentrée semestre d'automne date de début des cours",
+   "academic calendar start of autumn semester first day of classes"
   ],
   "source": "llm"
  },
  "G1 的核心课程统考是哪两天？": {
   "variants": [
-   "G1 dates examens communs cours fondamentaux",
-   "G1 dates common exams core courses"
+   "G1 tronc commun dates des examens",
+   "G1 core courses exam dates"
   ],
   "source": "llm"
  },
  "Combien de semaines de stage faut-il faire pendant le cursus ingénieur ?": {
   "variants": [
    "nombre de semaines de stage cursus ingénieur",
-   "number of weeks internship engineering curriculum"
+   "number of weeks internship engineering program"
   ],
   "source": "llm"
  },
  "在里尔读书每个月生活费大概要多少？": {
   "variants": [
-   "coût de la vie étudiant Lille budget mensuel dépenses logement",
-   "student cost of living Lille monthly budget expenses accommodation"
+   "coût de la vie mensuel étudiant à Lille",
+   "monthly living expenses for students in Lille"
   ],
   "source": "llm"
  },
  "In the English-taught exchange semester at École Centrale de Lille, how many ECTS are discipline electives?": {
   "variants": [
-   "nombre de crédits ECTS des électifs disciplinaires dans le semestre d'échange enseigné en anglais",
-   "number of ECTS credits for discipline electives in the English-taught exchange semester"
+   "semestre d'échange enseigné en anglais électifs disciplinaires crédits ECTS",
+   "English-taught exchange semester discipline electives ECTS credits"
   ],
   "source": "llm"
  },
  "选修课可以全部选同一个方向的吗？": {
   "variants": [
-   "électif",
-   "elective"
+   "électifs tous dans la même orientation",
+   "electives all in the same specialization"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "住 CROUS 宿舍能领房补吗？": {
   "variants": [
-   "logement résidence CROUS",
-   "accommodation housing"
+   "aide au logement APL résidence CROUS",
+   "housing aid APL CROUS residence"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "Do international students have to take French classes?": {
   "variants": [
    "étudiants internationaux cours de français obligatoires",
-   "international students mandatory French courses"
+   "international students mandatory French classes"
   ],
   "source": "llm"
  },
  "学校能帮我申请埃菲尔奖学金吗？": {
   "variants": [
-   "bourse aide financière",
-   "scholarship financial aid"
+   "aide à la candidature à la bourse Eiffel",
+   "support applying for the Eiffel scholarship"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "打印机没装在我电脑上，还能打印吗？": {
   "variants": [
-   "impression de documents sans imprimante installée sur son ordinateur personnel, solution d'impression alternative",
-   "printing documents without a printer installed on personal computer, alternative printing solution"
+   "impression sans imprimante installée sur son ordinateur",
+   "printing without a printer installed on computer"
   ],
   "source": "llm"
  },
  "Je suis étudiant hors UE, comment m’inscrire à la sécurité sociale en arrivant en France ?": {
   "variants": [
-   "étudiant hors UE inscription sécurité sociale assurance maladie à l'arrivée en France",
-   "non-EU student social security health insurance registration upon arrival in France"
+   "inscription sécurité sociale étudiant hors UE arrivée en France",
+   "social security registration non-EU student arrival in France"
   ],
   "source": "llm"
  },
  "我想休学一年去实习或读别的项目，学校允许吗？什么时候可以休？": {
   "variants": [
-   "stage convention de stage césure",
-   "internship gap year"
+   "césure pour stage ou autre projet autorisation et période",
+   "gap year for internship or another program authorization and timing"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "工学交替的劳动合同一般签多久？": {
   "variants": [
-   "alternance",
-   "apprenticeship"
+   "durée du contrat de travail en alternance",
+   "duration of apprenticeship employment contract"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "在读证明在哪里开？": {
   "variants": [
-   "certificat de scolarité",
-   "certificate of enrollment"
+   "obtention du certificat de scolarité",
+   "obtaining certificate of enrollment"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "学生卡丢了去哪里补办？": {
   "variants": [
-   "carte étudiant perdue remplacement où faire",
-   "lost student card replacement where to get"
+   "perte carte étudiante remplacement service",
+   "lost student card replacement service"
   ],
   "source": "llm"
  },
  "间隔年期间出国交流，还能拿 Erasmus+ 奖学金吗？": {
   "variants": [
-   "bourse aide financière césure",
-   "scholarship financial aid gap year"
+   "césure mobilité internationale Erasmus+ bourse",
+   "gap year international mobility Erasmus+ scholarship"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "Léonard de Vinci 宿舍离学校走路要多久？": {
   "variants": [
-   "logement résidence CROUS",
-   "accommodation housing"
+   "résidence Léonard de Vinci durée trajet à pied jusqu'au campus",
+   "Léonard de Vinci residence walking time to campus"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "学校有多少个硕士项目？其中几个是全英文授课？": {
   "variants": [
-   "nombre de programmes de master, dont nombre entièrement enseignés en anglais",
-   "number of master's programmes, how many taught entirely in English"
+   "nombre de programmes de master proposés",
+   "number of master's programs offered",
+   "nombre de programmes de master entièrement enseignés en anglais",
+   "number of master's programs taught entirely in English"
   ],
   "source": "llm"
  },
  "我是非欧盟学生，拿着学生签证到了法国，要先办哪两件手续？": {
   "variants": [
-   "visa VLS-TS titre de séjour",
-   "visa residence permit"
+   "étudiant non-UE visa étudiant arrivée en France deux premières démarches VLS-TS titre de séjour",
+   "non-EU student student visa arrival in France first two procedures VLS-TS residence permit"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "在 Villeneuve d'Ascq 校区有人受伤该打什么电话？Léonard de Vinci 宿舍有除颤器吗？": {
   "variants": [
-   "logement résidence CROUS",
-   "accommodation housing"
+   "numéro de téléphone urgence blessure campus Villeneuve d'Ascq",
+   "emergency phone number injury Villeneuve d'Ascq campus",
+   "défibrillateur résidence Léonard de Vinci",
+   "defibrillator Léonard de Vinci residence"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "Léonard de Vinci 宿舍可以养猫吗？": {
   "variants": [
@@ -176,15 +180,15 @@
  },
  "What are the opening hours of the International and Academic Relations Office (RIA)?": {
   "variants": [
-   "horaires d'ouverture du service des relations internationales et académiques (RIA)",
-   "opening hours of the International and Academic Relations Office (RIA)"
+   "horaires d'ouverture Bureau des relations internationales et académiques (RIA)",
+   "opening hours International and Academic Relations Office (RIA)"
   ],
   "source": "llm"
  },
  "Combien de membres compte le conseil des études de Centrale Lille ?": {
   "variants": [
-   "nombre de membres du conseil des études",
-   "number of members of the conseil des études"
+   "nombre de membres conseil des études",
+   "number of members conseil des études"
   ],
   "source": "llm"
  },
@@ -204,71 +208,73 @@
  },
  "国际学生去里尔的博物馆有什么优惠吗？": {
   "variants": [
-   "tarif réduit musée Lille étudiant international",
-   "museum discount international student Lille"
+   "étudiants internationaux réductions musées Lille",
+   "international students discounts museums Lille"
   ],
   "source": "llm"
  },
  "最近压力很大，学校有免费的心理咨询吗？": {
   "variants": [
-   "soutien psychologique gratuit, consultation psychologique",
-   "free psychological counseling, psychological support"
+   "soutien psychologique consultation gratuite",
+   "free psychological counseling support"
   ],
   "source": "llm"
  },
  "Est-ce obligatoire de partir à l’étranger pendant la formation d’ingénieur ? Pour combien de temps ?": {
   "variants": [
-   "mobilité internationale à l’étranger obligatoire durée cursus ingénieur",
-   "mandatory international mobility abroad duration engineering program"
+   "mobilité internationale obligatoire formation ingénieur",
+   "mandatory international mobility engineering program",
+   "durée mobilité internationale formation ingénieur",
+   "duration international mobility engineering program"
   ],
   "source": "llm"
  },
  "Where can I look for internship offers as a Centrale Lille student?": {
   "variants": [
-   "offres de stage recherche de stage étudiant",
-   "internship offers internship search student"
+   "offres de stage étudiant",
+   "student internship offers"
   ],
   "source": "llm"
  },
  "Is drinking alcohol allowed on the Centrale Lille premises?": {
   "variants": [
-   "consommation d'alcool sur le campus autorisation interdiction règlement intérieur",
-   "alcohol consumption on campus permitted prohibited rules"
+   "consommation d'alcool dans les locaux, règlement intérieur",
+   "alcohol consumption on premises, internal regulations"
   ],
   "source": "llm"
  },
  "刚到法国一堆行政手续，学校会帮忙吗？": {
   "variants": [
-   "aide démarches administratives à l'arrivée, accompagnement des étudiants internationaux : visa, VLS-TS, titre de séjour, CVEC, inscription administrative, assurance maladie, logement",
-   "assistance with administrative formalities on arrival, support for international students: visa, residence permit, CVEC, registration, health insurance, accommodation"
+   "aide et accompagnement des étudiants internationaux pour les démarches administratives à l'arrivée",
+   "support and assistance for international students with administrative procedures upon arrival"
   ],
   "source": "llm"
  },
  "Will someone pick me up when I arrive in Lille for the exchange programme?": {
   "variants": [
-   "accueil arrivée prise en charge étudiant mobilité échange",
-   "arrival pickup welcome exchange student mobility"
+   "prise en charge à l'arrivée à Lille programme d'échange",
+   "pickup on arrival in Lille exchange programme"
   ],
   "source": "llm"
  },
  "学校账号的密码在哪里改？": {
   "variants": [
-   "modifier mot de passe compte universitaire",
-   "change university account password"
+   "modifier le mot de passe du compte de l'école",
+   "change school account password"
   ],
   "source": "llm"
  },
  "被骚扰了想举报，可以匿名吗？": {
   "variants": [
-   "signalement harcèlement anonymat",
-   "harassment reporting anonymous"
+   "harcèlement signalement anonymat",
+   "harassment reporting anonymity"
   ],
   "source": "llm"
  },
  "What are the eligibility requirements for the IG2I parallel admission exam?": {
   "variants": [
    "conditions d'éligibilité à l'examen d'admission parallèle IG2I",
-   "IG2I parallel admission exam eligibility requirements"
+   "eligibility requirements for the IG2I parallel admission exam"
   ],
   "source": "llm"
  },
@@ -281,15 +287,15 @@
  },
  "当学生代表进学校董事会，一年要开几次会？": {
   "variants": [
-   "représentants étudiants conseil d'administration nombre de séances par an fréquence des réunions",
-   "student representatives board of directors number of meetings per year meeting frequency"
+   "représentant étudiant conseil d'administration nombre de séances par an",
+   "student representative board of directors number of meetings per year"
   ],
   "source": "llm"
  },
  "How many students are there in the Lille metropolitan area?": {
   "variants": [
-   "nombre d'étudiants dans la métropole lilloise, effectifs étudiants",
-   "number of students in the Lille metropolitan area, student population figures"
+   "nombre d'étudiants dans la métropole lilloise",
+   "number of students in the Lille metropolitan area"
   ],
   "source": "llm"
  },
@@ -302,45 +308,53 @@
  },
  "Je suis en situation de handicap et j’ai aussi besoin d’un soutien psychologique : à qui dois-je m’adresser ?": {
   "variants": [
-   "handicap soutien psychologique interlocuteur service contact accueil des étudiants en situation de handicap",
-   "disability psychological support contact person service student support"
+   "étudiant en situation de handicap soutien référent contact",
+   "student with disability support contact person",
+   "soutien psychologique étudiant service contact",
+   "psychological support student service contact"
   ],
   "source": "llm"
  },
  "我是北航的，想申请中央理工全英文授课的硕士双学位：提名截止是哪天？要什么英语成绩？": {
   "variants": [
-   "diplôme diplomation double diplôme note grade",
-   "graduation diploma double degree grade"
+   "date limite de nomination double diplôme master en anglais Beihang",
+   "nomination deadline double degree English-taught master Beihang",
+   "score d'anglais double diplôme master en anglais Beihang",
+   "English language score double degree English-taught master Beihang"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "For the spring S8 exchange programme, when is the nomination deadline and when will results be announced?": {
   "variants": [
-   "échange S8 semestre de printemps date limite de nomination annonce des résultats",
-   "S8 spring exchange programme nomination deadline results announcement date"
+   "mobilité échange printemps S8 date limite nomination annonce des résultats",
+   "spring S8 exchange programme nomination deadline results announcement"
   ],
   "source": "llm"
  },
  "Je suis en double diplôme à l’École Centrale de Lille : qui m’accompagne sur le plan pédagogique, et y a-t-il un soutien en mathématiques ?": {
   "variants": [
-   "double diplôme accompagnement pédagogique soutien en mathématiques référent",
-   "double degree pedagogical support mathematics support contact"
+   "double diplôme accompagnement pédagogique référent",
+   "double degree pedagogical support academic advisor",
+   "soutien en mathématiques",
+   "mathematics support"
   ],
   "source": "llm"
  },
  "想在校外租房：学校合作的找房平台是哪个？没有法国担保人怎么办？": {
   "variants": [
-   "logement résidence CROUS",
-   "accommodation housing"
+   "plateforme partenaire recherche logement hors campus",
+   "partner platform off-campus housing search",
+   "logement sans garant français",
+   "housing without French guarantor"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "Campus France 那个预注册平台上有多少所法国学校？": {
   "variants": [
-   "inscription administrative",
-   "registration"
+   "Campus France plateforme de préinscription nombre d'établissements français",
+   "Campus France pre-registration platform number of French institutions"
   ],
-  "source": "glossary"
+  "source": "llm"
  },
  "What minimum GPA do I need to apply for an exchange semester at Centrale Lille?": {
   "variants": [

@@ -11,6 +11,7 @@
 用法：
   uv run python -m evals.run_answer dev                # 生成 + 评判
   uv run python -m evals.run_answer dev --judge-only   # 不重新生成，只对上次存下的回答重新评判（调评判提示词时用）
+  uv run python -m evals.run_answer dev --tag run2     # 结果另存一份，同一配置跑几次看波动
 
 评判模型和生成模型都是 DeepSeek，可能偏向给自己高分：每句的判断和理由都存进结果文件，要人工抽查。
 """
@@ -79,7 +80,10 @@ def score_item(it: dict, row: dict) -> dict:
         return out
     if not row["found"]:
         return out | {"evidence_cited": 0.0, "points": 0.0, "claims": 0, "supported": 0, "uncited": 0}
-    j = row.get("judge") or {"claims": [], "points": []}
+    if row.get("judge_error") or row.get("judge") is None:
+        # 评判本身失败（推理用完 token 等）：不知道答得怎样，不算 0 分，从句子和要点的平均里拿掉，单独报数量
+        return out | {"evidence_cited": evidence_cited(it["evidence"], row["sources"]), "judge_failed": True}
+    j = row["judge"]
     cited = [c for c in j["claims"] if c.get("citations")]
     covered = sum(p.get("covered") is True for p in j["points"])
     return out | {
@@ -95,7 +99,8 @@ def score_item(it: dict, row: dict) -> dict:
 def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float]) -> dict:
     ans = [scores[i["id"]] for i in items if i["answerable"]]
     unans = [scores[i["id"]] for i in items if not i["answerable"]]
-    answered = [s for s in ans if not s["refused"]]
+    answered = [s for s in ans if not s["refused"] and not s.get("judge_failed")]
+    judged = [s for s in ans if not s.get("judge_failed")]
     claims = sum(s["claims"] for s in answered)
     all_claims = sum(s.get("all_claims", 0) for s in answered)
     pct = lambda xs, q: statistics.quantiles(xs, n=20)[q - 1] if len(xs) >= 2 else (xs[0] if xs else 0.0)
@@ -103,10 +108,11 @@ def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float]
         "n_answerable": len(ans), "n_unanswerable": len(unans),
         "refusal_rate": sum(s["refused"] for s in unans) / len(unans) if unans else None,
         "false_refusal_rate": sum(s["refused"] for s in ans) / len(ans) if ans else None,
+        "n_judge_failed": len(ans) - len(judged),
         "evidence_cited": statistics.mean(s["evidence_cited"] for s in answered) if answered else None,
         "citation_precision": sum(s["supported"] for s in answered) / claims if claims else None,
         "uncited_claim_rate": sum(s["uncited"] for s in answered) / all_claims if all_claims else None,
-        "point_coverage": statistics.mean(s["points"] for s in ans) if ans else None,
+        "point_coverage": statistics.mean(s["points"] for s in judged) if judged else None,
         "latency_p50": round(statistics.median(latencies), 2) if latencies else None,
         "latency_p95": round(pct(latencies, 19), 2) if latencies else None,
     }
@@ -142,10 +148,11 @@ def main() -> None:
     ap.add_argument("split", nargs="?", default="dev")
     ap.add_argument("--judge-only", action="store_true")
     ap.add_argument("--reviewed-only", action="store_true")
+    ap.add_argument("--tag", default="", help="结果另存为 answer-<split>-<tag>.json：同一配置跑几次看生成波动时用")
     args = ap.parse_args()
 
     items = [i for i in load(args.split) if i["reviewed"] or not args.reviewed_only]
-    out = EVALS_DIR / "results" / f"answer-{args.split}.json"
+    out = EVALS_DIR / "results" / f"answer-{args.split}{'-' + args.tag if args.tag else ''}.json"
     if args.judge_only:
         rows = json.loads(out.read_text(encoding="utf-8"))["rows"]
     else:
@@ -173,6 +180,8 @@ def main() -> None:
             print(f"{it['id']:<9}{it['type']:<14}{'拒' if s['refused'] else '答!':>4}{'':>6}{'':>12}{'':>6}{'':>6}{sec:>6.1f}")
         elif s["refused"]:
             print(f"{it['id']:<9}{it['type']:<14}{'拒!':>4}{'':>6}{'':>12}{'':>6}{'0':>6}{sec:>6.1f}")
+        elif s.get("judge_failed"):
+            print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{s['evidence_cited']:>6.2f}  评判失败，不计入{sec:>14.1f}")
         else:
             print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{s['evidence_cited']:>6.2f}"
                   f"{s['supported']:>7}/{s['claims']:<4}{s['uncited']:>6}{s['points']:>6.2f}{sec:>6.1f}")

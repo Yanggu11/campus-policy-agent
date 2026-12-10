@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     deepseek_base_url: str = "https://api.deepseek.com"
     rewrite_timeout: float = 8.0
     answer_timeout: float = 40.0
-    answer_max_tokens: int = 1500      # 含模型推理占用的 token，太小时回答会是空的
+    answer_max_tokens: int = 3000      # 含模型推理占用的 token，太小时回答会是空的（要看适用范围后推理变长，1500 不够）
     answer_k: int = 6                  # 给大模型看几条检索结果
 
 

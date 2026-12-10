@@ -37,6 +37,35 @@ def mean(xs):
     return sum(xs) / len(xs) if xs else 0.0
 
 
+METRICS = ["hit@1", "hit@3", "hit@6", "recall@6", "rr"]
+
+
+def evaluate(conn, idx, items: list[dict], cache: dict, mode: str, use_rewrite: bool,
+             dedupe: bool = True, refresh: bool = False) -> list[dict]:
+    """对每道有依据的题跑一遍检索，返回每题的名次和分数。消融脚本也调这个函数。"""
+    emb = lambda: get_embedder(settings.embedding_model)
+    rows = []
+    for it in items:
+        q = it["question"]
+        rw = cached_rewrite(q, cache, refresh) if use_rewrite else Rewrite(q)
+        run = lambda k: retrieve(conn, idx, emb, settings.embedding_model, q, k, mode,
+                                 use_rewrite, False, True, rw=rw, dedupe=dedupe).hits
+        ranks = group_ranks(it["evidence"], run(K))
+        diag = group_ranks(it["evidence"], run(DIAG_K)) if None in ranks else ranks
+        rows.append({"id": it["id"], "type": it["type"], "lang": it["lang"], "question": q,
+                     "ranks": ranks, "ranks_top20": diag, **retrieval_scores(ranks)})
+    return rows
+
+
+def summarize_rows(rows: list[dict]) -> dict:
+    """按题型和"全部"求各指标的平均。"""
+    by_type = defaultdict(list)
+    for r in rows:
+        by_type[r["type"]].append(r)
+    return {name: {m: round(mean([r[m] for r in rs]), 3) for m in METRICS} | {"n": len(rs)}
+            for name, rs in [*sorted(by_type.items()), ("全部", rows)]}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("split", nargs="?", default="dev")
@@ -48,19 +77,9 @@ def main() -> None:
 
     items = [i for i in load(args.split) if i["answerable"] and (i["reviewed"] or not args.reviewed_only)]
     cache = json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {}
-    emb = lambda: get_embedder(settings.embedding_model)
-    rows = []
     with connect() as conn:
         idx = build_index(conn, False)
-        for it in items:
-            q = it["question"]
-            rw = Rewrite(q) if args.no_rewrite else cached_rewrite(q, cache, args.refresh)
-            run = lambda k: retrieve(conn, idx, emb, settings.embedding_model, q, k, args.mode,
-                                     not args.no_rewrite, False, True, rw=rw).hits
-            ranks = group_ranks(it["evidence"], run(K))
-            diag = group_ranks(it["evidence"], run(DIAG_K)) if None in ranks else ranks
-            rows.append({"id": it["id"], "type": it["type"], "lang": it["lang"], "question": q,
-                         "ranks": ranks, "ranks_top20": diag, **retrieval_scores(ranks)})
+        rows = evaluate(conn, idx, items, cache, args.mode, not args.no_rewrite, refresh=args.refresh)
     if not args.no_rewrite:
         CACHE.parent.mkdir(exist_ok=True)
         CACHE.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -71,15 +90,10 @@ def main() -> None:
         show = "/".join(str(x) if x else f">{K}" for x in r["ranks"])
         extra = "" if None not in r["ranks"] else "  前20：" + "/".join(str(x) if x else ">20" for x in r["ranks_top20"])
         print(f"  {r['id']} {r['type']:<13} {show:<8}{extra:<16} {r['question'][:40]}")
-    by_type = defaultdict(list)
-    for r in rows:
-        by_type[r["type"]].append(r)
-    metrics = ["hit@1", "hit@3", "hit@6", "recall@6", "rr"]
-    print(f"\n  {'题型':<14}{'题数':>4}" + "".join(f"{m:>10}" for m in metrics))
-    summary = {}
-    for name, rs in [*sorted(by_type.items()), ("全部", rows)]:
-        summary[name] = {m: round(mean([r[m] for r in rs]), 3) for m in metrics} | {"n": len(rs)}
-        print(f"  {name:<14}{len(rs):>4}" + "".join(f"{summary[name][m]:>10.2f}" for m in metrics))
+    summary = summarize_rows(rows)
+    print(f"\n  {'题型':<14}{'题数':>4}" + "".join(f"{m:>10}" for m in METRICS))
+    for name, sm in summary.items():
+        print(f"  {name:<14}{sm['n']:>4}" + "".join(f"{sm[m]:>10.2f}" for m in METRICS))
     out = EVALS_DIR / "results" / f"{tag}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps({"summary": summary, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")

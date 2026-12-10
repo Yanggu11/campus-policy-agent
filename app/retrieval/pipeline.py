@@ -27,8 +27,11 @@ class Result:
 
 def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
              q: str, k: int, mode: Mode, use_rewrite: bool, include_private: bool,
-             has_vectors: bool, rw: Rewrite | None = None) -> Result:
-    """rw：评测时传入存盘的改写结果，保证重复跑结果一致（大模型改写不稳定，见决策 004）。"""
+             has_vectors: bool, rw: Rewrite | None = None, dedupe: bool = True) -> Result:
+    """rw：评测时传入存盘的改写结果，保证重复跑结果一致（大模型改写不稳定，见决策 004）。
+
+    dedupe=False 只给消融实验用（evals/ablation.py）：不合并同节、翻译和同文档结果，直接取前 k 条。
+    """
     if mode != "bm25" and not has_vectors:
         mode = "bm25"                                     # 还没生成向量时退回 BM25，返回里如实写明
     if rw is None:
@@ -41,4 +44,5 @@ def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[
         vecs = get_embedder().encode(rw.queries)          # 一次批量编码所有说法
         lists += [vector_search(conn, v, model, n, include_private) for v in vecs]
     ranked = rrf(*lists) if len(lists) > 1 else (lists[0] if lists else [])
-    return Result(diversify(fetch_hits(conn, ranked, include_private), k), mode, rw)
+    hits = fetch_hits(conn, ranked, include_private)
+    return Result(diversify(hits, k) if dedupe else hits[:k], mode, rw)

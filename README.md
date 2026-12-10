@@ -54,6 +54,7 @@ curl -G http://localhost:8001/ask --data-urlencode "q=考试缺席了怎么办"
 uv run python -m evals.check dev            # 校验题目格式，确认证据片段确实在文档里
 uv run python -m evals.run_retrieval dev    # 检索指标 Hit@k / Recall@6 / MRR，按题型拆开
 uv run python -m evals.run_answer dev       # 回答指标：拒答 / 误拒、引用正确率、要点覆盖、延迟（大模型评判）
+uv run python -m evals.ablation dev          # 消融：从纯向量 RAG 起每次加一个模块，再从当前系统每次去掉一个；--answer 同时跑回答指标
 ```
 
 目前有 25 题开发集（已核对），开发集数字只用来调系统，不对外报告。

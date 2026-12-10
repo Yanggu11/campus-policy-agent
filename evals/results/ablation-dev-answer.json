@@ -1,0 +1,657 @@
+[
+ {
+  "key": "vector",
+  "label": "基础 RAG：纯向量（BGE-M3）",
+  "mode": "vector",
+  "rewrite": false,
+  "dedupe": false,
+  "kind": "chain",
+  "reference": false,
+  "retrieval": {
+   "conflict": {
+    "hit@1": 0.0,
+    "hit@3": 0.5,
+    "hit@6": 0.75,
+    "recall@6": 0.75,
+    "rr": 0.75,
+    "n": 4
+   },
+   "cross_lingual": {
+    "hit@1": 0.7,
+    "hit@3": 0.9,
+    "hit@6": 1.0,
+    "recall@6": 1.0,
+    "rr": 0.82,
+    "n": 10
+   },
+   "fact": {
+    "hit@1": 0.769,
+    "hit@3": 0.923,
+    "hit@6": 1.0,
+    "recall@6": 1.0,
+    "rr": 0.885,
+    "n": 13
+   },
+   "multi_hop": {
+    "hit@1": 0.0,
+    "hit@3": 0.2,
+    "hit@6": 0.8,
+    "recall@6": 0.9,
+    "rr": 0.85,
+    "n": 5
+   },
+   "semantic": {
+    "hit@1": 0.615,
+    "hit@3": 0.846,
+    "hit@6": 0.846,
+    "recall@6": 0.846,
+    "rr": 0.705,
+    "n": 13
+   },
+   "全部": {
+    "hit@1": 0.556,
+    "hit@3": 0.778,
+    "hit@6": 0.911,
+    "recall@6": 0.922,
+    "rr": 0.803,
+    "n": 45
+   }
+  },
+  "misses": [
+   "dev-008",
+   "dev-020",
+   "dev-033",
+   "dev-045"
+  ],
+  "answer": {
+   "n_answerable": 45,
+   "n_unanswerable": 5,
+   "refusal_rate": 1.0,
+   "false_refusal_rate": 0.022222222222222223,
+   "n_judge_failed": 0,
+   "evidence_cited": 0.9431818181818182,
+   "citation_precision": 0.9902439024390244,
+   "uncited_claim_rate": 0.055299539170506916,
+   "point_coverage": 0.8814814814814815,
+   "latency_p50": 2.49,
+   "latency_p95": 6.64
+  }
+ },
+ {
+  "key": "hybrid",
+  "label": "+ BM25，RRF 合并",
+  "mode": "hybrid",
+  "rewrite": false,
+  "dedupe": false,
+  "kind": "chain",
+  "reference": false,
+  "retrieval": {
+   "conflict": {
+    "hit@1": 0.0,
+    "hit@3": 0.5,
+    "hit@6": 0.75,
+    "recall@6": 0.75,
+    "rr": 0.75,
+    "n": 4
+   },
+   "cross_lingual": {
+    "hit@1": 0.7,
+    "hit@3": 0.8,
+    "hit@6": 0.9,
+    "recall@6": 0.9,
+    "rr": 0.767,
+    "n": 10
+   },
+   "fact": {
+    "hit@1": 0.615,
+    "hit@3": 0.923,
+    "hit@6": 1.0,
+    "recall@6": 1.0,
+    "rr": 0.769,
+    "n": 13
+   },
+   "multi_hop": {
+    "hit@1": 0.0,
+    "hit@3": 0.2,
+    "hit@6": 0.8,
+    "recall@6": 0.9,
+    "rr": 0.85,
+    "n": 5
+   },
+   "semantic": {
+    "hit@1": 0.538,
+    "hit@3": 0.769,
+    "hit@6": 0.769,
+    "recall@6": 0.769,
+    "rr": 0.641,
+    "n": 13
+   },
+   "全部": {
+    "hit@1": 0.489,
+    "hit@3": 0.733,
+    "hit@6": 0.867,
+    "recall@6": 0.878,
+    "rr": 0.739,
+    "n": 45
+   }
+  },
+  "misses": [
+   "dev-008",
+   "dev-010",
+   "dev-020",
+   "dev-033",
+   "dev-039",
+   "dev-045"
+  ],
+  "answer": {
+   "n_answerable": 45,
+   "n_unanswerable": 5,
+   "refusal_rate": 1.0,
+   "false_refusal_rate": 0.044444444444444446,
+   "n_judge_failed": 0,
+   "evidence_cited": 0.9186046511627907,
+   "citation_precision": 0.9911111111111112,
+   "uncited_claim_rate": 0.03017241379310345,
+   "point_coverage": 0.8851851851851852,
+   "latency_p50": 2.42,
+   "latency_p95": 5.17
+  }
+ },
+ {
+  "key": "dedupe",
+  "label": "+ 结果去重",
+  "mode": "hybrid",
+  "rewrite": false,
+  "dedupe": true,
+  "kind": "chain",
+  "reference": false,
+  "retrieval": {
+   "conflict": {
+    "hit@1": 0.0,
+    "hit@3": 0.5,
+    "hit@6": 0.75,
+    "recall@6": 0.75,
+    "rr": 0.75,
+    "n": 4
+   },
+   "cross_lingual": {
+    "hit@1": 0.7,
+    "hit@3": 0.9,
+    "hit@6": 0.9,
+    "recall@6": 0.9,
+    "rr": 0.8,
+    "n": 10
+   },
+   "fact": {
+    "hit@1": 0.692,
+    "hit@3": 0.923,
+    "hit@6": 1.0,
+    "recall@6": 1.0,
+    "rr": 0.808,
+    "n": 13
+   },
+   "multi_hop": {
+    "hit@1": 0.0,
+    "hit@3": 0.2,
+    "hit@6": 0.6,
+    "recall@6": 0.8,
+    "rr": 1.0,
+    "n": 5
+   },
+   "semantic": {
+    "hit@1": 0.538,
+    "hit@3": 0.769,
+    "hit@6": 0.769,
+    "recall@6": 0.769,
+    "rr": 0.654,
+    "n": 13
+   },
+   "全部": {
+    "hit@1": 0.511,
+    "hit@3": 0.756,
+    "hit@6": 0.844,
+    "recall@6": 0.867,
+    "rr": 0.778,
+    "n": 45
+   }
+  },
+  "misses": [
+   "dev-008",
+   "dev-010",
+   "dev-020",
+   "dev-033",
+   "dev-039",
+   "dev-045",
+   "dev-048"
+  ],
+  "answer": {
+   "n_answerable": 45,
+   "n_unanswerable": 5,
+   "refusal_rate": 1.0,
+   "false_refusal_rate": 0.044444444444444446,
+   "n_judge_failed": 1,
+   "evidence_cited": 0.9285714285714286,
+   "citation_precision": 0.9786096256684492,
+   "uncited_claim_rate": 0.050761421319796954,
+   "point_coverage": 0.8977272727272727,
+   "latency_p50": 2.23,
+   "latency_p95": 5.69
+  }
+ },
+ {
+  "key": "rewrite",
+  "label": "+ 查询改写（= 当前系统）",
+  "mode": "hybrid",
+  "rewrite": true,
+  "dedupe": true,
+  "kind": "chain",
+  "reference": false,
+  "retrieval": {
+   "conflict": {
+    "hit@1": 0.0,
+    "hit@3": 0.75,
+    "hit@6": 0.75,
+    "recall@6": 0.75,
+    "rr": 0.75,
+    "n": 4
+   },
+   "cross_lingual": {
+    "hit@1": 0.7,
+    "hit@3": 0.9,
+    "hit@6": 0.9,
+    "recall@6": 0.9,
+    "rr": 0.783,
+    "n": 10
+   },
+   "fact": {
+    "hit@1": 0.769,
+    "hit@3": 1.0,
+    "hit@6": 1.0,
+    "recall@6": 1.0,
+    "rr": 0.872,
+    "n": 13
+   },
+   "multi_hop": {
+    "hit@1": 0.0,
+    "hit@3": 0.0,
+    "hit@6": 0.8,
+    "recall@6": 0.9,
+    "rr": 0.9,
+    "n": 5
+   },
+   "semantic": {
+    "hit@1": 0.692,
+    "hit@3": 0.846,
+    "hit@6": 0.923,
+    "recall@6": 0.923,
+    "rr": 0.788,
+    "n": 13
+   },
+   "全部": {
+    "hit@1": 0.578,
+    "hit@3": 0.8,
+    "hit@6": 0.911,
+    "recall@6": 0.922,
+    "rr": 0.82,
+    "n": 45
+   }
+  },
+  "misses": [
+   "dev-020",
+   "dev-033",
+   "dev-039",
+   "dev-048"
+  ],
+  "answer": {
+   "n_answerable": 45,
+   "n_unanswerable": 5,
+   "refusal_rate": 1.0,
+   "false_refusal_rate": 0.044444444444444446,
+   "n_judge_failed": 0,
+   "evidence_cited": 0.9651162790697675,
+   "citation_precision": 0.9808612440191388,
+   "uncited_claim_rate": 0.018779342723004695,
+   "point_coverage": 0.8777777777777778,
+   "latency_p50": 2.5,
+   "latency_p95": 6.59
+  }
+ },
+ {
+  "key": "no-bm25",
+  "label": "当前系统 − BM25（纯向量 + 改写 + 去重）",
+  "mode": "vector",
+  "rewrite": true,
+  "dedupe": true,
+  "kind": "minus",
+  "reference": false,
+  "retrieval": {
+   "conflict": {
+    "hit@1": 0.0,
+    "hit@3": 0.75,
+    "hit@6": 0.75,
+    "recall@6": 0.75,
+    "rr": 0.75,
+    "n": 4
+   },
+   "cross_lingual": {
+    "hit@1": 0.8,
+    "hit@3": 0.8,
+    "hit@6": 0.9,
+    "recall@6": 0.9,
+    "rr": 0.825,
+    "n": 10
+   },
+   "fact": {
+    "hit@1": 0.769,
+    "hit@3": 0.846,
+    "hit@6": 0.846,
+    "recall@6": 0.846,
+    "rr": 0.808,
+    "n": 13
+   },
+   "multi_hop": {
+    "hit@1": 0.0,
+    "hit@3": 0.0,
+    "hit@6": 0.2,
+    "recall@6": 0.5,
+    "rr": 0.7,
+    "n": 5
+   },
+   "semantic": {
+    "hit@1": 0.692,
+    "hit@3": 0.769,
+    "hit@6": 0.769,
+    "recall@6": 0.769,
+    "rr": 0.731,
+    "n": 13
+   },
+   "全部": {
+    "hit@1": 0.6,
+    "hit@3": 0.711,
+    "hit@6": 0.756,
+    "recall@6": 0.789,
+    "rr": 0.772,
+    "n": 45
+   }
+  },
+  "misses": [
+   "dev-003",
+   "dev-005",
+   "dev-008",
+   "dev-012",
+   "dev-020",
+   "dev-033",
+   "dev-039",
+   "dev-044",
+   "dev-045",
+   "dev-047",
+   "dev-048"
+  ],
+  "answer": {
+   "n_answerable": 45,
+   "n_unanswerable": 5,
+   "refusal_rate": 1.0,
+   "false_refusal_rate": 0.044444444444444446,
+   "n_judge_failed": 0,
+   "evidence_cited": 0.8255813953488372,
+   "citation_precision": 0.9726027397260274,
+   "uncited_claim_rate": 0.03524229074889868,
+   "point_coverage": 0.7888888888888889,
+   "latency_p50": 2.76,
+   "latency_p95": 7.41
+  }
+ },
+ {
+  "key": "no-dedupe",
+  "label": "当前系统 − 去重",
+  "mode": "hybrid",
+  "rewrite": true,
+  "dedupe": false,
+  "kind": "minus",
+  "reference": false,
+  "retrieval": {
+   "conflict": {
+    "hit@1": 0.0,
+    "hit@3": 0.5,
+    "hit@6": 0.75,
+    "recall@6": 0.75,
+    "rr": 0.75,
+    "n": 4
+   },
+   "cross_lingual": {
+    "hit@1": 0.7,
+    "hit@3": 0.9,
+    "hit@6": 0.9,
+    "recall@6": 0.9,
+    "rr": 0.767,
+    "n": 10
+   },
+   "fact": {
+    "hit@1": 0.769,
+    "hit@3": 0.923,
+    "hit@6": 1.0,
+    "recall@6": 1.0,
+    "rr": 0.859,
+    "n": 13
+   },
+   "multi_hop": {
+    "hit@1": 0.0,
+    "hit@3": 0.0,
+    "hit@6": 0.4,
+    "recall@6": 0.7,
+    "rr": 0.74,
+    "n": 5
+   },
+   "semantic": {
+    "hit@1": 0.692,
+    "hit@3": 0.846,
+    "hit@6": 0.923,
+    "recall@6": 0.923,
+    "rr": 0.788,
+    "n": 13
+   },
+   "全部": {
+    "hit@1": 0.578,
+    "hit@3": 0.756,
+    "hit@6": 0.867,
+    "recall@6": 0.9,
+    "rr": 0.795,
+    "n": 45
+   }
+  },
+  "misses": [
+   "dev-020",
+   "dev-021",
+   "dev-033",
+   "dev-039",
+   "dev-045",
+   "dev-048"
+  ],
+  "answer": {
+   "n_answerable": 45,
+   "n_unanswerable": 5,
+   "refusal_rate": 1.0,
+   "false_refusal_rate": 0.044444444444444446,
+   "n_judge_failed": 0,
+   "evidence_cited": 0.9418604651162791,
+   "citation_precision": 0.99,
+   "uncited_claim_rate": 0.038461538461538464,
+   "point_coverage": 0.8703703703703703,
+   "latency_p50": 2.54,
+   "latency_p95": 4.8
+  }
+ },
+ {
+  "key": "no-rewrite",
+  "label": "当前系统 − 改写",
+  "mode": "hybrid",
+  "rewrite": false,
+  "dedupe": true,
+  "kind": "minus",
+  "reference": false,
+  "retrieval": {
+   "conflict": {
+    "hit@1": 0.0,
+    "hit@3": 0.5,
+    "hit@6": 0.75,
+    "recall@6": 0.75,
+    "rr": 0.75,
+    "n": 4
+   },
+   "cross_lingual": {
+    "hit@1": 0.7,
+    "hit@3": 0.9,
+    "hit@6": 0.9,
+    "recall@6": 0.9,
+    "rr": 0.8,
+    "n": 10
+   },
+   "fact": {
+    "hit@1": 0.692,
+    "hit@3": 0.923,
+    "hit@6": 1.0,
+    "recall@6": 1.0,
+    "rr": 0.808,
+    "n": 13
+   },
+   "multi_hop": {
+    "hit@1": 0.0,
+    "hit@3": 0.2,
+    "hit@6": 0.6,
+    "recall@6": 0.8,
+    "rr": 1.0,
+    "n": 5
+   },
+   "semantic": {
+    "hit@1": 0.538,
+    "hit@3": 0.769,
+    "hit@6": 0.769,
+    "recall@6": 0.769,
+    "rr": 0.654,
+    "n": 13
+   },
+   "全部": {
+    "hit@1": 0.511,
+    "hit@3": 0.756,
+    "hit@6": 0.844,
+    "recall@6": 0.867,
+    "rr": 0.778,
+    "n": 45
+   }
+  },
+  "misses": [
+   "dev-008",
+   "dev-010",
+   "dev-020",
+   "dev-033",
+   "dev-039",
+   "dev-045",
+   "dev-048"
+  ],
+  "answer": {
+   "n_answerable": 45,
+   "n_unanswerable": 5,
+   "refusal_rate": 1.0,
+   "false_refusal_rate": 0.044444444444444446,
+   "n_judge_failed": 1,
+   "evidence_cited": 0.9285714285714286,
+   "citation_precision": 0.9786096256684492,
+   "uncited_claim_rate": 0.050761421319796954,
+   "point_coverage": 0.8977272727272727,
+   "latency_p50": 2.23,
+   "latency_p95": 5.69
+  }
+ },
+ {
+  "key": "bm25",
+  "label": "参考：纯 BM25",
+  "mode": "bm25",
+  "rewrite": false,
+  "dedupe": false,
+  "kind": "ref",
+  "reference": true,
+  "retrieval": {
+   "conflict": {
+    "hit@1": 0.0,
+    "hit@3": 0.25,
+    "hit@6": 0.25,
+    "recall@6": 0.375,
+    "rr": 0.333,
+    "n": 4
+   },
+   "cross_lingual": {
+    "hit@1": 0.0,
+    "hit@3": 0.0,
+    "hit@6": 0.1,
+    "recall@6": 0.1,
+    "rr": 0.025,
+    "n": 10
+   },
+   "fact": {
+    "hit@1": 0.385,
+    "hit@3": 0.615,
+    "hit@6": 0.692,
+    "recall@6": 0.692,
+    "rr": 0.506,
+    "n": 13
+   },
+   "multi_hop": {
+    "hit@1": 0.0,
+    "hit@3": 0.0,
+    "hit@6": 0.0,
+    "recall@6": 0.2,
+    "rr": 0.4,
+    "n": 5
+   },
+   "semantic": {
+    "hit@1": 0.154,
+    "hit@3": 0.231,
+    "hit@6": 0.231,
+    "recall@6": 0.231,
+    "rr": 0.192,
+    "n": 13
+   },
+   "全部": {
+    "hit@1": 0.156,
+    "hit@3": 0.267,
+    "hit@6": 0.311,
+    "recall@6": 0.344,
+    "rr": 0.281,
+    "n": 45
+   }
+  },
+  "misses": [
+   "dev-003",
+   "dev-004",
+   "dev-006",
+   "dev-008",
+   "dev-009",
+   "dev-010",
+   "dev-011",
+   "dev-012",
+   "dev-014",
+   "dev-015",
+   "dev-016",
+   "dev-017",
+   "dev-019",
+   "dev-020",
+   "dev-021",
+   "dev-030",
+   "dev-031",
+   "dev-032",
+   "dev-033",
+   "dev-035",
+   "dev-037",
+   "dev-038",
+   "dev-039",
+   "dev-040",
+   "dev-041",
+   "dev-042",
+   "dev-043",
+   "dev-044",
+   "dev-045",
+   "dev-047",
+   "dev-048"
+  ]
+ }
+]

@@ -27,6 +27,7 @@ from app.llm import LLMError, chat_json
 from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import retrieve
+from app.retrieval.rewrite import Rewrite
 from evals.common import EVALS_DIR, item_matches, load
 from evals.run_retrieval import CACHE, cached_rewrite
 
@@ -118,7 +119,9 @@ def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float]
     }
 
 
-def run_generation(items: list[dict]) -> dict[str, dict]:
+def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = True,
+                   dedupe: bool = True) -> dict[str, dict]:
+    """默认就是 /ask 的配置；消融脚本传入别的检索配置。"""
     cache = json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {}
     emb = lambda: get_embedder(settings.embedding_model)
     rows = {}
@@ -127,10 +130,10 @@ def run_generation(items: list[dict]) -> dict[str, dict]:
         emb().encode(["warmup"])
         for it in items:
             q = it["question"]
-            rw = cached_rewrite(q, cache, False)
+            rw = cached_rewrite(q, cache, False) if use_rewrite else Rewrite(q)
             t0 = time.perf_counter()
-            hits = retrieve(conn, idx, emb, settings.embedding_model, q, settings.answer_k, "hybrid",
-                            True, False, True, rw=rw).hits
+            hits = retrieve(conn, idx, emb, settings.embedding_model, q, settings.answer_k, mode,
+                            use_rewrite, False, True, rw=rw, dedupe=dedupe).hits
             t1 = time.perf_counter()
             a = generate(q, hits)
             t2 = time.perf_counter()
@@ -141,6 +144,23 @@ def run_generation(items: list[dict]) -> dict[str, dict]:
             print(f"  生成 {it['id']}  found={a.found}  {t2 - t0:.1f}s")
     CACHE.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
     return rows
+
+
+def judge_and_score(items: list[dict], rows: dict[str, dict]) -> tuple[dict, dict]:
+    """给作答了的有依据题请评判，再算每题分数和汇总。会把评判结果写回 rows。"""
+    for it in items:
+        row = rows[it["id"]]
+        row.pop("judge", None)
+        row.pop("judge_error", None)
+        if it["answerable"] and row["found"]:
+            try:
+                row["judge"] = judge(it["question"], row["answer"], row["sources"], it["answer_points"])
+            except LLMError as e:
+                row["judge_error"] = str(e)
+            print(f"  评判 {it['id']}")
+    scores = {it["id"]: score_item(it, rows[it["id"]]) for it in items}
+    lat = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
+    return scores, summarize(items, scores, lat)
 
 
 def main() -> None:
@@ -158,19 +178,7 @@ def main() -> None:
     else:
         rows = run_generation(items)
 
-    for it in items:
-        row = rows[it["id"]]
-        row.pop("judge", None)
-        row.pop("judge_error", None)
-        if it["answerable"] and row["found"]:
-            try:
-                row["judge"] = judge(it["question"], row["answer"], row["sources"], it["answer_points"])
-            except LLMError as e:
-                row["judge_error"] = str(e)
-            print(f"  评判 {it['id']}")
-    scores = {it["id"]: score_item(it, rows[it["id"]]) for it in items}
-    lat = [r["latency"]["retrieve"] + r["latency"]["generate"] for r in rows.values()]
-    summary = summarize(items, scores, lat)
+    scores, summary = judge_and_score(items, rows)
 
     print(f"\n{'题':<9}{'类型':<14}{'作答':>4}{'证据':>6}{'引用对/有引用':>12}{'无引用':>6}{'要点':>6}{'秒':>6}")
     for it in items:

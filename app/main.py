@@ -1,8 +1,15 @@
-"""FastAPI 入口：健康检查 + 检索（查询改写 + BM25 / 向量 / 混合）+ 带引用的回答。打开 http://localhost:8001/docs 可以直接在网页上试。"""
+"""FastAPI 入口：问答网页 + 健康检查 + 检索（查询改写 + BM25 / 向量 / 混合）+ 带引用的回答。
+
+打开 http://localhost:8001/ 是问答网页；http://localhost:8001/docs 是接口文档，可以直接试每个接口。
+"""
+import threading
 import time
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import psycopg
 from fastapi import FastAPI, Query
+from fastapi.responses import FileResponse
 
 from app.answer import generate
 from app.config import settings
@@ -12,10 +19,37 @@ from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import Mode, retrieve
 from app.retrieval.tokenize import tokenize_query
 
-app = FastAPI(title="Campus Policy Agent", version="0.1.0")
-
 _index: BM25Index | None = None   # 第一次检索时从数据库建，入库后调 /index/reload 刷新
+_lock = threading.Lock()          # 预热线程和请求可能同时第一次加载模型、建索引，加锁避免加载两遍
 
+
+def embedder():
+    with _lock:
+        return get_embedder(settings.embedding_model)
+
+
+def warm_up() -> None:
+    """启动时在后台先加载向量模型、建 BM25 索引。
+
+    不预热时，容器重启后的第一个问题要等 20 多秒（加载 BGE-M3），演示时很尴尬。
+    放在后台线程里，不阻塞服务启动；预热失败（比如数据库还没起来）也不影响服务，第一次请求时再加载。
+    """
+    try:
+        embedder().encode(["warmup"])
+        get_index()
+    except Exception as e:  # noqa: BLE001  预热只是优化，任何错误都不该让服务起不来
+        print(f"预热失败，第一次请求时再加载：{type(e).__name__}: {e}")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    threading.Thread(target=warm_up, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Campus Policy Agent", version="0.1.0", lifespan=lifespan)
+
+INDEX_HTML = Path(__file__).parent / "static" / "index.html"   # 单个静态页面，直接调 /ask，不需要前端构建
 
 def check_db() -> str:
     """连得上数据库、而且 pgvector 扩展已经装好，才算 ok。"""
@@ -27,6 +61,11 @@ def check_db() -> str:
         return "ok" if row else "no-pgvector"
     except psycopg.OperationalError:
         return "down"
+
+
+@app.get("/", include_in_schema=False)
+def home() -> FileResponse:
+    return FileResponse(INDEX_HTML)
 
 
 @app.get("/health")
@@ -43,10 +82,11 @@ def health() -> dict:
 
 def get_index() -> BM25Index:
     global _index
-    if _index is None:
-        with connect() as conn:
-            _index = build_index(conn, settings.include_private)
-    return _index
+    with _lock:
+        if _index is None:
+            with connect() as conn:
+                _index = build_index(conn, settings.include_private)
+        return _index
 
 
 @app.post("/index/reload")
@@ -68,7 +108,7 @@ def search(q: str = Query(..., min_length=1, description="问题或关键词，�
            mode: Mode = Query("hybrid", description="检索方式"),
            rewrite: bool = Query(True, description="检索前先做查询改写（大模型改写，术语表当提示；大模型不可用时用术语表关键词）")) -> dict:
     with connect() as conn:
-        res = retrieve(conn, get_index(), lambda: get_embedder(settings.embedding_model),
+        res = retrieve(conn, get_index(), embedder,
                        settings.embedding_model, q, k, mode, rewrite, settings.include_private,
                        has_embeddings(conn))
     return {
@@ -89,7 +129,7 @@ def ask(q: str = Query(..., min_length=1, description="问题，中英法都可�
     k = k or settings.answer_k
     t0 = time.perf_counter()
     with connect() as conn:
-        res = retrieve(conn, get_index(), lambda: get_embedder(settings.embedding_model),
+        res = retrieve(conn, get_index(), embedder,
                        settings.embedding_model, q, k, "hybrid", True, settings.include_private,
                        has_embeddings(conn))
     t1 = time.perf_counter()

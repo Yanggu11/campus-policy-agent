@@ -108,3 +108,18 @@ def test_lacks_spaces_only_for_pages_without_space_chars():
     glued = SimpleNamespace(chars=_chars("DisciplineElectives(24ECTS)CommonCoreCourses(1ECTS)" * 3))
     short = SimpleNamespace(chars=_chars("GUIDE"))                  # 字太少不判断
     assert not lacks_spaces(normal) and lacks_spaces(glued) and not lacks_spaces(short)
+
+
+def test_text_outside_page_is_dropped():
+    # cl-050 第 30 页：被裁掉的地址坐标在页面左边界外（x0=-137），人看不到，不该抽进库
+    from app.ingest.pdf_parser import on_page
+    page = (0, 0, 595, 842)
+    c = {"object_type": "char"}
+    inside = {**c, "x0": 100, "x1": 120, "top": 50, "bottom": 60}
+    left_of_page = {**c, "x0": -137, "x1": -100, "top": 176, "bottom": 186}
+    below_page = {**c, "x0": 100, "x1": 120, "top": 900, "bottom": 910}
+    on_edge = {**c, "x0": -2, "x1": 10, "top": 50, "bottom": 60}       # 中心在页内：保留
+    assert on_page(inside, page) and on_page(on_edge, page)
+    assert not on_page(left_of_page, page) and not on_page(below_page, page)
+    assert on_page({"object_type": "line", "x0": -50, "x1": -10, "top": 0, "bottom": 1}, page)  # 线框不过滤（表格识别要用）
+

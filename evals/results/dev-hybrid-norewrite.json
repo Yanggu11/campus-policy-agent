@@ -2,35 +2,35 @@
  "summary": {
   "conflict": {
    "hit@1": 0.0,
-   "hit@3": 0.25,
-   "hit@6": 0.5,
-   "recall@6": 0.625,
-   "rr": 0.542,
+   "hit@3": 0.5,
+   "hit@6": 0.75,
+   "recall@6": 0.75,
+   "rr": 0.75,
    "n": 4
   },
   "cross_lingual": {
-   "hit@1": 0.6,
+   "hit@1": 0.7,
    "hit@3": 0.9,
    "hit@6": 0.9,
    "recall@6": 0.9,
-   "rr": 0.75,
+   "rr": 0.8,
    "n": 10
   },
   "fact": {
-   "hit@1": 0.833,
-   "hit@3": 1.0,
+   "hit@1": 0.692,
+   "hit@3": 0.923,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.903,
-   "n": 12
+   "rr": 0.808,
+   "n": 13
   },
   "multi_hop": {
    "hit@1": 0.0,
-   "hit@3": 0.167,
-   "hit@6": 0.667,
-   "recall@6": 0.833,
-   "rr": 0.806,
-   "n": 6
+   "hit@3": 0.2,
+   "hit@6": 0.6,
+   "recall@6": 0.8,
+   "rr": 1.0,
+   "n": 5
   },
   "semantic": {
    "hit@1": 0.615,
@@ -42,10 +42,10 @@
   },
   "全部": {
    "hit@1": 0.533,
-   "hit@3": 0.733,
-   "hit@6": 0.822,
-   "recall@6": 0.856,
-   "rr": 0.763,
+   "hit@3": 0.756,
+   "hit@6": 0.844,
+   "recall@6": 0.867,
+   "rr": 0.789,
    "n": 45
   }
  },
@@ -434,16 +434,18 @@
   },
   {
    "id": "dev-026",
-   "type": "fact",
+   "type": "conflict",
    "lang": "en",
    "question": "What are the opening hours of the International and Academic Relations Office (RIA)?",
    "ranks": [
-    1
+    1,
+    2
    ],
    "ranks_top20": [
-    1
+    1,
+    2
    ],
-   "hit@1": 1.0,
+   "hit@1": 0.0,
    "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
@@ -625,16 +627,16 @@
    "lang": "zh",
    "question": "学校账号的密码在哪里改？",
    "ranks": [
-    2
+    1
    ],
    "ranks_top20": [
-    2
+    1
    ],
-   "hit@1": 0.0,
+   "hit@1": 1.0,
    "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
-   "rr": 0.5
+   "rr": 1.0
   },
   {
    "id": "dev-038",
@@ -674,7 +676,7 @@
    "id": "dev-040",
    "type": "cross_lingual",
    "lang": "zh",
-   "question": "Campus France 那个预注册平台能申请多少所法国学校？",
+   "question": "Campus France 那个预注册平台上有多少所法国学校？",
    "ranks": [
     2
    ],
@@ -706,21 +708,19 @@
   },
   {
    "id": "dev-042",
-   "type": "conflict",
+   "type": "fact",
    "lang": "en",
    "question": "How many students are there in the Lille metropolitan area?",
    "ranks": [
-    6,
-    null
+    6
    ],
    "ranks_top20": [
-    7,
-    null
+    6
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,
-   "hit@6": 0.0,
-   "recall@6": 0.5,
+   "hit@6": 1.0,
+   "recall@6": 1.0,
    "rr": 0.16666666666666666
   },
   {
@@ -749,14 +749,14 @@
    "question": "Je suis en situation de handicap et j’ai aussi besoin d’un soutien psychologique : à qui dois-je m’adresser ?",
    "ranks": [
     1,
-    5
+    3
    ],
    "ranks_top20": [
     1,
-    5
+    3
    ],
    "hit@1": 0.0,
-   "hit@3": 0.0,
+   "hit@3": 1.0,
    "hit@6": 1.0,
    "recall@6": 1.0,
    "rr": 1.0
@@ -782,7 +782,7 @@
   },
   {
    "id": "dev-046",
-   "type": "multi_hop",
+   "type": "fact",
    "lang": "en",
    "question": "For the spring S8 exchange programme, when is the nomination deadline and when will results be announced?",
    "ranks": [
@@ -824,18 +824,18 @@
    "lang": "zh",
    "question": "想在校外租房：学校合作的找房平台是哪个？没有法国担保人怎么办？",
    "ranks": [
-    3,
+    1,
     null
    ],
    "ranks_top20": [
-    3,
+    1,
     null
    ],
    "hit@1": 0.0,
    "hit@3": 0.0,
    "hit@6": 0.0,
    "recall@6": 0.5,
-   "rr": 0.3333333333333333
+   "rr": 1.0
   }
  ]
 }

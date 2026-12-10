@@ -43,15 +43,37 @@ def lacks_spaces(page) -> bool:
     return letters > 50 and sum(c["text"] == " " for c in chars) / letters < LOW_SPACE
 
 
+def on_page(obj: dict, bbox: tuple[float, float, float, float]) -> bool:
+    """对象中心是否落在页面范围内。
+
+    排版时被裁掉的文字（出血区、拼版时画到页面外的内容）在 PDF 里还在，坐标落在页面外，人看不到，
+    但 pdfplumber 照样抽出来。欢迎手册 cl-050 第 30 页的地址就在 x=-137 处，回答引用了也没法在原页找到。
+    只判断字符，用中心点：压在页边上的字只要大半在页内就保留。
+    线框不过滤：表格识别要用到它们，有些表格的边线画到了页面外（cl-097），去掉会认不出表格。
+    """
+    if obj.get("object_type") != "char":
+        return True
+    x0, top, x1, bottom = bbox
+    cx, cy = (obj["x0"] + obj["x1"]) / 2, (obj["top"] + obj["bottom"]) / 2
+    return x0 <= cx <= x1 and top <= cy <= bottom
+
+
+def visible(page):
+    """去掉页面外的字，再去掉伪粗体的重复字。"""
+    bbox = page.bbox
+    return page.filter(lambda o: on_page(o, bbox)).dedupe_chars(tolerance=1)
+
+
 def page_text_lines(page) -> list[dict]:
     """一页的文字行（带字符）。
 
+    - 先去掉页面外的字（见 on_page）
     - dedupe_chars：伪粗体把同一个字在同一位置画两遍，不去重会抽成 CChhaalllleennggeess
     - 页面几乎没有空格字符时，才按字号比例判断词间空格（见 X_TOL_RATIO）
     - 只对直立的字用按字号比例的空格判断：旋转的字（图里的竖排标签）坐标方向不同，用比例会拆成一个个字母，
       所以旋转的字仍按默认规则抽，再按行的位置合并回来
     """
-    page = page.dedupe_chars(tolerance=1)
+    page = visible(page)
     if not lacks_spaces(page):
         return page.extract_text_lines(return_chars=True)
     upright = page.filter(lambda o: o.get("object_type") != "char" or o.get("upright", True))
@@ -68,7 +90,7 @@ def extract_lines(path: Path) -> list[Line]:
     with pdfplumber.open(path) as pdf:
         for page_no, page in enumerate(pdf.pages, start=1):
             # 至少 3 行 3 列才算表格；表格区域里的文字不按普通行读，整张表在第一次碰到时放一个占位行
-            dedup = page.dedupe_chars(tolerance=1)
+            dedup = visible(page)
             kw = {"x_tolerance_ratio": X_TOL_RATIO} if lacks_spaces(dedup) else {}
             tables = [(t.bbox, clean_table(t.extract(**kw))) for t in dedup.find_tables()]
             tables = [(b, rows) for b, rows in tables if len(rows) >= 3 and max(map(len, rows)) >= 3]

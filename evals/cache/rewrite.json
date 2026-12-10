@@ -341,5 +341,19 @@
    "registration"
   ],
   "source": "glossary"
+ },
+ "What minimum GPA do I need to apply for an exchange semester at Centrale Lille?": {
+  "variants": [
+   "note minimale (GPA) requise pour candidater à un échange semestriel / mobilité",
+   "minimum GPA required to apply for a semester exchange / mobility"
+  ],
+  "source": "llm"
+ },
+ "Est-ce que Centrale Lille propose une crèche pour les enfants des étudiants ?": {
+  "variants": [
+   "crèche pour les enfants des étudiants",
+   "daycare or nursery for students' children"
+  ],
+  "source": "llm"
  }
 }

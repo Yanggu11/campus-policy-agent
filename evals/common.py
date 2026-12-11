@@ -1,14 +1,32 @@
-"""评测集的读取和"证据是否命中"的判断。格式说明见 docs/eval-design.md 第 4 节。"""
+"""评测集的读取和"证据是否命中"的判断。格式说明见 docs/eval-design.md 第 4 节。
+
+公开题在 evals/<split>.jsonl（进仓库）；用非公开文档出的题和给公开题补的非公开证据在 evals/private/（git 忽略）：
+- evals/private/<split>.jsonl：非公开题，格式同上；
+- evals/private/<split>-extra-evidence.json：{题号: {"组号（从 0 起）": [证据, ...]}}，全量索引上给公开题补非公开来源，
+  原文片段不进仓库。
+加载非公开部分（private=True）时，评测结果和改写缓存也都写到 evals/private/ 下，不写进仓库。
+"""
 import json
 import re
 import unicodedata
 from pathlib import Path
 
 EVALS_DIR = Path(__file__).parent
-TYPES = {"fact", "semantic", "cross_lingual", "conflict", "multi_hop", "unanswerable"}
+PRIVATE_DIR = EVALS_DIR / "private"
+TYPES = {"fact", "semantic", "cross_lingual", "conflict", "multi_hop", "version", "unanswerable"}
 LANGS = {"zh", "en", "fr"}
 SPLITS = {"dev", "test"}
+REFUSE_KINDS = {"none", "insufficient"}
+TAGS = {"exact"}
 REQUIRED = ["id", "split", "type", "lang", "question", "answerable", "evidence", "answer_points", "author", "reviewed"]
+
+# 不能出测试题的文档（docs/eval-design.md 第 6 节"测试集方案"第 1、6 条）。开发集证据里出现过的文档另外由 check 算出
+TEST_EXCLUDED = {
+    "cl-056": "就是欢迎手册 cl-050 第 17 页，cl-050 开发集用过",
+    "cl-092": "解析后没有正文",
+    "cl-033": "只有 427 字",
+    **{d: "防疫相关，划给开发集出版本题" for d in ("cl-106", "cl-107", "cl-108", "cl-109", "cl-134")},
+}
 
 
 def normalize(text: str) -> str:
@@ -18,9 +36,67 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def load(split: str) -> list[dict]:
-    path = EVALS_DIR / f"{split}.jsonl"
+def _read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def load(split: str, private: bool = False) -> list[dict]:
+    """读题。每题加一个内存里的字段 private：是否来自 evals/private/（不写回文件）。
+
+    private=True 时合并非公开题，并把 extra-evidence 里的证据补进公开题对应的组（补进来的证据标 _extra=True）。
+    """
+    items = [it | {"private": False} for it in _read_jsonl(EVALS_DIR / f"{split}.jsonl")]
+    if not private:
+        return items
+    path = PRIVATE_DIR / f"{split}.jsonl"
+    if path.exists():
+        items += [it | {"private": True} for it in _read_jsonl(path)]
+    extra_path = PRIVATE_DIR / f"{split}-extra-evidence.json"
+    extra = json.loads(extra_path.read_text(encoding="utf-8")) if extra_path.exists() else {}
+    by_id = {it["id"]: it for it in items}
+    for iid, groups in extra.items():
+        if iid not in by_id:
+            raise ValueError(f"{extra_path.name}：没有题 {iid}")
+        it = by_id[iid]
+        it["evidence"] = [list(g) for g in it["evidence"]]          # 复制一份，不改原始数据
+        for g, evs in groups.items():
+            it["evidence"][int(g)] += [ev | {"_extra": True} for ev in evs]
+    return items
+
+
+def has_evidence(it: dict) -> bool:
+    """有证据的题算检索指标：有依据的题，以及只有部分依据的 insufficient 拒答题。"""
+    return bool(it["evidence"])
+
+
+def refuse_kind(it: dict) -> str | None:
+    """应拒答题的种类；开发集早期的拒答题没写 refuse_kind，按 none 算。"""
+    return None if it["answerable"] else it.get("refuse_kind", "none")
+
+
+def results_dir(private: bool) -> Path:
+    """含非公开题的结果写到 evals/private/results/，不进仓库。"""
+    return (PRIVATE_DIR if private else EVALS_DIR) / "results"
+
+
+def cache_path(private: bool) -> Path:
+    return (PRIVATE_DIR if private else EVALS_DIR) / "cache" / "rewrite.json"
+
+
+def load_cache(private: bool) -> dict:
+    """改写缓存。非公开模式先读公开缓存再叠上非公开缓存：公开题在两种索引上用同一份改写结果。"""
+    cache = {}
+    for p in [cache_path(False)] + ([cache_path(True)] if private else []):
+        if p.exists():
+            cache |= json.loads(p.read_text(encoding="utf-8"))
+    return cache
+
+
+def save_cache(cache: dict, private: bool) -> None:
+    """非公开模式只写非公开缓存：里面有非公开题的问题原文。"""
+    p = cache_path(private)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def item_matches(ev: dict, doc_id: str, text: str) -> bool:

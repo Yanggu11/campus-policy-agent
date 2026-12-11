@@ -91,3 +91,47 @@ def test_ask_endpoint(monkeypatch):
     r = TestClient(main.app).get("/ask", params={"q": "absence examen"}).json()
     assert r["answer"] == "Réponse [1]." and r["sources"][0]["citation"].startswith("[cl-001")
     assert set(r["timing_ms"]) == {"retrieve", "generate"}
+
+
+def test_format_error_retried_once(monkeypatch):
+    # V0：第一次坏 JSON → 温度 0.2 重试一次；截断时 max_tokens 加大一半
+    from app.llm import LLMFormatError
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    calls = []
+
+    def flaky(prompt, **kw):
+        calls.append(kw)
+        if len(calls) == 1:
+            raise LLMFormatError("输出被截断", truncated=True)
+        return {"found": True, "answer": "Réponse [1]."}
+    monkeypatch.setattr(ans, "chat_json", flaky)
+    a = ans.generate("q", HITS)
+    assert a.found and not a.error and len(calls) == 2
+    assert calls[1]["temperature"] == ans.RETRY_TEMPERATURE
+    assert calls[1]["max_tokens"] == int(settings.answer_max_tokens * 1.5)
+    assert any("重试" in w for w in a.warnings)
+
+
+def test_format_error_twice_gives_error(monkeypatch):
+    from app.llm import LLMFormatError
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    calls = []
+
+    def bad(prompt, **kw):
+        calls.append(kw)
+        raise LLMFormatError("坏 JSON")
+    monkeypatch.setattr(ans, "chat_json", bad)
+    a = ans.generate("q", HITS)
+    assert a.error and not a.found and len(calls) == 2
+    assert calls[1]["max_tokens"] == settings.answer_max_tokens      # 不是截断，不加额度
+
+
+def test_timeout_not_retried(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    calls = []
+
+    def slow(prompt, **kw):
+        calls.append(kw)
+        raise LLMError("timeout")
+    monkeypatch.setattr(ans, "chat_json", slow)
+    assert ans.generate("q", HITS).error and len(calls) == 1

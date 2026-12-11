@@ -34,3 +34,30 @@ def test_not_json_still_an_error(monkeypatch):
     monkeypatch.setattr(llm.httpx, "post", fake_post("not json"))
     with pytest.raises(llm.LLMError):
         llm.chat_json("q")
+
+
+def test_format_errors_are_a_subclass(monkeypatch):
+    # 坏 JSON、截断、不是对象都算格式错误（可重试）；HTTP 错误不算
+    for content, finish in [("not json", "stop"), ("", "length"), ("[1, 2]", "stop"), (None, "stop")]:
+        monkeypatch.setattr(llm.httpx, "post", fake_post(content, finish))
+        with pytest.raises(llm.LLMFormatError) as e:
+            llm.chat_json("q")
+        assert e.value.truncated == (finish == "length")
+
+    def http_500(url, **kw):
+        return httpx.Response(500, request=httpx.Request("POST", url))
+    monkeypatch.setattr(llm.httpx, "post", http_500)
+    with pytest.raises(llm.LLMError) as e:
+        llm.chat_json("q")
+    assert not isinstance(e.value, llm.LLMFormatError)
+
+
+def test_temperature_passed_through(monkeypatch):
+    seen = {}
+
+    def post(url, **kw):
+        seen.update(kw["json"])
+        return fake_post('{"a": 1}')(url, **kw)
+    monkeypatch.setattr(llm.httpx, "post", post)
+    llm.chat_json("q", temperature=0.2)
+    assert seen["temperature"] == 0.2

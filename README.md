@@ -9,6 +9,7 @@
 - [需求文档](docs/prd.md)
 - [条款 schema](docs/schema.md)
 - [设计决策记录](docs/decisions/)
+- [Verifier 设计](docs/verifier-design.md)
 
 ## 本地运行
 
@@ -58,7 +59,7 @@ uv run python -m evals.ablation dev          # 消融：从纯向量 RAG 起每�
 # 以上评测命令加 --private：用全部文档建索引、合并 evals/private/ 里的题，结果写到 evals/private/（不进仓库）
 ```
 
-目前有 50 题开发集（已核对），开发集数字只用来调系统，不对外报告；测试集 100 题 1 月出题。
+目前有 55 题公开开发集（全部已核对，含 12-11 补的 5 道 `insufficient` 题）和 5 道非公开版本题，开发集数字只用来调系统，不对外报告；测试集 100 题 1 月出题。
 
 ## 测试
 

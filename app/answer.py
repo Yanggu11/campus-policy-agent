@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from app.config import settings
 from app.ingest.chunker import detect_lang
-from app.llm import LLMError, chat_json
+from app.llm import LLMError, LLMFormatError, chat_json
 from app.retrieval.diversify import MAX_SECTION_CHARS
 from app.retrieval.hits import Hit
 
@@ -106,6 +106,27 @@ def source_entry(n: int, h: Hit) -> dict:
             "validity": h.validity, "access": h.access, "also_in": h.also_in, "text": h.text}
 
 
+RETRY_TEMPERATURE = 0.2       # 温度 0 时同样的提示很可能原样再坏一次
+
+
+def call_with_format_retry(prompt: str) -> tuple[dict, str | None]:
+    """V0：模型输出格式不对（坏 JSON、截断）时重试一次；超时、HTTP 错误不重试，直接抛出。
+
+    重试温度放到 0.2；截断引起的，max_tokens 加大一半。第二次仍失败就抛出，由调用方走 error 分支。
+    返回 (结果, 第一次的格式错误；没重试时是 None)。
+    """
+    max_tokens = settings.answer_max_tokens
+    try:
+        return chat_json(prompt, system=SYSTEM, max_tokens=max_tokens, timeout=settings.answer_timeout), None
+    except LLMFormatError as e:
+        first = str(e)
+        if e.truncated:
+            max_tokens = int(max_tokens * 1.5)
+    data = chat_json(prompt, system=SYSTEM, max_tokens=max_tokens, timeout=settings.answer_timeout,
+                     temperature=RETRY_TEMPERATURE)
+    return data, first
+
+
 def generate(q: str, hits: list[Hit]) -> Answer:
     lang = question_lang(q)
     if not hits:
@@ -116,8 +137,7 @@ def generate(q: str, hits: list[Hit]) -> Answer:
 
     prompt = f"【资料】\n{build_context(hits)}\n\n【问题】\n{q}"
     try:
-        data = chat_json(prompt, system=SYSTEM, max_tokens=settings.answer_max_tokens,
-                         timeout=settings.answer_timeout)
+        data, retried = call_with_format_retry(prompt)
     except LLMError as e:
         return Answer("", False, error=f"大模型调用失败（{e}）；下面是检索到的原文",
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])
@@ -128,6 +148,8 @@ def generate(q: str, hits: list[Hit]) -> Answer:
     sources = [source_entry(i, hits[old - 1]) for i, old in enumerate(order, 1)]
 
     warnings = []
+    if retried:
+        warnings.append(f"第一次输出格式有误，已重试一次（{retried}）")
     if invalid:
         warnings.append(f"去掉了不存在的引用编号：{invalid}")
     if found and not order:

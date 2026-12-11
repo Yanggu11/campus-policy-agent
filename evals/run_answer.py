@@ -24,7 +24,7 @@ import json
 import statistics
 import time
 
-from app.answer import MAX_SOURCE_CHARS, generate
+from app.answer import ARCHIVED_NOTE, MAX_SOURCE_CHARS, generate
 from app.config import settings
 from app.db import connect
 from app.llm import LLMError, chat_json
@@ -60,7 +60,8 @@ def judge_prompt(question: str, answer: str, sources: list[dict], points: list[s
     # 和生成时给模型的资料格式一致（带出处、同样截断）：第一版只给正文，学校名在文档标题里的句子被误判为"不支持"
     def block(s: dict) -> str:
         text = s["text"] if len(s["text"]) <= MAX_SOURCE_CHARS else s["text"][:MAX_SOURCE_CHARS] + "……"
-        return f"[{s['n']}] 出处：{s.get('citation', s['doc_id'])}\n{text}"
+        status = ARCHIVED_NOTE if s.get("validity") == "archived" else ""
+        return f"[{s['n']}] 出处：{s.get('citation', s['doc_id'])}{status}\n{text}"
     src = "\n\n".join(block(s) for s in sources) or "（回答没有引用任何原文）"
     pts = "\n".join(f"- {p}" for p in points) or "（无）"
     text = f"【问题】\n{question}\n\n【系统回答】\n{answer}\n\n【引用编号对应的原文】\n{src}\n\n【参考要点】\n{pts}"

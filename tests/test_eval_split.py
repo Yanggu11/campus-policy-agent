@@ -173,6 +173,13 @@ def test_summarize_rates_and_dev_compatibility():
     assert s["n_insufficient"] == 2 and s["n_answerable"] == 2 and s["n_unanswerable"] == 4
 
 
+def test_judge_sees_archived_status_like_generation():
+    src = [{"n": 1, "doc_id": "cl-109", "citation": "cl-109 · x", "validity": "archived", "text": "t"},
+           {"n": 2, "doc_id": "cl-071", "citation": "cl-071 · y", "validity": "unknown", "text": "t"}]
+    p = judge_prompt("q", "a", src, ["p"])
+    assert "[1] 出处：cl-109 · x｜状态：archived" in p and "[2] 出处：cl-071 · y\n" in p
+
+
 def test_judge_prompt_lists_missing_points_only_when_given():
     assert "资料里没有的点" not in judge_prompt("q", "a", [], ["p"])
     assert "- 费用" in judge_prompt("q", "a", [], ["p"], ["费用"])

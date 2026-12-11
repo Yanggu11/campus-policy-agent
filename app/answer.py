@@ -53,12 +53,16 @@ def question_lang(q: str) -> str:
     return detect_lang(q, "fr+en")
 
 
+# 生成和评判（evals/run_answer.py）用同一句标记：评判看不到它时，"该资料已归档"会被误判成不支持
+ARCHIVED_NOTE = "｜状态：archived（旧版本，可能已过期）"
+
+
 def build_context(hits: list[Hit]) -> str:
     blocks = []
     for i, h in enumerate(hits, 1):
         text = h.text if len(h.text) <= MAX_SOURCE_CHARS else h.text[:MAX_SOURCE_CHARS] + "……"
         # 只标 archived：标出 unknown 时，模型会把"状态未知"也说成"可能已过期"（实测"第二次考试"）
-        status = "｜状态：archived（旧版本，可能已过期）" if h.validity == "archived" else ""
+        status = ARCHIVED_NOTE if h.validity == "archived" else ""
         blocks.append(f"[{i}] 出处：{h.citation}{status}\n{text}")
     return "\n\n".join(blocks)
 

@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     answer_max_tokens: int = 3000      # 含模型推理占用的 token，太小时回答会是空的（要看适用范围后推理变长，1500 不够）
     answer_k: int = 6                  # 给大模型看几条检索结果
     verify_v1: bool = True             # Verifier V1：充分性判断 + 不够时补检索一次（docs/verifier-design.md）
+    verify_retry: str = "all"          # 补检索策略：all（partial、none 都补）/ none（只在 none 时补）/
+                                       # key（none 补；partial 只在缺的是所问的独立事项或关键条件时补）
+    verify_short_retry: bool = True    # 补检索后第二次生成用短提示（12-12 采用：质量持平，第二次生成快 1.4 秒，见 decisions/006）
     verify_v23: bool = True            # Verifier V2+V3：精确值 / 旧版提醒规则检查，有问题定向重写一次
 
 

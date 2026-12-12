@@ -61,3 +61,36 @@ def test_temperature_passed_through(monkeypatch):
     monkeypatch.setattr(llm.httpx, "post", post)
     llm.chat_json("q", temperature=0.2)
     assert seen["temperature"] == 0.2
+
+
+def test_call_count_increments_even_on_failure(monkeypatch):
+    import httpx
+    from app import llm
+    def boom(*a, **k):
+        raise httpx.ConnectError("x")
+    monkeypatch.setattr(llm.httpx, "post", boom)
+    n = llm.call_count()
+    try:
+        llm.chat_json("p")
+    except llm.LLMError:
+        pass
+    assert llm.call_count() == n + 1
+
+
+def test_collect_records_usage_nested(monkeypatch):
+    from app import llm
+
+    class R:
+        def raise_for_status(self): pass
+        def json(self):
+            return {"choices": [{"message": {"content": '{"a": 1}'}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 40,
+                              "completion_tokens_details": {"reasoning_tokens": 30}, "prompt_cache_hit_tokens": 64}}
+    monkeypatch.setattr(llm.httpx, "post", lambda *a, **k: R())
+    with llm.collect() as outer:
+        with llm.collect() as inner:
+            llm.chat_json("p")
+        llm.chat_json("p")
+    assert len(inner) == 1 and len(outer) == 2
+    assert {k: inner[0][k] for k in ("prompt", "completion", "reasoning", "cache_hit")} == \
+        {"prompt": 100, "completion": 40, "reasoning": 30, "cache_hit": 64}

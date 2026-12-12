@@ -37,6 +37,8 @@ class Config:
                                  # verify 在当前系统上加 Verifier（Δ 相对当前系统，检索和当前系统相同）
     v1: bool = False             # Verifier V1：充分性判断 + 补检索
     v23: bool = False            # Verifier V2+V3：规则检查 + 定向重写
+    retry: str = "all"           # 补检索策略（app.answer.RETRY_POLICIES），只在 v1 时有意义
+    short: bool = False          # 补检索后第二次生成用短提示（SYSTEM_V1_SHORT）
 
     @property
     def reference(self) -> bool:
@@ -58,12 +60,23 @@ CONFIGS = [
     Config("verify-v1", "当前系统 + V1（充分性判断、补检索）", "hybrid", True, True, kind="verify", v1=True),
     Config("verify-v23", "当前系统 + V2/V3（规则检查、定向重写）", "hybrid", True, True, kind="verify", v23=True),
     Config("verify", "当前系统 + Verifier（V1 + V2/V3）", "hybrid", True, True, kind="verify", v1=True, v23=True),
+    # 补检索策略对照（12-12）：三组用同一个 V1 提示，只是什么时候补检索不同
+    Config("verify-none", "Verifier，只在 none 时补检索", "hybrid", True, True, kind="verify", v1=True, v23=True,
+           retry="none"),
+    Config("verify-key", "Verifier，none 补、partial 缺核心事项才补", "hybrid", True, True, kind="verify", v1=True,
+           v23=True, retry="key"),
+    # 第二次生成用短提示（12-12）：和 verify 只差这一点
+    Config("verify-short", "Verifier，第二次生成用短提示", "hybrid", True, True, kind="verify", v1=True, v23=True,
+           short=True),
+    Config("verify-v1-short", "当前系统 + V1（第二次生成用短提示）", "hybrid", True, True, kind="verify", v1=True,
+           short=True),
 ]
 
 RETRIEVAL_COLS = [("hit@1", "Hit@1"), ("hit@3", "Hit@3"), ("hit@6", "Hit@6"), ("recall@6", "Recall@6"), ("rr", "MRR")]
 ANSWER_COLS = [("false_refusal_rate", "误拒率", True), ("miss_refusal_rate", "漏拒率", True),
                ("citation_precision", "引用正确率", False), ("point_coverage", "要点覆盖", False),
-               ("latency_p95", "P95 秒", True)]          # 第三项：越小越好
+               ("ungrounded_claim_rate", "无依据断言率", True), ("latency_p95", "端到端 P95 秒", True),
+               ("llm_calls_mean", "平均调用次数", True)]          # 第三项：越小越好
 
 
 def fmt(v, digits=2) -> str:
@@ -92,7 +105,7 @@ def markdown_table(results: list[dict], with_answer: bool) -> str:
         cells.append("" if base is None else delta(rs["hit@6"], base["retrieval"]["全部"]["hit@6"]))
         if with_answer:
             a = r.get("answer") or {}
-            cells += [fmt(a.get(k), 1 if k == "latency_p95" else 2) for k, _, _ in ANSWER_COLS]
+            cells += [fmt(a.get(k), 1 if k in ("latency_p95", "llm_calls_mean") else 2) for k, _, _ in ANSWER_COLS]
         lines.append("| " + " | ".join(cells) + " |")
         if r["kind"] == "chain":
             prev = r
@@ -121,6 +134,68 @@ def group_table(results: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def extra_table(results: list[dict]) -> str:
+    rows = [r for r in results if r.get("answer")]
+    if not rows:
+        return "（没跑回答层）"
+    cols = [("latency_p50", "端到端 P50"), ("latency_mean", "端到端平均"), ("latency_no_rewrite_p95", "P95（不含改写）"),
+            ("ungrounded_claim_rate_unanswerable", "应拒答题上的无依据断言率"),
+            ("n_ungrounded_answers", "含无依据断言的回答数"), ("n_unstated_missing", "insufficient 未说明缺失")]
+    lines = ["| 配置 | " + " | ".join(n for _, n in cols) + " |", "|" + "---|" * (len(cols) + 1)]
+    for r in rows:
+        a = r["answer"]
+        lines.append(f"| {r['label']} | " + " | ".join(
+            str(a.get(k)) if k.startswith("n_") else fmt(a.get(k), 1 if "latency" in k else 2) for k, _ in cols) + " |")
+    lines.append("\n端到端 = 查询改写（现场调用计时）+ 检索 + 生成（含补检索、重写）。无依据断言：在模型拿到的全部资料里"
+                 "都找不到依据的事实句，拒答时给的背景也算。")
+    return "\n".join(lines)
+
+
+STAGES = ["rewrite", "retrieve", "generate_1", "retrieve_more", "generate_2", "check", "rewrite_gen", "check_final"]
+
+
+def stage_report(gen: dict[str, dict]) -> dict:
+    """每个阶段：走了几题、平均 / 最慢秒数、平均输出 token 和推理 token（来自接口的 usage）。"""
+    out = {}
+    for name in STAGES:
+        secs, comp, reas, prompt = [], [], [], []
+        for r in gen.values():
+            v = r.get("verify") or {}
+            if name == "rewrite":
+                t, calls = r["latency"].get("rewrite"), r.get("usage_rewrite") or []
+            elif name == "retrieve":
+                t, calls = r["latency"]["retrieve"], []
+            else:
+                key = "rewrite" if name == "rewrite_gen" else name
+                t, calls = (v.get("timing") or {}).get(key), (v.get("usage") or {}).get(key) or []
+            if t is None or (name != "retrieve" and name not in ("check", "check_final", "retrieve_more")
+                             and not calls):
+                continue
+            secs.append(t)
+            comp += [c["completion"] for c in calls if c.get("completion") is not None]
+            reas += [c["reasoning"] for c in calls if c.get("reasoning") is not None]
+            prompt += [c["prompt"] for c in calls if c.get("prompt") is not None]
+        if secs:
+            avg = lambda xs: round(sum(xs) / len(xs)) if xs else None
+            out[name] = {"n": len(secs), "mean": round(sum(secs) / len(secs), 2), "max": max(secs),
+                         "prompt": avg(prompt), "completion": avg(comp), "reasoning": avg(reas)}
+    return out
+
+
+def stage_table(results: list[dict]) -> str:
+    rows = [r for r in results if (r.get("answer") or {}).get("stages")]
+    if not rows:
+        return "（没跑回答层）"
+    names = {"rewrite": "改写", "retrieve": "检索", "generate_1": "首次生成", "retrieve_more": "补检索",
+             "generate_2": "第二次生成", "check": "规则检查", "rewrite_gen": "定向重写", "check_final": "最终检查"}
+    lines = ["| 配置 | 阶段 | 题数 | 平均秒 | 最慢秒 | 输入 token | 输出 token | 其中推理 |", "|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        for k, v in r["answer"]["stages"].items():
+            lines.append(f"| {r['label']} | {names[k]} | {v['n']} | {v['mean']} | {v['max']} | "
+                         f"{v['prompt'] or '—'} | {v['completion'] or '—'} | {v['reasoning'] or '—'} |")
+    return "\n".join(lines)
+
+
 def verifier_report(items: list[dict], gen: dict[str, dict], ranks: dict[str, list]) -> dict:
     """Verifier 本身准不准、走了哪些分支（docs/verifier-design.md 第 6 节）。
 
@@ -135,6 +210,8 @@ def verifier_report(items: list[dict], gen: dict[str, dict], ranks: dict[str, li
             branch["补检索"] += 1
         if v.get("used_retry"):
             branch["用了补检索后的回答"] += 1
+        if v.get("sufficiency") == "partial" and v.get("missing_core"):
+            branch["partial 且缺核心"] += 1
         if v.get("issues_first"):
             branch["规则检查报警"] += 1
         if v.get("rewritten"):
@@ -166,7 +243,7 @@ def verifier_table(results: list[dict]) -> str:
     rows = [(l, v) for l, v in rows if v]
     if not rows:
         return "（没跑回答层，或没有 Verifier 行）"
-    names = ["补检索", "用了补检索后的回答", "规则检查报警", "定向重写", "重写后仍有问题"]
+    names = ["补检索", "用了补检索后的回答", "partial 且缺核心", "规则检查报警", "定向重写", "重写后仍有问题"]
     lines = ["| 配置 | 证据在前 6 判 full | 缺口检出率 | none 题判 none | " + " | ".join(names) + " |",
              "|" + "---|" * (len(names) + 4)]
     for label, v in rows:
@@ -214,13 +291,16 @@ def main() -> None:
         for r in results:
             if r["reference"]:
                 continue
-            key = (r["mode"], r["rewrite"], r["dedupe"], r["v1"], r["v23"])
+            key = (r["mode"], r["rewrite"], r["dedupe"], r["v1"], r["v23"], r["retry"] if r["v1"] else None,
+                   r["short"] and r["v1"])
             if key not in done:
                 print(f"\n回答层：{r['label']}")
-                gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4])
+                gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4],
+                                     retry=r["retry"], short_retry=r["short"])
                 scores, summary = judge_and_score(items, gen)
-                done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now) if (key[3] or key[4]) else None}
-                if r["kind"] == "verify":
+                done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now) if (key[3] or key[4]) else None,
+                                       "stages": stage_report(gen)}
+                if r["kind"] == "verify" or r["key"] == "rewrite":
                     out_dir = results_dir(args.private)
                     out_dir.mkdir(parents=True, exist_ok=True)
                     (out_dir / f"answer-{args.split}-{r['key']}.json").write_text(
@@ -243,6 +323,10 @@ def main() -> None:
         by_type_table(results),
         "## 分组 Hit@6（exact 标签、公开 / 非公开）",
         group_table(results),
+        "## 延迟和编造（回答层补充）",
+        extra_table(results),
+        "## 各阶段耗时和 token（每题平均，只算走了这一阶段的题）",
+        stage_table(results),
         "## Verifier 分支和充分性判断",
         verifier_table(results),
         "## 每组没进前 6 的题",

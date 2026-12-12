@@ -12,7 +12,9 @@ from typing import Callable
 
 from app.config import settings
 from app.ingest.chunker import detect_lang
-from app.llm import LLMError, LLMFormatError, chat_json
+import time
+
+from app.llm import LLMError, LLMFormatError, chat_json, collect
 from app.retrieval.diversify import MAX_SECTION_CHARS
 from app.retrieval.hits import Hit
 from app.verify import Issue, check
@@ -34,10 +36,18 @@ SYSTEM = """你是法国 Centrale Lille 的校园制度问答助手，帮国际�
 # Verifier V1（docs/verifier-design.md 第 4 节）：先判断够不够，再写正文。字段顺序是有意的：
 # 自回归生成时先下判断再写答案，避免写完答案顺手给自己打 full
 SYSTEM_V1 = SYSTEM.rsplit("\n只输出 JSON", 1)[0] + """
-8. 写回答之前，先判断资料够不够回答问题的每一个部分。sufficiency：full（每个部分都有依据）、partial（有的部分有、有的没有）、none（都没有依据）。missing：资料里没写的部分，用提问的语言，一条一句。missing_queries：把每个缺口写成法语和英语的检索关键词（每条 3–8 个词），用来再查资料。full 时这两项都是空列表。none 时 found 为 false；partial 时 found 为 true，answer 先答有依据的部分，再说明哪几点资料里没写，不要猜。
-只输出 JSON，字段按这个顺序：{"sufficiency": "full 或 partial 或 none", "missing": ["…"], "missing_queries": ["…"], "found": true 或 false, "answer": "回答正文"}"""
+8. 写回答之前，先判断资料够不够。先找出用户明确问到的核心事项：问题里每个独立的小问，以及回答必须用到的关键条件（适用对象、金额、期限等）。sufficiency：full（每个核心事项都有依据）；partial（至少一个核心事项有依据，但有的没有）；none（没有一个核心事项能回答。资料里只有相关的背景信息、回答不了所问的任何一件事，也是 none）。missing：资料里没写的部分，用提问的语言，一条一句。missing_core：missing 里有没有用户明确问到的独立事项或关键条件，有 = true；只缺补充性的细节（更详细的联系方式、额外说明等）= false。missing_queries：把每个缺口写成法语和英语的检索关键词（每条 3–8 个词），用来再查资料。full 时 missing、missing_queries 是空列表，missing_core 为 false。
+none 时 found 为 false，answer 先说明资料里没有能回答这个问题的依据，可以再补充有出处的相关背景（同样标编号），但不要把背景说成答案；partial 时 found 为 true，answer 先答有依据的部分，再说明哪几点资料里没写，不要猜。
+只输出 JSON，字段按这个顺序：{"sufficiency": "full 或 partial 或 none", "missing": ["…"], "missing_core": true 或 false, "missing_queries": ["…"], "found": true 或 false, "answer": "回答正文"}"""
+
+# 补检索后第二次生成用的短提示（12-12）：只保留充分性判断、引用和拒答要求；
+# missing / missing_core / missing_queries 第二次已经用不到（不会再补检索），不让模型再写
+SYSTEM_V1_SHORT = SYSTEM.rsplit("\n只输出 JSON", 1)[0] + """
+8. 写回答之前，先判断资料够不够回答用户明确问到的核心事项（问题里每个独立的小问，以及回答必须用到的关键条件）。sufficiency：full（每个核心事项都有依据）；partial（至少一个有依据，但有的没有）；none（一个都回答不了，只有相关背景也是 none）。none 时 found 为 false，answer 先说明资料里没有能回答这个问题的依据，可以再补充有出处的相关背景（同样标编号），但不要把背景说成答案；partial 时 found 为 true，answer 先答有依据的部分，再说明哪几点资料里没写，不要猜。
+只输出 JSON，字段按这个顺序：{"sufficiency": "full 或 partial 或 none", "found": true 或 false, "answer": "回答正文"}"""
 
 SUFFICIENCY = ("full", "partial", "none")
+RETRY_POLICIES = ("all", "none", "key")    # 补检索策略，见 answer_verified
 MAX_RETRY_CONTEXT = 10        # 补检索后最多几条进上下文（设计第 4 节：8 条放不下第 11 名的证据）
 
 NOT_FOUND = {
@@ -61,6 +71,8 @@ class Answer:
     sufficiency: str | None = None                       # V1：full / partial / none；没开 V1 时为 None
     missing: list[str] = field(default_factory=list)
     missing_queries: list[str] = field(default_factory=list)
+    missing_core: bool | None = None                     # V1：缺的是不是所问的独立事项或关键条件
+    context: list[dict] = field(default_factory=list)    # 最终回答所用的全部资料（原编号）；评测判"无依据断言"用，接口不返回
     verify: dict = field(default_factory=dict)           # Verifier 走了哪些分支，接口和评测结果里都存
 
 
@@ -149,8 +161,9 @@ def _str_list(v) -> list[str]:
 
 
 def generate(q: str, hits: list[Hit], sufficiency: bool = False,
-             feedback: tuple[str, list[str]] | None = None) -> Answer:
-    """sufficiency：用 V1 的提示（先判断资料够不够）。feedback：(上一次的原文, 要改的地方)，V3 定向重写用。"""
+             feedback: tuple[str, list[str]] | None = None, short: bool = False) -> Answer:
+    """sufficiency：用 V1 的提示（先判断资料够不够）。feedback：(上一次的原文, 要改的地方)，V3 定向重写用。
+    short：和 sufficiency 一起用，换成不要缺口字段的短提示（补检索后的第二次生成）。"""
     lang = question_lang(q)
     if not hits:
         return Answer(NOT_FOUND[lang], False, warnings=["检索没有返回任何结果"])
@@ -164,7 +177,8 @@ def generate(q: str, hits: list[Hit], sufficiency: bool = False,
         prompt += ("\n\n【你上一次的回答】\n" + prev + "\n\n【需要修改的地方】\n" + "\n".join(f"- {x}" for x in fixes)
                    + "\n只改上面列出的地方，其余内容和引用编号保持不变；仍按同样的 JSON 格式输出。")
     try:
-        data, retried = call_with_format_retry(prompt, SYSTEM_V1 if sufficiency else SYSTEM)
+        system = (SYSTEM_V1_SHORT if short else SYSTEM_V1) if sufficiency else SYSTEM
+        data, retried = call_with_format_retry(prompt, system)
     except LLMError as e:
         return Answer("", False, error=f"大模型调用失败（{e}）；下面是检索到的原文",
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])
@@ -188,7 +202,9 @@ def generate(q: str, hits: list[Hit], sufficiency: bool = False,
         text = NOT_FOUND[lang]
     return Answer(text, found, sources, warnings, raw=normalize_markers(raw), cited=order, sufficiency=suff,
                   missing=_str_list(data.get("missing")) if suff else [],
-                  missing_queries=_str_list(data.get("missing_queries")) if suff else [])
+                  missing_queries=_str_list(data.get("missing_queries")) if suff else [],
+                  missing_core=(data.get("missing_core") is True) if suff else None,
+                  context=[source_entry(i, h) for i, h in enumerate(hits, 1)])
 
 
 # ---------- Verifier：V1 补检索、V2 规则检查、V3 定向重写（docs/verifier-design.md 第 3 节） ----------
@@ -211,28 +227,65 @@ def _user_note(i: Issue) -> str:
     return "部分依据是已归档的旧版本，回答里没有说明，可能已过期"
 
 
+def should_retry(a: Answer, policy: str) -> bool:
+    """补检索策略。all：partial、none 都补；none：只在 none 时补；key：none 补，partial 只在缺核心事项时补。"""
+    if a.sufficiency == "none":
+        return True
+    if a.sufficiency == "partial":
+        return policy == "all" or (policy == "key" and bool(a.missing_core))
+    return False
+
+
+class _Stages:
+    """各阶段耗时和每次大模型调用的 token 用量，存进 verify["timing"] / verify["usage"]。"""
+
+    def __init__(self):
+        self.timing: dict[str, float] = {}
+        self.usage: dict[str, list[dict]] = {}
+
+    def run(self, name: str, fn):
+        t0 = time.perf_counter()
+        with collect() as calls:
+            out = fn()
+        self.timing[name] = round(time.perf_counter() - t0, 2)
+        if calls:
+            self.usage[name] = calls
+        return out
+
+
 def answer_verified(q: str, hits: list[Hit], more: Callable[[list[str], int], list[Hit]] | None = None,
-                    v1: bool = True, v23: bool = True) -> Answer:
+                    v1: bool = True, v23: bool = True, retry: str = "all", short_retry: bool = False) -> Answer:
     """生成 + Verifier。more(检索词, 最多几条)：补检索，返回第一轮没给过的新结果（app.retrieval.pipeline.retrieve_more）。
+    retry：补检索策略（RETRY_POLICIES）。short_retry：补检索后的第二次生成用短提示 SYSTEM_V1_SHORT。
+    阶段：generate_1 → retrieve_more → generate_2 → check → rewrite → check_final，各自计时、记 token。
 
     大模型调用最多 3 次：生成 1 次；资料不够时补检索后再生成 1 次；规则检查有问题时定向重写 1 次。
     """
-    info: dict = {"v1": v1, "v23": v23}
-    a = generate(q, hits, sufficiency=v1)
+    if retry not in RETRY_POLICIES:
+        raise ValueError(f"未知的补检索策略：{retry}")
+    info: dict = {"v1": v1, "v23": v23, "retry_policy": retry if v1 else None,
+                  "short_retry": short_retry if v1 else None}
+    st = _Stages()
+
+    def done(ans: Answer) -> Answer:
+        info.update(timing=st.timing, usage=st.usage)
+        ans.verify = info
+        return ans
+
+    a = st.run("generate_1", lambda: generate(q, hits, sufficiency=v1))
     ctx = hits
     if a.error:
-        a.verify = info
-        return a
+        return done(a)
 
     if v1:
-        info.update(sufficiency=a.sufficiency, missing=a.missing, retrieval_retry=False)
-        if a.sufficiency in ("partial", "none") and more is not None:
+        info.update(sufficiency=a.sufficiency, missing=a.missing, missing_core=a.missing_core, retrieval_retry=False)
+        if should_retry(a, retry) and more is not None:
             keep = [hits[i - 1] for i in a.cited] if a.sufficiency == "partial" else []
             queries = a.missing_queries or a.missing
-            new = more(queries, MAX_RETRY_CONTEXT - len(keep))
+            new = st.run("retrieve_more", lambda: more(queries, MAX_RETRY_CONTEXT - len(keep)))
             info.update(retrieval_retry=True, retry_queries=queries, retry_added=len(new))
             if new:
-                b = generate(q, keep + new, sufficiency=True)
+                b = st.run("generate_2", lambda: generate(q, keep + new, sufficiency=True, short=short_retry))
                 info["sufficiency_after"] = b.sufficiency
                 # 补检索后反而拒答、而第一次有部分回答时，保留第一次的
                 if not b.error and (b.found or not a.found):
@@ -240,15 +293,14 @@ def answer_verified(q: str, hits: list[Hit], more: Callable[[list[str], int], li
                     info["used_retry"] = True
 
     if v23 and a.found:
-        issues = check(a.raw, [source_entry(i, h) for i, h in enumerate(ctx, 1)])
+        issues = st.run("check", lambda: check(a.raw, [source_entry(i, h) for i, h in enumerate(ctx, 1)]))
         info["issues_first"] = [asdict(i) for i in issues]
         if issues:
-            c = generate(q, ctx, sufficiency=v1, feedback=(a.raw, [_fix_note(i) for i in issues]))
+            c = st.run("rewrite", lambda: generate(q, ctx, sufficiency=v1, feedback=(a.raw, [_fix_note(i) for i in issues])))
             info["rewritten"] = bool(not c.error and c.found)
             if info["rewritten"]:
                 a = c
-        left = check(a.text, a.sources)
+        left = st.run("check_final", lambda: check(a.text, a.sources))
         info["issues_left"] = [asdict(i) for i in left]
         a.warnings += [_user_note(i) for i in left]
-    a.verify = info
-    return a
+    return done(a)

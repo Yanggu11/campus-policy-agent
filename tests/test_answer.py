@@ -233,3 +233,56 @@ def test_verifier_switches_off(monkeypatch):
     a = ans.answer_verified("q", verified_hits(), lambda qs, n: [], v1=False, v23=False)
     assert len(llm.calls) == 1 and llm.calls[0]["system"] == ans.SYSTEM and a.sufficiency is None
     assert a.warnings == []
+
+
+def _partial(core):
+    return {"sufficiency": "partial", "missing": ["能不能退"], "missing_core": core, "missing_queries": ["remboursement"],
+            "found": True, "answer": "105 欧元 [1]。"}
+
+
+def test_retry_policy_none_skips_partial(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    llm = seq_llm(_partial(True))
+    monkeypatch.setattr(ans, "chat_json", llm)
+    seen = []
+    a = ans.answer_verified("q", verified_hits(), lambda qs, n: seen.append(qs) or [], retry="none")
+    assert not seen and len(llm.calls) == 1 and a.found and a.verify["retry_policy"] == "none"
+
+
+def test_retry_policy_key_depends_on_missing_core(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    for core, expect in ((True, True), (False, False)):
+        monkeypatch.setattr(ans, "chat_json", seq_llm(_partial(core)))
+        seen = []
+        a = ans.answer_verified("q", verified_hits(), lambda qs, n: seen.append(qs) or [], retry="key")
+        assert bool(seen) is expect and a.verify["missing_core"] is core
+
+
+def test_none_retries_under_every_policy(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    for policy in ans.RETRY_POLICIES:
+        monkeypatch.setattr(ans, "chat_json", seq_llm({"sufficiency": "none", "missing": ["x"], "missing_core": True,
+                                                        "missing_queries": ["x"], "found": False, "answer": "没有依据。"}))
+        seen = []
+        ans.answer_verified("q", verified_hits(), lambda qs, n: seen.append(qs) or [], retry=policy)
+        assert seen, policy
+
+
+def test_answer_keeps_full_context_for_eval(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    monkeypatch.setattr(ans, "chat_json", seq_llm({"sufficiency": "full", "missing": [], "missing_core": False,
+                                                   "missing_queries": [], "found": True, "answer": "105 欧元 [1]。"}))
+    a = ans.answer_verified("q", verified_hits(), None)
+    assert [c["n"] for c in a.context] == [1, 2, 3] and a.cited == [1]
+
+
+def test_short_retry_prompt_and_stage_timing(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    llm = seq_llm(_partial(True), {"sufficiency": "full", "found": True, "answer": "105 欧元 [1]，可以退 [2]。"})
+    monkeypatch.setattr(ans, "chat_json", llm)
+    new = [verified_hits()[2]]
+    a = ans.answer_verified("q", verified_hits(), lambda qs, n: new, short_retry=True)
+    assert llm.calls[0]["system"] == ans.SYSTEM_V1 and llm.calls[1]["system"] == ans.SYSTEM_V1_SHORT
+    assert "missing_queries" not in ans.SYSTEM_V1_SHORT and "sufficiency" in ans.SYSTEM_V1_SHORT
+    assert {"generate_1", "retrieve_more", "generate_2", "check", "check_final"} <= set(a.verify["timing"])
+    assert a.verify["used_retry"] and a.verify["short_retry"]

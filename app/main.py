@@ -137,7 +137,8 @@ def ask(q: str = Query(..., min_length=1, description="问题，中英法都可�
         def more(queries: list[str], limit: int):
             return retrieve_more(conn, get_index(), embedder, settings.embedding_model, q, res.rewrite, queries,
                                  settings.include_private, vectors, exclude=res.hits, limit=limit)
-        ans = answer_verified(q, res.hits, more, v1=settings.verify_v1, v23=settings.verify_v23)
+        ans = answer_verified(q, res.hits, more, v1=settings.verify_v1, v23=settings.verify_v23,
+                              retry=settings.verify_retry, short_retry=settings.verify_short_retry)
     t2 = time.perf_counter()
     return {
         "query": q,

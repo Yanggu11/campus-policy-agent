@@ -104,3 +104,22 @@ def test_judge_failure_left_out_of_averages():
     assert failed["judge_failed"] and not failed["refused"]
     summ = summarize([ITEM, dict(ITEM, id="b")], {"a": good, "b": failed}, [1.0, 1.0])
     assert summ["n_judge_failed"] == 1 and summ["point_coverage"] == 1.0 and summ["false_refusal_rate"] == 0.0
+
+
+def test_ungrounded_claims_counted_on_refusals_and_unanswerable():
+    # 无依据断言率：拒答时给的背景、none 题的回答也算；和漏拒率（只看 found）分开
+    ok = score_item(ITEM, {"found": True, "sources": SRC, "judge": {
+        "claims": [{"citations": [1], "supported": True, "grounded": True}], "points": [{"covered": True}] * 2}})
+    bg = score_item(UNANS, {"found": False, "sources": SRC, "judge": {
+        "claims": [{"citations": [1], "supported": True, "grounded": True},
+                   {"citations": [], "supported": None, "grounded": False}], "points": []}})
+    assert (bg["ground_claims"], bg["ungrounded"]) == (2, 1) and not bg["leaked"]
+    summ = summarize([ITEM, UNANS], {"a": ok, "u": bg}, [1.0, 2.0], [0.5, 1.5], [2, 3])
+    assert summ["ungrounded_claim_rate"] == 1 / 3 and summ["ungrounded_claim_rate_unanswerable"] == 0.5
+    assert summ["n_ungrounded_answers"] == 1 and summ["llm_calls_mean"] == 2.5
+    assert summ["latency_no_rewrite_p95"] is not None and summ["latency_mean"] == 1.5
+
+
+def test_judge_prompt_shows_uncited_context_separately():
+    p = judge_prompt("q", "a [1]。", SRC, [], uncited=[{"doc_id": "cl-001", "citation": "[cl-001 · X]", "text": "背景"}])
+    assert "【系统看到但没有引用的资料】\n[U1] 出处：[cl-001 · X]\n背景" in p

@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     answer_timeout: float = 40.0
     answer_max_tokens: int = 3000      # 含模型推理占用的 token，太小时回答会是空的（要看适用范围后推理变长，1500 不够）
     answer_k: int = 6                  # 给大模型看几条检索结果
+    verify_v1: bool = True             # Verifier V1：充分性判断 + 不够时补检索一次（docs/verifier-design.md）
+    verify_v23: bool = True            # Verifier V2+V3：精确值 / 旧版提醒规则检查，有问题定向重写一次
 
 
 settings = Settings()

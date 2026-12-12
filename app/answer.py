@@ -7,13 +7,15 @@ v0.1 的校验只做格式层面：编号是否存在、有没有标出处、依
 "引用的条款里确实有这个结论"留到 v0.5 的校验步骤。
 """
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from typing import Callable
 
 from app.config import settings
 from app.ingest.chunker import detect_lang
 from app.llm import LLMError, LLMFormatError, chat_json
 from app.retrieval.diversify import MAX_SECTION_CHARS
 from app.retrieval.hits import Hit
+from app.verify import Issue, check
 
 # 一条结果最长多少字：长度在检索去重时就控制好了（按得分挑块），这里只是保险，正常不会再截
 MAX_SOURCE_CHARS = MAX_SECTION_CHARS
@@ -28,6 +30,15 @@ SYSTEM = """你是法国 Centrale Lille 的校园制度问答助手，帮国际�
 6. 同一件事资料之间说法不一致时（比如同一个数字不同），每种说法都写出来，说明各自来自哪份资料、什么日期；只有一份资料说法不同也要写。只有标了 archived 的资料才提醒"可能已过期"。
 7. 简洁：先给结论，再分点补充。中文不超过 250 字，英文、法文不超过 180 词。
 只输出 JSON：{"found": true 或 false, "answer": "回答正文"}"""
+
+# Verifier V1（docs/verifier-design.md 第 4 节）：先判断够不够，再写正文。字段顺序是有意的：
+# 自回归生成时先下判断再写答案，避免写完答案顺手给自己打 full
+SYSTEM_V1 = SYSTEM.rsplit("\n只输出 JSON", 1)[0] + """
+8. 写回答之前，先判断资料够不够回答问题的每一个部分。sufficiency：full（每个部分都有依据）、partial（有的部分有、有的没有）、none（都没有依据）。missing：资料里没写的部分，用提问的语言，一条一句。missing_queries：把每个缺口写成法语和英语的检索关键词（每条 3–8 个词），用来再查资料。full 时这两项都是空列表。none 时 found 为 false；partial 时 found 为 true，answer 先答有依据的部分，再说明哪几点资料里没写，不要猜。
+只输出 JSON，字段按这个顺序：{"sufficiency": "full 或 partial 或 none", "missing": ["…"], "missing_queries": ["…"], "found": true 或 false, "answer": "回答正文"}"""
+
+SUFFICIENCY = ("full", "partial", "none")
+MAX_RETRY_CONTEXT = 10        # 补检索后最多几条进上下文（设计第 4 节：8 条放不下第 11 名的证据）
 
 NOT_FOUND = {
     "zh": "抱歉，在已收录的学校文档里没有找到能回答这个问题的依据。建议直接咨询学校相关部门。",
@@ -45,6 +56,12 @@ class Answer:
     sources: list[dict] = field(default_factory=list)    # 只包含回答里真正引用到的，按 [1] [2] … 重新编号
     warnings: list[str] = field(default_factory=list)
     error: str | None = None                             # 大模型调用失败时的原因
+    raw: str = ""                                        # 模型原文（编号是检索结果的原编号），V3 重写时交回给模型
+    cited: list[int] = field(default_factory=list)       # 引用到的检索结果原编号，按新编号顺序
+    sufficiency: str | None = None                       # V1：full / partial / none；没开 V1 时为 None
+    missing: list[str] = field(default_factory=list)
+    missing_queries: list[str] = field(default_factory=list)
+    verify: dict = field(default_factory=dict)           # Verifier 走了哪些分支，接口和评测结果里都存
 
 
 def question_lang(q: str) -> str:
@@ -109,7 +126,7 @@ def source_entry(n: int, h: Hit) -> dict:
 RETRY_TEMPERATURE = 0.2       # 温度 0 时同样的提示很可能原样再坏一次
 
 
-def call_with_format_retry(prompt: str) -> tuple[dict, str | None]:
+def call_with_format_retry(prompt: str, system: str = SYSTEM) -> tuple[dict, str | None]:
     """V0：模型输出格式不对（坏 JSON、截断）时重试一次；超时、HTTP 错误不重试，直接抛出。
 
     重试温度放到 0.2；截断引起的，max_tokens 加大一半。第二次仍失败就抛出，由调用方走 error 分支。
@@ -117,17 +134,23 @@ def call_with_format_retry(prompt: str) -> tuple[dict, str | None]:
     """
     max_tokens = settings.answer_max_tokens
     try:
-        return chat_json(prompt, system=SYSTEM, max_tokens=max_tokens, timeout=settings.answer_timeout), None
+        return chat_json(prompt, system=system, max_tokens=max_tokens, timeout=settings.answer_timeout), None
     except LLMFormatError as e:
         first = str(e)
         if e.truncated:
             max_tokens = int(max_tokens * 1.5)
-    data = chat_json(prompt, system=SYSTEM, max_tokens=max_tokens, timeout=settings.answer_timeout,
+    data = chat_json(prompt, system=system, max_tokens=max_tokens, timeout=settings.answer_timeout,
                      temperature=RETRY_TEMPERATURE)
     return data, first
 
 
-def generate(q: str, hits: list[Hit]) -> Answer:
+def _str_list(v) -> list[str]:
+    return [x.strip() for x in v if isinstance(x, str) and x.strip()] if isinstance(v, list) else []
+
+
+def generate(q: str, hits: list[Hit], sufficiency: bool = False,
+             feedback: tuple[str, list[str]] | None = None) -> Answer:
+    """sufficiency：用 V1 的提示（先判断资料够不够）。feedback：(上一次的原文, 要改的地方)，V3 定向重写用。"""
     lang = question_lang(q)
     if not hits:
         return Answer(NOT_FOUND[lang], False, warnings=["检索没有返回任何结果"])
@@ -136,14 +159,19 @@ def generate(q: str, hits: list[Hit]) -> Answer:
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])
 
     prompt = f"【资料】\n{build_context(hits)}\n\n【问题】\n{q}"
+    if feedback:
+        prev, fixes = feedback
+        prompt += ("\n\n【你上一次的回答】\n" + prev + "\n\n【需要修改的地方】\n" + "\n".join(f"- {x}" for x in fixes)
+                   + "\n只改上面列出的地方，其余内容和引用编号保持不变；仍按同样的 JSON 格式输出。")
     try:
-        data, retried = call_with_format_retry(prompt)
+        data, retried = call_with_format_retry(prompt, SYSTEM_V1 if sufficiency else SYSTEM)
     except LLMError as e:
         return Answer("", False, error=f"大模型调用失败（{e}）；下面是检索到的原文",
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])
 
     raw = data.get("answer") if isinstance(data.get("answer"), str) else ""
-    found = data.get("found") is not False and bool(raw.strip())
+    suff = data.get("sufficiency") if sufficiency and data.get("sufficiency") in SUFFICIENCY else None
+    found = data.get("found") is not False and bool(raw.strip()) and suff != "none"
     text, order, invalid = renumber(raw, len(hits))
     sources = [source_entry(i, hits[old - 1]) for i, old in enumerate(order, 1)]
 
@@ -158,4 +186,69 @@ def generate(q: str, hits: list[Hit]) -> Answer:
         warnings.append("部分依据来自已归档的旧版本文档，可能已过期")
     if not found and not text:
         text = NOT_FOUND[lang]
-    return Answer(text, found, sources, warnings)
+    return Answer(text, found, sources, warnings, raw=normalize_markers(raw), cited=order, sufficiency=suff,
+                  missing=_str_list(data.get("missing")) if suff else [],
+                  missing_queries=_str_list(data.get("missing_queries")) if suff else [])
+
+
+# ---------- Verifier：V1 补检索、V2 规则检查、V3 定向重写（docs/verifier-design.md 第 3 节） ----------
+
+def _fix_note(i: Issue) -> str:
+    """给模型看的修改要求（编号是检索结果的原编号）。"""
+    if i.kind == "not_in_cited":
+        return f"“{i.value}”{i.detail}：改成资料里的写法并标对编号，资料里没有就删掉这个数值。所在句子：{i.sentence}"
+    if i.kind == "uncited_exact":
+        return f"这句含有具体数值但没有标资料编号，补上编号（资料里没有就删掉数值）：{i.sentence}"
+    return "引用了标有 archived 的资料，正文要说明它是旧版本、可能已过期。"
+
+
+def _user_note(i: Issue) -> str:
+    """给用户看的警告（编号是回答里的新编号）。"""
+    if i.kind == "not_in_cited":
+        return f"“{i.value}”在所引原文中没有找到（{i.detail}），请以原文为准"
+    if i.kind == "uncited_exact":
+        return f"“{i.value}”没有标出处，请以原文为准"
+    return "部分依据是已归档的旧版本，回答里没有说明，可能已过期"
+
+
+def answer_verified(q: str, hits: list[Hit], more: Callable[[list[str], int], list[Hit]] | None = None,
+                    v1: bool = True, v23: bool = True) -> Answer:
+    """生成 + Verifier。more(检索词, 最多几条)：补检索，返回第一轮没给过的新结果（app.retrieval.pipeline.retrieve_more）。
+
+    大模型调用最多 3 次：生成 1 次；资料不够时补检索后再生成 1 次；规则检查有问题时定向重写 1 次。
+    """
+    info: dict = {"v1": v1, "v23": v23}
+    a = generate(q, hits, sufficiency=v1)
+    ctx = hits
+    if a.error:
+        a.verify = info
+        return a
+
+    if v1:
+        info.update(sufficiency=a.sufficiency, missing=a.missing, retrieval_retry=False)
+        if a.sufficiency in ("partial", "none") and more is not None:
+            keep = [hits[i - 1] for i in a.cited] if a.sufficiency == "partial" else []
+            queries = a.missing_queries or a.missing
+            new = more(queries, MAX_RETRY_CONTEXT - len(keep))
+            info.update(retrieval_retry=True, retry_queries=queries, retry_added=len(new))
+            if new:
+                b = generate(q, keep + new, sufficiency=True)
+                info["sufficiency_after"] = b.sufficiency
+                # 补检索后反而拒答、而第一次有部分回答时，保留第一次的
+                if not b.error and (b.found or not a.found):
+                    a, ctx = b, keep + new
+                    info["used_retry"] = True
+
+    if v23 and a.found:
+        issues = check(a.raw, [source_entry(i, h) for i, h in enumerate(ctx, 1)])
+        info["issues_first"] = [asdict(i) for i in issues]
+        if issues:
+            c = generate(q, ctx, sufficiency=v1, feedback=(a.raw, [_fix_note(i) for i in issues]))
+            info["rewritten"] = bool(not c.error and c.found)
+            if info["rewritten"]:
+                a = c
+        left = check(a.text, a.sources)
+        info["issues_left"] = [asdict(i) for i in left]
+        a.warnings += [_user_note(i) for i in left]
+    a.verify = info
+    return a

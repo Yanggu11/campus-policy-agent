@@ -24,13 +24,13 @@ import json
 import statistics
 import time
 
-from app.answer import ARCHIVED_NOTE, MAX_SOURCE_CHARS, generate
+from app.answer import ARCHIVED_NOTE, MAX_SOURCE_CHARS, answer_verified
 from app.config import settings
 from app.db import connect
 from app.llm import LLMError, chat_json
 from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
-from app.retrieval.pipeline import retrieve
+from app.retrieval.pipeline import retrieve, retrieve_more
 from app.retrieval.rewrite import Rewrite
 from evals.common import (EVALS_DIR, has_evidence, item_matches, load, load_cache, refuse_kind, results_dir,
                           save_cache)
@@ -162,8 +162,10 @@ def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float]
 
 
 def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = True,
-                   dedupe: bool = True, private: bool = False) -> dict[str, dict]:
+                   dedupe: bool = True, private: bool = False,
+                   v1: bool | None = None, v23: bool | None = None) -> dict[str, dict]:
     """默认就是 /ask 的配置；消融脚本传入别的检索配置。private：检索包括非公开文档。
+    v1 / v23：Verifier 的两个开关（docs/verifier-design.md），不传时和 /ask 一样读配置。
 
     版本题的 as_of 先原样存进结果：把它当"今天"传给系统是 v1.0 版本规则的改动。"""
     cache = load_cache(private)
@@ -179,11 +181,18 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
             hits = retrieve(conn, idx, emb, settings.embedding_model, q, settings.answer_k, mode,
                             use_rewrite, private, True, rw=rw, dedupe=dedupe).hits
             t1 = time.perf_counter()
-            a = generate(q, hits)
+
+            def more(queries, limit, q=q, rw=rw, hits=hits):
+                return retrieve_more(conn, idx, emb, settings.embedding_model, q, rw, queries, private, True,
+                                     exclude=hits, limit=limit)
+            a = answer_verified(q, hits, more,
+                                v1=settings.verify_v1 if v1 is None else v1,
+                                v23=settings.verify_v23 if v23 is None else v23)
             t2 = time.perf_counter()
             rows[it["id"]] = {"question": q, "answer": a.text, "found": a.found, "warnings": a.warnings,
                               "error": a.error, "sources": a.sources,
                               "retrieved": [h.citation for h in hits], "as_of": it.get("as_of"),
+                              "verify": a.verify,
                               "latency": {"retrieve": round(t1 - t0, 2), "generate": round(t2 - t1, 2)}}
             print(f"  生成 {it['id']}  found={a.found}  {t2 - t0:.1f}s")
     save_cache(cache, private)

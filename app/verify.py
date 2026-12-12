@@ -36,10 +36,18 @@ class Sentence:
         return groups[-1][1] if groups else []
 
 
+_ABBR = re.compile(r"\b(?:[ap]\.\s?m|i\.e|e\.g|etc|cf|vs|env|p|pp|n°|no|ex|art|min|approx)\.(?=\s)", re.I)
+_DOT = "\u2024"        # 缩写里的句点先换成一点前导符，切完句再换回来
+
+
 def split_sentences(answer: str) -> list[Sentence]:
-    """按句末标点和换行切句。句首的编号（"不能。[1]" 这类写在句号后面的）归给上一句。"""
+    """按句末标点和换行切句。句首的编号（"不能。[1]" 这类写在句号后面的）归给上一句。
+
+    "9:00 a.m. to""i.e. …""p. 28" 里的句点不切（12-12 实跑：切开后后半句没有编号，被报成"没标引用"）。
+    """
+    answer = _ABBR.sub(lambda m: m.group(0).replace(".", _DOT), answer)
     out: list[Sentence] = []
-    for part in _SPLIT.split(answer):
+    for part in (p.replace(_DOT, ".") if p else p for p in _SPLIT.split(answer)):
         if part is None or not part.strip():
             continue
         lead = re.match(r"\s*((?:\[\d+\]\s*)+)", part)
@@ -72,15 +80,16 @@ _DATE_PATTERNS = [
     (re.compile(rf"\b(\d{{1,2}})(?:er|st|nd|rd|th)?\s+(?:of\s+)?({_MON})\.?(?![a-zé])", re.I), "dm"),
     (re.compile(rf"\b({_MON})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?\b", re.I), "md"),
     (re.compile(r"(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]"), "zh"),
-    (re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})(?:/\d{2,4})?(?![\d/])"), "num"),
+    # 日/月：带年份（07/09/2026），或两边都是两位数（07/09）；"Semestre 6/7" 不算日期
+    (re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})/\d{2,4}(?![\d/])|(?<![\d/])(\d{2})/(\d{2})(?![\d/])"), "num"),
 ]
 _URL = re.compile(r"(?:https?://|www\.)[^\s，。；、）)\]>\"']+", re.I)
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"(?:\+33\s?\(?0?\)?\s?|(?<!\d)0)[1-9](?:[\s.\-]?\d{2}){4}(?!\d)")
 _AMPM = re.compile(r"(?<![\d.,])(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*([ap])\.?\s?m\b\.?", re.I)
-# "点"也可能是"第 3 点""分 3 点说明"：前面是"第"、或后面跟说明类的词，不算时间
-_TIME = re.compile(r"(?<!第)(?<!第 )(?<![\d.,])([01]?\d|2[0-3])\s*(?:h|H|:|：|点(?!说明|内容|要求|理由|原因|建议))"
-                   r"\s*([0-5]\d)?(?!\d)")
+# "点"也可能是"第 3 点""第 1、2 点""分 3 点说明"：前面是"第"或"、"、或后面跟说明类的词，不算时间
+_TIME = re.compile(r"(?<!第)(?<!第 )(?<!、)(?<!、 )(?<![\d.,A-Za-z])([01]?\d|2[0-3])"
+                   r"(?:\s*(?:h|H|点(?!说明|内容|要求|理由|原因|建议))\s*([0-5]\d)?|[:：]([0-5]\d))(?!\d)")
 _WAN = re.compile(r"(\d+(?:[.,]\d+)?)\s*万")
 _THOUSANDS = re.compile(r"(?<![\d.,])\d{1,3}(?:[ .,]\d{3})+(?![\d])")
 _NUM = re.compile(r"(?<![\dA-Za-z])\d+(?:[.,]\d+)?(?![\d])")
@@ -183,7 +192,7 @@ def extract(text: str, strict: bool = True) -> Values:
 
     for pat, order in _DATE_PATTERNS:
         for m in pat.finditer(text):
-            a, b = m.group(1), m.group(2)
+            a, b = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
             if order == "iso":
                 d, mo = int(b), int(a)
             elif order == "dm":
@@ -206,7 +215,8 @@ def extract(text: str, strict: bool = True) -> Values:
     text = _AMPM.sub(mask, text)
     for m in _TIME.finditer(text):
         # "8h30""9:00""17 点"；单独的"24 h"这类时长也会被当成时间，两边一样处理，不影响比对
-        val = (int(m.group(1)), int(m.group(2) or 0))
+        # "S3: 16 semaines" 不算：冒号写法要紧挨着（9:00），12-12 实跑的误报
+        val = (int(m.group(1)), int(m.group(2) or m.group(3) or 0))
         v.times.add(val)
         v.checked.append(("times", m.group(0).strip(), val, m.start()))
     text = _TIME.sub(mask, text)
@@ -267,6 +277,10 @@ class Issue:
     detail: str = ""
 
 
+_ABSENT = re.compile(r"没有|没写|未写|未提|未给|无法确认|找不到|not (?:stated|specified|mentioned|given)|"
+                     r"no information|do(?:es)? not (?:state|say|mention|specify)|ne (?:précise|mentionne|indique) pas|"
+                     r"aucune? ", re.I)
+
 _TIMELY = re.compile(
     r"归档|旧版|旧的|过期|失效|早期|以前的|当时|最新通知|archived|outdated|out of date|older|old version|previous|"
     r"no longer|archivé|ancien|obsolète|périmé|plus à jour|n'est plus", re.I)
@@ -287,6 +301,7 @@ def check(answer: str, sources: list[dict]) -> list[Issue]:
         return _present(kind, val, src_vals[n], texts[n])
 
     issues: list[Issue] = []
+    cited_all = {int(n) for n in _MARK.findall(answer)}
     sents = split_sentences(answer)
     for i, sent in enumerate(sents):
         if sent.text.rstrip().endswith((":", "：")) and not sent.cites:
@@ -297,8 +312,15 @@ def check(answer: str, sources: list[dict]) -> list[Issue]:
         if not vals.checked:
             continue
         if not any(n in by_n for n in sent.cites):
-            issues.append(Issue("uncited_exact", sent.text, "、".join(c[1] for c in vals.checked),
-                                "含精确值的句子没有标引用"))
+            # 没标引用的句子多是复述前后句已引用过的数值（"费用为 10 欧元。""两种说法并存"），
+            # 只有数值在回答引用过的资料里都找不到时才报（12-12 实跑：按句报时 11 条里多数是这种）
+            if _ABSENT.search(sent.text):
+                continue            # "资料中没有 2026-27 学年的规定"：在说资料缺什么，数值不是断言
+            cited_any = [n for n in by_n if n in cited_all]
+            absent = [c for c in vals.checked if not any(present(c[0], c[2], n) for n in cited_any)]
+            if absent:
+                issues.append(Issue("uncited_exact", sent.text, "、".join(c[1] for c in absent),
+                                    "含精确值的句子没有标引用，所引资料里也找不到"))
             continue
         for kind, raw, val, pos in vals.checked:
             cited = [n for n in sent.cites_at(pos) if n in by_n]
@@ -310,6 +332,7 @@ def check(answer: str, sources: list[dict]) -> list[Issue]:
             detail = (f"在 [{']['.join(map(str, elsewhere))}] 里有，引用标错了" if elsewhere
                       else f"所引 [{']['.join(map(str, cited))}] 里没有")
             issues.append(Issue("not_in_cited", sent.text, raw, detail))
-    if any(s.get("validity") == "archived" for s in sources) and not _TIMELY.search(answer):
+    if any(s.get("validity") == "archived" and int(s["n"]) in cited_all for s in sources) \
+            and not _TIMELY.search(answer):
         issues.append(Issue("archived_no_notice", "", "", "引用了 archived 资料，正文没有时效说明"))
     return issues

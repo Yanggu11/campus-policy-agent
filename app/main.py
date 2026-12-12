@@ -11,12 +11,12 @@ import psycopg
 from fastapi import FastAPI, Query
 from fastapi.responses import FileResponse
 
-from app.answer import generate
+from app.answer import answer_verified
 from app.config import settings
 from app.db import connect
 from app.retrieval.bm25 import BM25Index, build_index
 from app.retrieval.embed import get_embedder
-from app.retrieval.pipeline import Mode, retrieve
+from app.retrieval.pipeline import Mode, retrieve, retrieve_more
 from app.retrieval.tokenize import tokenize_query
 
 _index: BM25Index | None = None   # 第一次检索时从数据库建，入库后调 /index/reload 刷新
@@ -129,11 +129,15 @@ def ask(q: str = Query(..., min_length=1, description="问题，中英法都可�
     k = k or settings.answer_k
     t0 = time.perf_counter()
     with connect() as conn:
+        vectors = has_embeddings(conn)
         res = retrieve(conn, get_index(), embedder,
-                       settings.embedding_model, q, k, "hybrid", True, settings.include_private,
-                       has_embeddings(conn))
-    t1 = time.perf_counter()
-    ans = generate(q, res.hits)
+                       settings.embedding_model, q, k, "hybrid", True, settings.include_private, vectors)
+        t1 = time.perf_counter()
+
+        def more(queries: list[str], limit: int):
+            return retrieve_more(conn, get_index(), embedder, settings.embedding_model, q, res.rewrite, queries,
+                                 settings.include_private, vectors, exclude=res.hits, limit=limit)
+        ans = answer_verified(q, res.hits, more, v1=settings.verify_v1, v23=settings.verify_v23)
     t2 = time.perf_counter()
     return {
         "query": q,
@@ -142,6 +146,7 @@ def ask(q: str = Query(..., min_length=1, description="问题，中英法都可�
         "sources": ans.sources,
         "warnings": ans.warnings,
         "error": ans.error,
+        "verify": ans.verify,                       # Verifier 走了哪些分支（充分性、补检索、规则检查、重写）
         "rewrite": {"source": res.rewrite.source, "queries": res.rewrite.queries},
         "timing_ms": {"retrieve": round((t1 - t0) * 1000), "generate": round((t2 - t1) * 1000)},
     }

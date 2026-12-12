@@ -135,3 +135,101 @@ def test_timeout_not_retried(monkeypatch):
         raise LLMError("timeout")
     monkeypatch.setattr(ans, "chat_json", slow)
     assert ans.generate("q", HITS).error and len(calls) == 1
+
+
+# ---------- Verifier 流程（answer_verified）----------
+
+def seq_llm(*payloads):
+    """按顺序返回几次大模型输出，并记下每次的 system 和 prompt。"""
+    calls = []
+
+    def f(prompt, **kw):
+        calls.append({"prompt": prompt, **kw})
+        return payloads[min(len(calls), len(payloads)) - 1]
+    f.calls = calls
+    return f
+
+
+def verified_hits():
+    return [Hit(f"c{i}", 0.1, t, "fr", f"cl-{i:03d}", f"Doc {i}", ["root", f"Sec {i}"], i, None, None,
+                "unknown", "public", f"https://example.org/{i}")
+            for i, t in enumerate(["La CVEC coûte 105 €.", "texte sans rapport", "autre texte"], 1)]
+
+
+def test_full_answer_needs_one_call(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    llm = seq_llm({"sufficiency": "full", "missing": [], "missing_queries": [], "found": True,
+                   "answer": "CVEC 是 105 欧元 [1]。"})
+    monkeypatch.setattr(ans, "chat_json", llm)
+    more_calls = []
+    a = ans.answer_verified("CVEC 多少钱？", verified_hits(), lambda qs, n: more_calls.append((qs, n)) or [])
+    assert a.found and len(llm.calls) == 1 and not more_calls
+    assert llm.calls[0]["system"] == ans.SYSTEM_V1
+    assert a.verify["sufficiency"] == "full" and not a.verify["retrieval_retry"] and a.verify["issues_left"] == []
+
+
+def test_partial_keeps_cited_and_retries_with_missing_queries(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    llm = seq_llm({"sufficiency": "partial", "missing": ["能不能退"], "missing_queries": ["CVEC remboursement"],
+                   "found": True, "answer": "105 欧元 [1]；能不能退资料里没写。"},
+                  {"sufficiency": "full", "missing": [], "missing_queries": [], "found": True,
+                   "answer": "105 欧元 [1]；中途离校可以退 [2]。"})
+    monkeypatch.setattr(ans, "chat_json", llm)
+    new = [Hit("n1", 0.1, "remboursement possible", "fr", "cl-099", "Doc 99", ["root", "R"], 9, None, None,
+               "unknown", "public", "u")]
+    seen = []
+    a = ans.answer_verified("CVEC？", verified_hits(), lambda qs, n: seen.append((qs, n)) or new)
+    assert seen == [(["CVEC remboursement"], ans.MAX_RETRY_CONTEXT - 1)]       # 留了第一轮引用的 1 条
+    assert "[2] 出处：[cl-099" in llm.calls[1]["prompt"] and "texte sans rapport" not in llm.calls[1]["prompt"]
+    assert a.verify["used_retry"] and a.verify["sufficiency_after"] == "full"
+    assert [s["doc_id"] for s in a.sources] == ["cl-001", "cl-099"]
+
+
+def test_none_drops_first_round_and_falls_back_to_missing(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    llm = seq_llm({"sufficiency": "none", "missing": ["宿舍网速"], "missing_queries": [], "found": False, "answer": "没找到。"})
+    monkeypatch.setattr(ans, "chat_json", llm)
+    seen = []
+    a = ans.answer_verified("网速？", verified_hits(), lambda qs, n: seen.append((qs, n)) or [])
+    assert seen == [(["宿舍网速"], ans.MAX_RETRY_CONTEXT)]    # 没写检索词时用 missing；none 时第一轮一条不留
+    assert not a.found and len(llm.calls) == 1                 # 补检索没拿到新结果，不再生成
+
+
+def test_retry_refusal_does_not_replace_partial_answer(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    llm = seq_llm({"sufficiency": "partial", "missing": ["x"], "missing_queries": ["x"], "found": True,
+                   "answer": "105 欧元 [1]。"},
+                  {"sufficiency": "none", "missing": [], "missing_queries": [], "found": False, "answer": "没找到。"})
+    monkeypatch.setattr(ans, "chat_json", llm)
+    new = [verified_hits()[2]]
+    a = ans.answer_verified("q", verified_hits(), lambda qs, n: new)
+    assert a.found and "105" in a.text and not a.verify.get("used_retry")
+
+
+def test_exact_value_problem_triggers_one_rewrite(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    llm = seq_llm({"sufficiency": "full", "missing": [], "missing_queries": [], "found": True, "answer": "CVEC 是 150 欧元 [1]。"},
+                  {"sufficiency": "full", "missing": [], "missing_queries": [], "found": True, "answer": "CVEC 是 105 欧元 [1]。"})
+    monkeypatch.setattr(ans, "chat_json", llm)
+    a = ans.answer_verified("q", verified_hits(), None)
+    assert len(llm.calls) == 2 and "【需要修改的地方】" in llm.calls[1]["prompt"] and "150" in llm.calls[1]["prompt"]
+    assert a.verify["rewritten"] and a.verify["issues_left"] == [] and "105" in a.text
+
+
+def test_problem_left_after_rewrite_becomes_warning(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    bad = {"sufficiency": "full", "missing": [], "missing_queries": [], "found": True, "answer": "CVEC 是 150 欧元 [1]。"}
+    llm = seq_llm(bad, bad)
+    monkeypatch.setattr(ans, "chat_json", llm)
+    a = ans.answer_verified("q", verified_hits(), None)
+    assert len(llm.calls) == 2 and "150" in a.text                       # 不删句子
+    assert any("150" in w for w in a.warnings) and a.verify["issues_left"]
+
+
+def test_verifier_switches_off(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    llm = seq_llm({"found": True, "answer": "CVEC 是 150 欧元 [1]。"})
+    monkeypatch.setattr(ans, "chat_json", llm)
+    a = ans.answer_verified("q", verified_hits(), lambda qs, n: [], v1=False, v23=False)
+    assert len(llm.calls) == 1 and llm.calls[0]["system"] == ans.SYSTEM and a.sufficiency is None
+    assert a.warnings == []

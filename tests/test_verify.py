@@ -101,7 +101,19 @@ def test_colon_lead_in_uses_list_citations():
 
 
 def test_uncited_sentence_with_exact_value():
-    assert kinds("每次 45 分钟。其他说明 [1]。", [src(1, "45 minutes")]) == ["uncited_exact"]
+    # 没标引用：数值在回答引用过的资料里有（复述）就不报，哪里都没有才报
+    assert kinds("每次 45 分钟。其他说明 [1]。", [src(1, "45 minutes")]) == []
+    assert kinds("每次 50 分钟。其他说明 [1]。", [src(1, "45 minutes")]) == ["uncited_exact"]
+
+
+def test_abbreviations_do_not_split_sentences():
+    s = [src(1, "from 9:00 a.m. to 12:00 p.m.; FLE (1 ECTS) and other components (5 ECTS)")]
+    assert kinds("Open 9:00 a.m. to 12:00 p.m. on weekdays [1].", s) == []
+    assert kinds("Components: FLE, 1 ECTS; i.e. other components, 5 ECTS [1].", s) == []
+
+
+def test_list_point_numbers_are_not_times():
+    assert kinds("上述第 1、2 点出自旧版资料 [1]。", [src(1, "texte")]) == []
 
 
 def test_semicolon_does_not_split_sentence():
@@ -114,3 +126,11 @@ def test_archived_needs_notice():
     assert kinds("必须戴口罩 [1]。", s) == ["archived_no_notice"]
     assert kinds("按已归档的旧版规定，必须戴口罩 [1]。", s) == []
     assert kinds("Masks were required (archived rules) [1].", s) == []
+
+
+def test_more_false_alarms_from_live_run():
+    # 12-12 全量索引实跑里剩下的三类误报
+    assert kinds("G3：minimum 36 semaines, dont S3: 16 semaines [1].", [src(1, "36 semaines ; 16 semaines")]) == []
+    assert kinds("Semestre 6/7：五个教学系各选 1 门 [1]。", [src(1, "semestres 6 et 7")]) == []
+    assert kinds("资料中没有 2026-27 学年的规定。旧规定见 [1]。", [src(1, "2021-22")]) == []
+    assert extract("Début : 07/09/2026 ; 07/09").dates == {(7, 9)}

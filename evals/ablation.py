@@ -16,11 +16,12 @@
 """
 import argparse
 import json
+from collections import Counter
 from dataclasses import asdict, dataclass
 
 from app.db import connect
 from app.retrieval.bm25 import build_index
-from evals.common import EVALS_DIR, has_evidence, load, load_cache, results_dir, save_cache
+from evals.common import EVALS_DIR, has_evidence, load, load_cache, refuse_kind, results_dir, save_cache
 from evals.run_answer import judge_and_score, run_generation
 from evals.run_retrieval import evaluate, summarize_groups, summarize_rows
 
@@ -32,7 +33,10 @@ class Config:
     mode: str
     rewrite: bool
     dedupe: bool
-    kind: str = "chain"          # chain 递进；minus 从当前系统去掉一个；ref 参考行（不算 Δ，不跑回答层）
+    kind: str = "chain"          # chain 递进；minus 从当前系统去掉一个；ref 参考行（不算 Δ，不跑回答层）；
+                                 # verify 在当前系统上加 Verifier（Δ 相对当前系统，检索和当前系统相同）
+    v1: bool = False             # Verifier V1：充分性判断 + 补检索
+    v23: bool = False            # Verifier V2+V3：规则检查 + 定向重写
 
     @property
     def reference(self) -> bool:
@@ -50,6 +54,10 @@ CONFIGS = [
     Config("bm25", "参考：纯 BM25", "bm25", False, False, kind="ref"),
     # 拆开"改写帮了 BM25、拖累了向量"：和纯 BM25、「当前系统 − BM25」对照看
     Config("bm25-rewrite", "参考：BM25 + 改写 + 去重", "bm25", True, True, kind="ref"),
+    # Verifier（docs/verifier-design.md 第 6 节）：检索第一轮和当前系统完全一样，只在回答层不同
+    Config("verify-v1", "当前系统 + V1（充分性判断、补检索）", "hybrid", True, True, kind="verify", v1=True),
+    Config("verify-v23", "当前系统 + V2/V3（规则检查、定向重写）", "hybrid", True, True, kind="verify", v23=True),
+    Config("verify", "当前系统 + Verifier（V1 + V2/V3）", "hybrid", True, True, kind="verify", v1=True, v23=True),
 ]
 
 RETRIEVAL_COLS = [("hit@1", "Hit@1"), ("hit@3", "Hit@3"), ("hit@6", "Hit@6"), ("recall@6", "Recall@6"), ("rr", "MRR")]
@@ -80,7 +88,7 @@ def markdown_table(results: list[dict], with_answer: bool) -> str:
     for r in results:
         rs = r["retrieval"]["全部"]
         cells = [r["label"]] + [fmt(rs[k]) for k, _ in RETRIEVAL_COLS]
-        base = prev if r["kind"] == "chain" else (full if r["kind"] == "minus" else None)
+        base = prev if r["kind"] == "chain" else (full if r["kind"] in ("minus", "verify") else None)
         cells.append("" if base is None else delta(rs["hit@6"], base["retrieval"]["全部"]["hit@6"]))
         if with_answer:
             a = r.get("answer") or {}
@@ -113,6 +121,62 @@ def group_table(results: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def verifier_report(items: list[dict], gen: dict[str, dict], ranks: dict[str, list]) -> dict:
+    """Verifier 本身准不准、走了哪些分支（docs/verifier-design.md 第 6 节）。
+
+    充分性的标注口径：证据都在前 6 条的有依据题应判 full；
+    缺口题（证据不在前 6 条的有依据题、insufficient 题、none 题）应判 partial 或 none。
+    """
+    full_ok, full_n, gap_ok, gap_n, none_ok, none_n = 0, 0, 0, 0, 0, 0
+    branch = Counter()
+    for it in items:
+        v = gen[it["id"]].get("verify") or {}
+        if v.get("retrieval_retry"):
+            branch["补检索"] += 1
+        if v.get("used_retry"):
+            branch["用了补检索后的回答"] += 1
+        if v.get("issues_first"):
+            branch["规则检查报警"] += 1
+        if v.get("rewritten"):
+            branch["定向重写"] += 1
+        if v.get("issues_left"):
+            branch["重写后仍有问题"] += 1
+        suff = v.get("sufficiency")
+        if suff is None:
+            continue
+        rk = ranks.get(it["id"])
+        if it["answerable"] and rk and all(x is not None for x in rk):
+            full_n += 1
+            full_ok += suff == "full"
+        else:
+            gap_n += 1
+            gap_ok += suff in ("partial", "none")
+        if not it["answerable"] and refuse_kind(it) == "none":
+            none_n += 1
+            none_ok += suff == "none"
+    rate = lambda a, b: round(a / b, 3) if b else None
+    return {"n": len(items), "branch": dict(branch),
+            "full_rate": rate(full_ok, full_n), "full_n": full_n,
+            "gap_detect_rate": rate(gap_ok, gap_n), "gap_n": gap_n,
+            "none_rate": rate(none_ok, none_n), "none_n": none_n}
+
+
+def verifier_table(results: list[dict]) -> str:
+    rows = [(r["label"], (r.get("answer") or {}).get("verifier")) for r in results if r["kind"] == "verify"]
+    rows = [(l, v) for l, v in rows if v]
+    if not rows:
+        return "（没跑回答层，或没有 Verifier 行）"
+    names = ["补检索", "用了补检索后的回答", "规则检查报警", "定向重写", "重写后仍有问题"]
+    lines = ["| 配置 | 证据在前 6 判 full | 缺口检出率 | none 题判 none | " + " | ".join(names) + " |",
+             "|" + "---|" * (len(names) + 4)]
+    for label, v in rows:
+        lines.append(f"| {label} | {fmt(v['full_rate'])}（{v['full_n']}） | {fmt(v['gap_detect_rate'])}（{v['gap_n']}） | "
+                     f"{fmt(v['none_rate'])}（{v['none_n']}） | " + " | ".join(str(v["branch"].get(n, 0)) for n in names) + " |")
+    lines.append("\n门槛（设计第 4 节）：证据在前 6 判 full、缺口检出率任一项低于 0.80，就把充分性判断改成单独调用。"
+                 "只开 V2/V3 的行没有充分性判断，前三列为空。")
+    return "\n".join(lines)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("split", nargs="?", default="dev")
@@ -131,10 +195,13 @@ def main() -> None:
         print(f"注意：{len(missing)} 道题还没有存盘的改写结果，这次会调大模型补上（{missing[:5]}…）")
 
     results = []
+    ranks_now: dict[str, list] = {}        # 当前系统每题各证据组的名次：量充分性判断准不准要用
     with connect() as conn:
         idx = build_index(conn, args.private)
         for c in configs:
             rows = evaluate(conn, idx, answerable, cache, c.mode, c.rewrite, dedupe=c.dedupe, private=args.private)
+            if (c.mode, c.rewrite, c.dedupe) == ("hybrid", True, True):   # 当前系统的第一轮检索
+                ranks_now = {x["id"]: x["ranks"] for x in rows}
             results.append({**asdict(c), "reference": c.reference, "retrieval": summarize_rows(rows),
                             "groups": summarize_groups(rows),
                             "misses": [r["id"] for r in rows if r["hit@6"] < 1]})
@@ -147,11 +214,18 @@ def main() -> None:
         for r in results:
             if r["reference"]:
                 continue
-            key = (r["mode"], r["rewrite"], r["dedupe"])
+            key = (r["mode"], r["rewrite"], r["dedupe"], r["v1"], r["v23"])
             if key not in done:
                 print(f"\n回答层：{r['label']}")
-                gen = run_generation(items, *key, private=args.private)
-                done[key] = judge_and_score(items, gen)[1]
+                gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4])
+                scores, summary = judge_and_score(items, gen)
+                done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now) if (key[3] or key[4]) else None}
+                if r["kind"] == "verify":
+                    out_dir = results_dir(args.private)
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    (out_dir / f"answer-{args.split}-{r['key']}.json").write_text(
+                        json.dumps({"summary": summary, "scores": scores, "rows": gen}, ensure_ascii=False, indent=1),
+                        encoding="utf-8")
             r["answer"] = done[key]
 
     n_ans, n_unans = sum(i["answerable"] for i in items), sum(not i["answerable"] for i in items)
@@ -169,6 +243,8 @@ def main() -> None:
         by_type_table(results),
         "## 分组 Hit@6（exact 标签、公开 / 非公开）",
         group_table(results),
+        "## Verifier 分支和充分性判断",
+        verifier_table(results),
         "## 每组没进前 6 的题",
         "\n".join(f"- {r['label']}：{', '.join(r['misses']) or '无'}" for r in results),
     ]) + "\n"

@@ -46,3 +46,39 @@ def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[
     ranked = rrf(*lists) if len(lists) > 1 else (lists[0] if lists else [])
     hits = fetch_hits(conn, ranked, include_private)
     return Result(diversify(hits, k) if dedupe else hits[:k], mode, rw)
+
+
+def _same(a: Hit, b: Hit) -> bool:
+    """两条结果是否重复：块有重叠，或是同一条出处（去重合并后同一节的块可能不同）。"""
+    return bool(set(a.chunk_ids) & set(b.chunk_ids)) or a.citation == b.citation
+
+
+def retrieve_more(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
+                  q: str, rw: Rewrite, extra_queries: list[str], include_private: bool, has_vectors: bool,
+                  exclude: list[Hit], limit: int, pool: int = 12, per_query: int = 3) -> list[Hit]:
+    """Verifier 补检索（docs/verifier-design.md 第 3、4 节）：第一轮没找全时再取一些新结果。
+
+    = 原查询的前 pool 条里第一轮没给过的（先放）+ 每条 extra_queries（模型写的缺口检索词）单独检索的前 per_query 条，
+    去掉和 exclude（要保留的第一轮结果）及彼此重复的，最多 limit 条。
+
+    原查询为什么要重新检索一次、而不是第一轮直接取 12 条：12-12 在开发集上试过，候选从 36 加到 72 后
+    RRF 合并的分数变了，公开索引 55 题里 32 题、全量索引 60 题里 42 题的前 6 条跟着变。第一轮保持不动，
+    补检索只在 1–2 成的题上发生，多一次检索（几百毫秒）可以接受。
+    """
+    first = retrieve(conn, index, get_embedder, model, q, pool, "hybrid", True, include_private, has_vectors,
+                     rw=rw).hits
+    picked: list[Hit] = []
+
+    def add(h: Hit) -> None:
+        if len(picked) < limit and not any(_same(h, x) for x in [*exclude, *picked]):
+            picked.append(h)
+
+    # 原查询第 7–12 名排在前面，缺口检索词的结果补在后面。12-12 试跑：反过来排时两个检索词各 3 条就占掉 6 个位置，
+    # dev-020 排第 11 名的证据又被挤掉
+    for h in first:
+        add(h)
+    for eq in extra_queries:
+        for h in retrieve(conn, index, get_embedder, model, eq, per_query, "hybrid", False, include_private,
+                          has_vectors, rw=Rewrite(eq)).hits:
+            add(h)
+    return picked

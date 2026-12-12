@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     verify_retry: str = "all"          # 补检索策略：all（partial、none 都补）/ none（只在 none 时补）/
                                        # key（none 补；partial 只在缺的是所问的独立事项或关键条件时补）
     verify_short_retry: bool = True    # 补检索后第二次生成用短提示（12-12 采用：质量持平，第二次生成快 1.4 秒，见 decisions/006）
+    version_rules: bool = False        # 版本感知检索（app/retrieval/versioning.py）：按 as_of 和问题里的学年标注、补同族版本
     verify_v23: bool = True            # Verifier V2+V3：精确值 / 旧版提醒规则检查，有问题定向重写一次
 
 

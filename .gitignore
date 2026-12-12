@@ -9,6 +9,7 @@ raw/
 *.pdf
 *.pptx
 manifest*.csv
+versions*.csv
 
 # Python
 __pycache__/
@@ -24,3 +25,5 @@ out/
 
 # 用非公开文档出的评测题和评测结果（手册 B-9 第 5 条）
 evals/private/
+!metadata/public-manifest.csv
+!metadata/public-versions.csv

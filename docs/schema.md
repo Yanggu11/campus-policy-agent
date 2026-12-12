@@ -40,13 +40,32 @@ document_family ──< document_version ──< section（树）──< chunk �
 | lang | text | fr / en / fr+en |
 | translation_of | text FK | 另一种语言版本的 doc_id（manifest 的 pair_id） |
 | version_label | text | `2026-27`、`v0.2` |
-| effective_from / effective_to | date | 生效区间；不知道就留空 |
+| effective_from / effective_to | date | 文件或官方写明的生效区间；不知道就留空 |
 | validity | text | active / archived / unknown |
-| supersedes | text FK | 被它取代的旧版本 doc_id |
+| academic_year | text | 文件对应的学年，例：`2026-27`（2026-12-12 加） |
+| issued_on | text | 文件自己的日期，可以只到年或年月（2026-12-12 加） |
+| version_status | text | 这一行版本信息有没有经本人确认：manifest / proposed / confirmed（2026-12-12 加，迁移 002） |
+| confidence | text | high / medium / low（同上） |
+| checked_at | date | validity 的核对日（同上） |
+| basis | text | 判断依据，一句话（同上） |
 | access | text | **public / private**（private = 只在本地用） |
 | source_url | text | 公开网址；内网填 `ENT` |
 | local_path, sha256 | text | 原文件位置和哈希 |
 | fetched_at | date | 下载日期 |
+
+### version_supersedes（取代关系，2026-12-12 由单列改成表）
+
+| 字段 | 说明 |
+|---|---|
+| doc_id | 新版本 |
+| supersedes | 被它取代的旧版本；一份新版本可以取代多份 |
+| status | 这条关系是否经本人确认：manifest / proposed / confirmed。版本感知检索只对 confirmed 做硬处理（拿掉旧版），proposed 只降序、加说明（迁移 002） |
+
+版本字段（族、翻译、学年、日期、状态、确认状态、依据、取代关系）的唯一来源是文档收集文件夹里的 `versions.csv`，由 `python -m app.versions apply` 写入；入库只写内容。规则见 [version-chain.md](version-chain.md)。公开文档的这部分信息由 `python -m app.versions export-public` 导出到仓库的 `metadata/`，供公开评测复现。
+
+### schema_migration（已执行的迁移）
+
+`db/migrations/` 里的脚本按文件名顺序执行，执行过的记在这里（`name`、`applied_at`）；`python -m app.versions migrate` 只执行还没记的。新建数据库用 `db/init.sql`，它已经包含全部迁移的结果，并把迁移都记为已执行。
 
 ### section（章节树）
 
@@ -168,8 +187,9 @@ v0.1 范围（学业规章 + 学生站点 16 个中英法页面）：17 份文�
 | manifest 列 | 去向 |
 |---|---|
 | doc_id, lang, version, local_path, sha256, downloaded_at, url | document_version 同名或对应字段 |
-| pair_id | document_version.translation_of |
-| validity | document_version.validity |
+| pair_id | 第一次生成 `versions.csv` 时作为 translation_of 的初稿；之后以 versions.csv 为准 |
+| validity | 同上（validity） |
+| effective_date | 同上：多是文件日期，放进 issued_on |
 | status | done → access=public；private_local → access=private；exclude_* 和 duplicate → 不入库 |
-| title, publisher | document_family（同一文档的多个版本手动归到一个 family） |
+| title, publisher | document_family（族由 versions.csv 决定） |
 | scene | 不入库：只用于收集阶段统计覆盖面，回答时不靠它 |

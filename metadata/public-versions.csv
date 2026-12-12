@@ -1,0 +1,76 @@
+doc_id,family_id,family_title,translation_of,supersedes,academic_year,issued_on,effective_from,effective_to,validity,checked_at,confidence,status,basis
+cl-001,cl-001,Academic Calendar Important Dates 2026-27,,,2026-27,,,,active,2026-12-12,high,proposed,正文 2026-2027 学年；文件名 v0，官网现挂此版
+cl-002,cl-fact-sheet,Centrale Lille Fact Sheet (international exchange students),,cl-153,2026-27,2026-09,,,active,2026-12-12,high,proposed,文件名 2026-27_Sept-2026；官网现挂此版；旧版见 Wayback（待补）；同学年的九月更新版，整份取代 2026 年二月版 cl-153
+cl-003,cl-003,S8 programme presentation (ENG),,,,2026,,,unknown,,medium,proposed,文件名 2026；适用学年未写明
+cl-004,cl-004,S9 programme presentation (ENG),,,,2026,,,unknown,,medium,proposed,文件名 2026；适用学年未写明
+cl-005,cl-005,Politique internationale,,,,2020-09-29,,,unknown,,medium,proposed,文件名日期；是否仍为现行政策无法确认
+cl-006,cl-006,Venir à Centrale Lille (plan d'accès),,,,,,,unknown,,,manifest,manifest 初稿
+cl-010,cl-010,Studying at Centrale Lille,cl-011,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-011,cl-010,Studying at Centrale Lille,cl-010,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-012,cl-012,Applying to Centrale Lille,cl-013,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-013,cl-012,Applying to Centrale Lille,cl-012,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-014,cl-014,Preparing for your arrival,cl-015,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-015,cl-014,Preparing for your arrival,cl-014,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-016,cl-016,Welcome and support,cl-017,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-017,cl-016,Welcome and support,cl-016,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-018,cl-018,Life on campus,cl-019,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-019,cl-018,Life on campus,cl-018,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-020,cl-020,Financing your mobility (incoming),cl-021,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-021,cl-020,Financing your mobility (incoming),cl-020,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-022,cl-022,Exchange Programmes,cl-023,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-023,cl-022,Exchange Programmes,cl-022,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-024,cl-024,French as a foreign language (FLE),cl-025,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-025,cl-024,French as a foreign language (FLE),cl-024,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-026,cl-026,Campus France and the consular network,cl-027,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-027,cl-026,Campus France and the consular network,cl-026,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-028,cl-028,Financing my mobility (outgoing),cl-029,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-029,cl-028,Financing my mobility (outgoing),cl-028,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-030,cl-030,Les stages,,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-031,cl-031,Césure,,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-032,cl-032,Électifs,,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-033,cl-033,Troisième année,,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-040,ecl-dd-curriculum,EC-Lille Double Degree Curriculum,,,2025-26,2026-07,,,unknown,2026-12-12,medium,confirmed,文件名和正文都写 2025-26，文件名日期 2026-07；按文件记（Q5）
+cl-041,enscl-dd,ENSCL Double Degree Curriculum,,,2026-27,2026-06,,,active,2026-12-12,high,proposed,文件名 2026-27_June 2026；官网交换页现链接此版
+cl-042,cl-042,ITEEM Double Degree Curriculum,,,,2025-04,,,unknown,,medium,proposed,文件名 April 2025，未写学年；官网现链接此版
+cl-043,cl-043,IG2I Double Degree Curriculum 2025-26,,,2025-26,2025-06,,,unknown,,medium,proposed,文件名 2025-26_June 2025；官网现仍链接此版
+cl-044,ecl-exchange,EC-Lille International Exchange Programmes,,,2026-27,2026-07,,,active,2026-12-12,high,proposed,文件名 2026-27_July 2026；官网现链接此版
+cl-045,enscl-exchange,ENSCL International Exchange Programmes,,,2026-27,2026-06,,,active,2026-12-12,high,proposed,文件名 2026-27_June 2026；官网现链接此版
+cl-046,cl-046,ITEEM International Exchange Programmes 2025-26,,,2025-26,2025-06,,,unknown,,medium,proposed,文件名 2025-26_June 2025；官网现仍链接此版
+cl-047,cl-047,IG2I International Exchange Programmes 2025-26,,,2025-26,2025-06,,,unknown,,medium,proposed,文件名 2025-26_June 2025；官网现仍链接此版
+cl-048,ecl-exchange-en,EC-Lille English-taught Exchange Programmes,,,2026-27,2026-07,,,active,2026-12-12,high,proposed,文件名 2026-27_July 2026；官网现链接此版
+cl-049,enscl-exchange-en,ENSCL International English-taught Exchange Programmes,,,2026-27,2026-06,,,active,2026-12-12,high,proposed,文件名 2026-27_June 2026；官网现链接此版
+cl-050,cl-050,Welcome guide for international students 2026-27,,,2026-27,,,,active,2026-12-12,high,proposed,标题 2026-27；官网现链接此版
+cl-070,cl-070,Scolarité,cl-071,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-071,cl-070,Scolarité,cl-070,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-072,cl-072,International (vie étudiante),cl-073,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-073,cl-072,International (vie étudiante),cl-072,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-074,cl-074,Aides financières,cl-075,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-075,cl-074,Aides financières,cl-074,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-076,cl-076,Santé Sécurité VDHAS,cl-077,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-077,cl-076,Santé Sécurité VDHAS,cl-076,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-078,cl-078,Vie de campus,cl-079,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-079,cl-078,Vie de campus,cl-078,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-080,cl-080,Outils numériques,cl-081,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-081,cl-080,Outils numériques,cl-080,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-082,cl-082,Entreprises et entrepreneuriat,cl-083,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-083,cl-082,Entreprises et entrepreneuriat,cl-082,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-084,cl-084,S'investir,cl-085,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-085,cl-084,S'investir,cl-084,,,,,,active,2026-12-04,high,proposed,官网网页，抓取当天（2026-12-04）在展示；内容以抓取日为准
+cl-090,safety-vda,Consignes générales de sécurité – Villeneuve d'Ascq,,,,,,,active,2026-12-04,high,confirmed,法文版（比 非公开文件 晚一个版次）；学生站点法、英两版的健康安全页（cl-076/077）在 2026-12-04 都链接这份 PDF；同族不写翻译和取代（Q4）
+cl-091,cl-091,Consignes générales de sécurité – Lens,,,,,,,active,2026-12-12,medium,proposed,学生站点现挂此版（2025-07 上传）
+cl-092,cl-092,Réagir en cas d'attaque terroriste,,,,,,,unknown,,,manifest,manifest 初稿
+cl-093,cl-093,Fiche mission élu étudiant – Conseil d'administration,,,,,,,unknown,,,manifest,manifest 初稿
+cl-094,cl-094,Fiche mission élu étudiant – Conseil des études,,,,,,,unknown,,,manifest,manifest 初稿
+cl-095,cl-095,Notice SafeQ (impression),,,,,,,unknown,,,manifest,manifest 初稿
+cl-096,cl-096,Règlement du concours d'admission parallèle IG2I,,,,,,,unknown,,,manifest,manifest 初稿
+cl-097,cl-097,Avis CTI n° 2025/02 accréditation 2025-2030,,,,2025-02-11,,,active,2026-12-12,high,proposed,正文：2025-02-11 全会；认证自 2025 年秋季开学至 2029-30 学年结束
+cl-151,cl-fact-sheet,Centrale Lille Fact Sheet (international exchange students),,,2025-26,2025-02,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；首页 ACADEMIC YEAR 2025-2026，文件名 Feb-2025
+cl-152,cl-fact-sheet,Centrale Lille Fact Sheet (international exchange students),,cl-151,2025-26,2025-09,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；首页 2025-2026，文件名 Sept-2025；同学年的更新版，整份取代二月版
+cl-153,cl-fact-sheet,Centrale Lille Fact Sheet (international exchange students),,,2026-27,2026-02,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；首页 2026-2027，文件名 Feb-2026
+cl-154,ecl-exchange,EC-Lille International Exchange Programmes,,,,2024-07,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；文件名 2024_July 2024；正文的选修课表标 2023-24，适用学年不明确，学年留空
+cl-155,ecl-exchange,EC-Lille International Exchange Programmes,,,2025-26,2025-06,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；文件名 2025-26_June 2025，正文 2025-26
+cl-156,ecl-exchange-en,EC-Lille English-taught Exchange Programmes,,,2025-26,2025-06,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；文件名 2025-26_June 2025
+cl-157,ecl-dd-curriculum,EC-Lille Double Degree Curriculum,,,2025-26,2025-06,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；文件名 2025-26_June 2025，正文 2025-26
+cl-158,enscl-dd,ENSCL Double Degree Curriculum,,,2025-26,2025-04,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；文件名 2025-26_April 2025 v0-2；正文只写 April 2025
+cl-159,enscl-exchange,ENSCL International Exchange Programmes,,,2025-26,2025-04,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；文件名 2025-26_April 2025 v1-1；正文只写 April 2025
+cl-160,enscl-exchange-en,ENSCL International English-taught Exchange Programmes,,,2025-26,2025-04,,,archived,2026-12-12,high,proposed,官网旧版（Wayback 存档，摘要核对一致）；文件名 2025-26_April 2025 v1-1；正文只写 April 2025

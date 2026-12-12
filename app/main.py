@@ -5,10 +5,11 @@
 import threading
 import time
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 
 import psycopg
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from app.answer import answer_verified
@@ -18,6 +19,7 @@ from app.retrieval.bm25 import BM25Index, build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import Mode, retrieve, retrieve_more
 from app.retrieval.tokenize import tokenize_query
+from app.retrieval.versioning import lookup_versions
 
 _index: BM25Index | None = None   # 第一次检索时从数据库建，入库后调 /index/reload 刷新
 _lock = threading.Lock()          # 预热线程和请求可能同时第一次加载模型、建索引，加锁避免加载两遍
@@ -106,37 +108,40 @@ def has_embeddings(conn) -> bool:
 def search(q: str = Query(..., min_length=1, description="问题或关键词，中英法都可以"),
            k: int = Query(5, ge=1, le=20),
            mode: Mode = Query("hybrid", description="检索方式"),
-           rewrite: bool = Query(True, description="检索前先做查询改写（大模型改写，术语表当提示；大模型不可用时用术语表关键词）")) -> dict:
+           rewrite: bool = Query(True, description="检索前先做查询改写（大模型改写，术语表当提示；大模型不可用时用术语表关键词）"),
+           as_of: date | None = Query(None, description="按哪天判断版本状态，默认今天（版本规则开启时才用）")) -> dict:
     with connect() as conn:
         res = retrieve(conn, get_index(), embedder,
                        settings.embedding_model, q, k, mode, rewrite, settings.include_private,
-                       has_embeddings(conn))
+                       has_embeddings(conn), versions=settings.version_rules, as_of=as_of)
     return {
         "query": q,
         "mode": res.mode,
         "rewrite": {"source": res.rewrite.source, "queries": res.rewrite.queries},  # 实际拿去检索的几种说法
         "tokens": tokenize_query(q),       # 返回分词结果，方便排查"为什么没搜到"
         "hits": [{"citation": h.citation, "score": h.score, "lang": h.lang, "validity": h.validity,
-                  "access": h.access, "chunk_ids": h.chunk_ids, "also_in": h.also_in, "text": h.text}
+                  "version": h.version_code, "version_note": h.version_note.lstrip("｜"), "access": h.access, "chunk_ids": h.chunk_ids, "also_in": h.also_in, "text": h.text}
                  for h in res.hits],
     }
 
 
 @app.get("/ask")
 def ask(q: str = Query(..., min_length=1, description="问题，中英法都可以；用提问的语言回答"),
-        k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6")) -> dict:
+        k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6"),
+        as_of: date | None = Query(None, description="按哪天判断版本状态（比如问去年的规定），默认今天")) -> dict:
     """检索 → 生成带引用的回答。回答里的 [n] 对应 sources 里同编号的出处。"""
     k = k or settings.answer_k
     t0 = time.perf_counter()
     with connect() as conn:
         vectors = has_embeddings(conn)
-        res = retrieve(conn, get_index(), embedder,
-                       settings.embedding_model, q, k, "hybrid", True, settings.include_private, vectors)
+        res = retrieve(conn, get_index(), embedder, settings.embedding_model, q, k, "hybrid", True,
+                       settings.include_private, vectors, versions=settings.version_rules, as_of=as_of)
         t1 = time.perf_counter()
 
         def more(queries: list[str], limit: int):
             return retrieve_more(conn, get_index(), embedder, settings.embedding_model, q, res.rewrite, queries,
-                                 settings.include_private, vectors, exclude=res.hits, limit=limit)
+                                 settings.include_private, vectors, exclude=res.hits, limit=limit,
+                                 versions=settings.version_rules, as_of=as_of)
         ans = answer_verified(q, res.hits, more, v1=settings.verify_v1, v23=settings.verify_v23,
                               retry=settings.verify_retry, short_retry=settings.verify_short_retry)
     t2 = time.perf_counter()
@@ -151,3 +156,15 @@ def ask(q: str = Query(..., min_length=1, description="问题，中英法都可�
         "rewrite": {"source": res.rewrite.source, "queries": res.rewrite.queries},
         "timing_ms": {"retrieve": round((t1 - t0) * 1000), "generate": round((t2 - t1) * 1000)},
     }
+
+
+@app.get("/versions")
+def versions(doc_id: str | None = Query(None, description="文档编号，如 cl-002"),
+             family_id: str | None = Query(None, description="文档族编号；和 doc_id 二选一"),
+             as_of: date | None = Query(None, description="按哪天判断状态，默认今天"),
+             academic_year: str | None = Query(None, pattern=r"^\d{4}-\d{2}$", description="问的是哪一学年，如 2026-27")) -> dict:
+    """查一份文档所在文档族的所有版本和各自状态（只读）。公开实例看不到非公开文档，查它和查不存在的文档结果一样。"""
+    if not doc_id and not family_id:
+        raise HTTPException(400, "doc_id 和 family_id 至少给一个")
+    with connect() as conn:
+        return lookup_versions(conn, doc_id, family_id, as_of, academic_year, settings.include_private)

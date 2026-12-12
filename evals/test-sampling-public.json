@@ -1,0 +1,614 @@
+{
+ "seed": 20261212,
+ "min_chars": 300,
+ "caps": {
+  "doc": 8,
+  "public_doc": 5,
+  "map": 1
+ },
+ "manual": {
+  "conflict": 7,
+  "version": 8,
+  "none": 9
+ },
+ "extra": [
+  [
+   "multi_hop",
+   "private",
+   "zh",
+   "conflict"
+  ],
+  [
+   "multi_hop",
+   "private",
+   "zh",
+   "conflict"
+  ],
+  [
+   "multi_hop",
+   "private",
+   "zh",
+   "conflict"
+  ],
+  [
+   "multi_hop",
+   "private",
+   "en",
+   "conflict"
+  ],
+  [
+   "multi_hop",
+   "private",
+   "fr",
+   "conflict"
+  ]
+ ],
+ "maps": [
+  "cl-006"
+ ],
+ "pool": {
+  "public": [
+   "cl-006",
+   "cl-022",
+   "cl-023",
+   "cl-040",
+   "cl-041",
+   "cl-042",
+   "cl-043",
+   "cl-045",
+   "cl-046",
+   "cl-047",
+   "cl-049",
+   "cl-094",
+   "cl-097",
+   "cl-157",
+   "cl-158",
+   "cl-159",
+   "cl-160"
+  ],
+  "private": 33
+ },
+ "slots": [
+  {
+   "slot": 1,
+   "type": "fact",
+   "access": "public",
+   "lang": "en",
+   "doc_id": "cl-097",
+   "section_id": "cl-097#root",
+   "chars": 14869,
+   "neighbors": [],
+   "id": "test-001",
+   "quote_problems": 0
+  },
+  {
+   "slot": 2,
+   "type": "fact",
+   "access": "public",
+   "lang": "en",
+   "doc_id": "cl-157",
+   "section_id": "cl-157#double-degree-year-1-year-2-track/graduation-prerequisites-recommendations",
+   "chars": 822,
+   "neighbors": [],
+   "id": "test-002",
+   "quote_problems": 0
+  },
+  {
+   "slot": 3,
+   "type": "fact",
+   "access": "public",
+   "lang": "fr",
+   "doc_id": "cl-158",
+   "section_id": "cl-158#double-degree-year-1-year-2-track/business-collective-agreements-labor-law",
+   "chars": 354,
+   "neighbors": [],
+   "id": "test-003",
+   "quote_problems": 0
+  },
+  {
+   "slot": 4,
+   "type": "fact",
+   "access": "public",
+   "lang": "fr",
+   "doc_id": "cl-047",
+   "section_id": "cl-047#international-exchange/semester-8",
+   "chars": 1707,
+   "neighbors": [],
+   "id": "test-004",
+   "quote_problems": 0
+  },
+  {
+   "slot": 5,
+   "type": "fact",
+   "access": "public",
+   "lang": "en",
+   "doc_id": "cl-047",
+   "section_id": "cl-047#international-exchange/research-internships-in-our-labs",
+   "chars": 538,
+   "neighbors": [],
+   "id": "test-005",
+   "quote_problems": 0
+  },
+  {
+   "slot": 6,
+   "type": "fact",
+   "access": "public",
+   "lang": "zh",
+   "doc_id": "cl-040",
+   "section_id": "cl-040#double-degree-year-1-year-2-track/graduation-prerequisites-recommendations",
+   "chars": 821,
+   "neighbors": [],
+   "id": "test-006",
+   "quote_problems": 0
+  },
+  {
+   "slot": 7,
+   "type": "fact",
+   "access": "public",
+   "lang": "en",
+   "doc_id": "cl-022",
+   "section_id": "cl-022#h4",
+   "chars": 1295,
+   "neighbors": [],
+   "id": "test-007",
+   "quote_problems": 0
+  },
+  {
+   "slot": 8,
+   "type": "semantic",
+   "access": "public",
+   "lang": "zh",
+   "doc_id": "cl-022",
+   "section_id": "cl-022#h5",
+   "chars": 1174,
+   "neighbors": [],
+   "id": "test-008",
+   "quote_problems": 0
+  },
+  {
+   "slot": 9,
+   "type": "semantic",
+   "access": "public",
+   "lang": "zh",
+   "redo_of": "cl-157#double-degree-year-1-year-2-track/block-a3-courses-block-b1-courses",
+   "doc_id": "cl-040",
+   "section_id": "cl-040#double-degree-year-1-year-2-track/introductory-courses-4-ects-common-core-",
+   "chars": 1119,
+   "neighbors": [],
+   "id": "test-009",
+   "quote_problems": 0
+  },
+  {
+   "slot": 10,
+   "type": "semantic",
+   "access": "public",
+   "lang": "fr",
+   "doc_id": "cl-006",
+   "section_id": "cl-006#venir-à-centrale-lille",
+   "chars": 4842,
+   "neighbors": [],
+   "id": "test-010",
+   "quote_problems": 0
+  },
+  {
+   "slot": 11,
+   "type": "semantic",
+   "access": "public",
+   "lang": "zh",
+   "doc_id": "cl-023",
+   "section_id": "cl-023#h5",
+   "chars": 1356,
+   "neighbors": [],
+   "id": "test-011",
+   "quote_problems": 0
+  },
+  {
+   "slot": 12,
+   "type": "semantic",
+   "access": "public",
+   "lang": "en",
+   "doc_id": "cl-047",
+   "section_id": "cl-047#international-exchange/tableau-8th-year-7th-year-6th-year-phd-i",
+   "chars": 384,
+   "neighbors": [],
+   "id": "test-012",
+   "quote_problems": 0
+  },
+  {
+   "slot": 13,
+   "type": "semantic",
+   "access": "public",
+   "lang": "zh",
+   "doc_id": "cl-159",
+   "section_id": "cl-159#international-exchange/modern-foreign-languages-2-ects",
+   "chars": 484,
+   "neighbors": [],
+   "id": "test-013",
+   "quote_problems": 0
+  },
+  {
+   "slot": 14,
+   "type": "cross_lingual",
+   "access": "public",
+   "lang": "zh",
+   "doc_id": "cl-097",
+   "section_id": "cl-097#tableau-avis-pour-l-attribution-du-label-2",
+   "chars": 639,
+   "neighbors": [],
+   "id": "test-014",
+   "quote_problems": 0
+  },
+  {
+   "slot": 15,
+   "type": "cross_lingual",
+   "access": "public",
+   "lang": "zh",
+   "doc_id": "cl-097",
+   "section_id": "cl-097#tableau-avis-pour-l-attribution-du-label-2-2",
+   "chars": 563,
+   "neighbors": [],
+   "id": "test-015",
+   "quote_problems": 0
+  },
+  {
+   "slot": 16,
+   "type": "cross_lingual",
+   "access": "public",
+   "lang": "zh",
+   "redo_of": "cl-094#root",
+   "doc_id": "cl-023",
+   "section_id": "cl-023#h7",
+   "chars": 710,
+   "neighbors": [],
+   "id": "test-016",
+   "quote_problems": 0
+  },
+  {
+   "slot": 17,
+   "type": "cross_lingual",
+   "access": "public",
+   "lang": "en",
+   "doc_id": "cl-023",
+   "section_id": "cl-023#h3",
+   "chars": 1315,
+   "neighbors": [],
+   "id": "test-017",
+   "quote_problems": 0
+  },
+  {
+   "slot": 18,
+   "type": "cross_lingual",
+   "access": "public",
+   "lang": "zh",
+   "doc_id": "cl-023",
+   "section_id": "cl-023#h6",
+   "chars": 913,
+   "neighbors": [],
+   "id": "test-018",
+   "quote_problems": 0
+  },
+  {
+   "slot": 19,
+   "type": "cross_lingual",
+   "access": "public",
+   "lang": "zh",
+   "doc_id": "cl-023",
+   "section_id": "cl-023#h4",
+   "chars": 1635,
+   "neighbors": [],
+   "id": "test-019",
+   "quote_problems": 0
+  },
+  {
+   "slot": 20,
+   "type": "multi_hop",
+   "access": "public",
+   "lang": "zh",
+   "redo_of": "cl-157#double-degree-year-1-year-2-track/choose-1-elective-per-block",
+   "doc_id": "cl-040",
+   "section_id": "cl-040#double-degree-year-2-year-3-track-2/september-autumn-semester-april-spring-s-2-2",
+   "chars": 420,
+   "neighbors": [
+    "cl-040#double-degree-year-2-year-3-track-2/graduation-prerequisites"
+   ],
+   "id": "test-020",
+   "quote_problems": 0
+  },
+  {
+   "slot": 21,
+   "type": "multi_hop",
+   "access": "public",
+   "lang": "zh",
+   "redo_of": "cl-159#international-exchange/short-term-research-internships-up-to-2-",
+   "doc_id": "cl-045",
+   "section_id": "cl-045#international-exchange/major-a-sustainable-chemistry-and-proces",
+   "chars": 573,
+   "neighbors": [
+    "cl-045#international-exchange/major-b-formulation-chemistry-2"
+   ],
+   "id": "test-021",
+   "quote_problems": 0
+  },
+  {
+   "slot": 22,
+   "type": "multi_hop",
+   "access": "public",
+   "lang": "zh",
+   "doc_id": "cl-042",
+   "section_id": "cl-042#overview-of-the-double-degree-curriculum/graduation-prerequisites",
+   "chars": 462,
+   "neighbors": [
+    "cl-042#overview-of-the-double-degree-curriculum/strategy-2-ects"
+   ],
+   "id": "test-022",
+   "quote_problems": 0
+  }
+ ],
+ "skipped": [
+  {
+   "slot": 4,
+   "section_id": "cl-158#double-degree-year-2-year-3-track/methodologies-tools-and-advanced-techniq",
+   "skip": "太短（290 字）"
+  },
+  {
+   "slot": 4,
+   "section_id": "cl-047#international-exchange/modern-foreign-languages-9-3-ects",
+   "skip": "太短（149 字）"
+  },
+  {
+   "slot": 5,
+   "section_id": "cl-042#overview-of-the-double-degree-curriculum/business-engineering-6-ects-mathematics-",
+   "skip": "大模型判断不适合：原文仅为课程名称、代码和 ECTS 学分的列表片段，缺少完整句子；无法按要求从原文中逐字截取一句 10–40 词且能直接"
+  },
+  {
+   "slot": 6,
+   "section_id": "cl-160#year-3-semester-or-full-year-exchange",
+   "skip": "太短（69 字）"
+  },
+  {
+   "slot": 6,
+   "section_id": "cl-040#double-degree-year-1-year-2-track/block-b2-courses-block-b3-courses-2",
+   "skip": "大模型判断不适合：原文只是 B2、B3 两个课程板块的课程名单，逐项罗列课程名（如 Simulation of Unit Operatio"
+  },
+  {
+   "slot": 6,
+   "section_id": "cl-047#international-exchange/track-1-cloud-computing-cybersecurity-tr",
+   "skip": "太短（138 字）"
+  },
+  {
+   "slot": 6,
+   "section_id": "cl-047#international-exchange/programmes-non-degree",
+   "skip": "太短（114 字）"
+  },
+  {
+   "slot": 6,
+   "section_id": "cl-046#year-3-exchange-programme/professional-development-and-experientia",
+   "skip": "太短（231 字）"
+  },
+  {
+   "slot": 6,
+   "section_id": "cl-047#international-exchange/graduation-project-pfe-9-12-ects-busines",
+   "skip": "大模型判断不适合：原文是课程/项目主题的列表（类似目录），只有课程名称和缩写，没有完整句子或可用于回答具体时间、地点、金额、条件、做法的明"
+  },
+  {
+   "slot": 7,
+   "section_id": "cl-157#double-degree-year-1-year-2-track/discipline-electives-24-ects-common-core",
+   "skip": "太短（263 字）"
+  },
+  {
+   "slot": 7,
+   "section_id": "cl-045#international-exchange/it-is-designed-to-help-students-develop-",
+   "skip": "太短（226 字）"
+  },
+  {
+   "slot": 7,
+   "section_id": "cl-046#year-3-exchange-programme/modern-foreign-languages-and-internation",
+   "skip": "太短（231 字）"
+  },
+  {
+   "slot": 7,
+   "section_id": "cl-159#international-exchange/research-internships-in-our-labs",
+   "skip": "太短（167 字）"
+  },
+  {
+   "slot": 7,
+   "section_id": "cl-040#double-degree-year-2-year-3-track/block-a3-courses-block-b1-courses",
+   "skip": "大模型判断不适合：The source text is only a bulleted list of course titles fro"
+  },
+  {
+   "slot": 9,
+   "section_id": "cl-157#double-degree-year-1-year-2-track/september-autumn-semester-february-sprin-2",
+   "skip": "太短（153 字）"
+  },
+  {
+   "slot": 9,
+   "section_id": "cl-046#year-5-exchange-programme/semester-9",
+   "skip": "大模型判断不适合：原文是课程/培养方案的碎片化列表，版面错乱且有重复和不完整表述，缺少可独立理解的完整信息，不适合出语义题。"
+  },
+  {
+   "slot": 9,
+   "section_id": "cl-046#year-5-semester-exchange-programme/profile-1-innovator-entrepreneur-profile",
+   "skip": "起草失败：输出被截断（max_tokens=3000 不够，推理占掉了大部分）"
+  },
+  {
+   "slot": 9,
+   "section_id": "cl-045#international-exchange/taught-in-english-language-except-guest-",
+   "skip": "大模型判断不适合：原文是课程名称、学分和模块片段的表格式罗列，结构破碎且缺少完整句子与明确适用条件，无法据此出一道有完整依据的语义问答题。"
+  },
+  {
+   "slot": 9,
+   "section_id": "cl-046#year-4-semester-exchange-programme/september-autumn-semester-february-sprin-2",
+   "skip": "太短（214 字）"
+  },
+  {
+   "slot": 9,
+   "section_id": "cl-157#double-degree-year-1-year-2-track/september-autumn-semester-february-sprin",
+   "skip": "太短（153 字）"
+  },
+  {
+   "slot": 10,
+   "section_id": "cl-042#overview-of-the-double-degree-curriculum/electricity-electronics-waves-and-teleco-2",
+   "skip": "太短（40 字）"
+  },
+  {
+   "slot": 10,
+   "section_id": "cl-045#international-exchange/overview-of-the-3-year-engineering-chemi",
+   "skip": "大模型判断不适合：原文是一张课程层级概览图/目录式碎片，包含大量排版噪声（字母间空格）、年级与学位层级标签，缺少完整句子和明确限定条件，无"
+  },
+  {
+   "slot": 10,
+   "section_id": "cl-043#overview-of-the-double-degree-curriculum/it-comprises",
+   "skip": "起草失败：输出被截断（max_tokens=3000 不够，推理占掉了大部分）"
+  },
+  {
+   "slot": 20,
+   "section_id": "cl-157#double-degree-year-1-year-2-track/september-autumn-semester-february-sprin-2-2-2",
+   "skip": "太短（167 字）"
+  },
+  {
+   "slot": 21,
+   "section_id": "cl-040#double-degree-year-1-year-2-track/other-components-3-ects",
+   "skip": "太短（273 字）"
+  },
+  {
+   "slot": 21,
+   "section_id": "cl-159#international-exchange/common-core-courses-4-ects-business-and-",
+   "skip": "太短（167 字）"
+  },
+  {
+   "slot": 21,
+   "section_id": "cl-043#overview-of-the-double-degree-curriculum/industrial-engineering-6-5-ects-in-franc",
+   "skip": "同一文档没有相邻章节"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-042#overview-of-the-5-year-engineering-manag/tableau-8th-year-7th-year-6th-year-phd-i",
+   "skip": "大模型判断不适合：原文 A 只是表格式的学年/阶段层级和页眉页脚信息，原文 B 只是标题页和办公室名称、日期，均缺少可支撑完整问答的具体条"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-158#double-degree-year-2-year-3-track/major-c-optimisation-and-reliability-of-",
+   "skip": "太短（229 字）"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-158#double-degree-year-2-year-3-track/into-practice-scientific-and-technical-k",
+   "skip": "同一文档没有相邻章节"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-022#h7",
+   "skip": "起草失败：输出被截断（max_tokens=3000 不够，推理占掉了大部分）"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-158#overview-of-the-3-year-engineering-chemi",
+   "skip": "大模型判断不适合：原文 A 只是课程层级示意图中的年份/阶段标签，缺少完整句子和可核验的具体规章信息；原文 B 仅为文档标题、办公室名称和"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-157#double-degree-year-1-year-2-track/discipline-electives-block-a-block-b-24-",
+   "skip": "太短（181 字）"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-047#international-exchange/industrial-engineering-6-5-ects-in-franc",
+   "skip": "同一文档没有相邻章节"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-041#double-degree-year-1-year-2-track/csr-ethics-diversity-fresco",
+   "skip": "太短（60 字）"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-049#year-3-semester-or-full-year-exchange-2-2/characterisation-and-application-propert",
+   "skip": "太短（78 字）"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-040#double-degree-year-1-year-2-track/other-components-8-ects",
+   "skip": "太短（269 字）"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-040#double-degree-year-1-year-2-track/september-autumn-semester-february-sprin-2-2",
+   "skip": "太短（167 字）"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-049#year-3-semester-or-full-year-exchange/major-related-courses-13-ects",
+   "skip": "同一文档没有相邻章节"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-040#double-degree-year-2-year-3-track/career-pathways-8-ects-common-core-cours",
+   "skip": "起草失败：输出被截断（max_tokens=3000 不够，推理占掉了大部分）"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-049#overview-of-the-3-year-engineering-chemi",
+   "skip": "大模型判断不适合：原文A是排版错乱的课程结构图/目录式文字，只有年级与层级标签碎片，无法可靠确定完整对应关系；原文B只是页眉式标题和办公室"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-157#double-degree-year-1-year-2-track/block-a1-courses-block-a2-courses",
+   "skip": "大模型判断不适合：原文A和B只是课程名单，标题中的Block A1/A2/A3/B1与课程条目混排，无法确定每门课程具体属于哪个Block"
+  },
+  {
+   "slot": 22,
+   "section_id": "cl-158#double-degree-year-1-year-2-track/csr-ethics-gender-equality",
+   "skip": "同一文档没有相邻章节"
+  },
+  {
+   "slot": 9,
+   "section_id": "cl-157#double-degree-year-1-year-2-track/block-a3-courses-block-b1-courses",
+   "skip": "证据片段在开发集用过的文档里也有（共用段落），换下一节"
+  },
+  {
+   "slot": 16,
+   "section_id": "cl-094#root",
+   "skip": "证据片段在开发集用过的文档里也有（共用段落），换下一节"
+  },
+  {
+   "slot": 20,
+   "section_id": "cl-157#double-degree-year-1-year-2-track/choose-1-elective-per-block",
+   "skip": "证据片段在开发集用过的文档里也有（共用段落），换下一节"
+  },
+  {
+   "slot": 21,
+   "section_id": "cl-159#international-exchange/short-term-research-internships-up-to-2-",
+   "skip": "证据片段在开发集用过的文档里也有（共用段落），换下一节"
+  },
+  {
+   "slot": 20,
+   "section_id": "cl-159#research-flagships/and-communication-sciences-and",
+   "skip": "起草失败：输出被截断（max_tokens=3000 不够，推理占掉了大部分）"
+  },
+  {
+   "slot": 21,
+   "section_id": "cl-045#international-exchange/experimental-practice-15-ects-2-2",
+   "skip": "太短（221 字）"
+  },
+  {
+   "slot": 21,
+   "section_id": "cl-045#international-exchange/french-taught-exchange-programmes-2",
+   "skip": "同一文档没有相邻章节"
+  },
+  {
+   "slot": 21,
+   "section_id": "cl-043#overview-of-the-double-degree-curriculum/business-economics-culture-and-communica",
+   "skip": "太短（201 字）"
+  },
+  {
+   "slot": 21,
+   "section_id": "cl-157#double-degree-year-2-year-3-track/discipline-electives-24-ects-common-core",
+   "skip": "太短（263 字）"
+  },
+  {
+   "slot": 21,
+   "section_id": "cl-022#h3",
+   "skip": "起草失败：输出被截断（max_tokens=3000 不够，推理占掉了大部分）"
+  }
+ ]
+}

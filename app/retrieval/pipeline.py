@@ -3,6 +3,7 @@
 接口（app/main.py）和评测脚本共用这一段，保证两边结果一致。
 """
 from dataclasses import dataclass
+from datetime import date
 from typing import Callable, Literal
 
 import psycopg
@@ -14,6 +15,7 @@ from app.retrieval.hits import Hit, fetch_hits
 from app.retrieval.hybrid import rrf
 from app.retrieval.rewrite import Rewrite, rewrite
 from app.retrieval.vector import vector_search
+from app.retrieval.versioning import apply_versions
 
 Mode = Literal["hybrid", "bm25", "vector"]
 
@@ -27,8 +29,12 @@ class Result:
 
 def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
              q: str, k: int, mode: Mode, use_rewrite: bool, include_private: bool,
-             has_vectors: bool, rw: Rewrite | None = None, dedupe: bool = True) -> Result:
+             has_vectors: bool, rw: Rewrite | None = None, dedupe: bool = True,
+             versions: bool = False, as_of: date | None = None) -> Result:
     """rw：评测时传入存盘的改写结果，保证重复跑结果一致（大模型改写不稳定，见决策 004）。
+
+    versions：版本规则（docs/version-chain.md 第 8 节）。去重后按 as_of（默认今天）和问题里的学年标注版本状态，
+    把同族里更合适的版本补进来、和新版几乎相同的旧版段落并掉，再截到 k 条（并掉的位置由后面的结果补上）。
 
     dedupe=False 只给消融实验用（evals/ablation.py）：不合并同节、翻译和同文档结果，直接取前 k 条。
     """
@@ -45,7 +51,12 @@ def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[
         lists += [vector_search(conn, v, model, n, include_private) for v in vecs]
     ranked = rrf(*lists) if len(lists) > 1 else (lists[0] if lists else [])
     hits = fetch_hits(conn, ranked, include_private)
-    return Result(diversify(hits, k) if dedupe else hits[:k], mode, rw)
+    use_versions = versions and dedupe and mode != "bm25"  # 补同族版本要用向量找对应段落
+    hits = diversify(hits, k + (4 if use_versions else 0)) if dedupe else hits[:k]   # 版本规则会并掉几条：多取几条备用
+    if use_versions:
+        hits = apply_versions(conn, hits, q, as_of or date.today(), model, include_private)
+    hits = hits[:k]
+    return Result(hits, mode, rw)
 
 
 def _same(a: Hit, b: Hit) -> bool:
@@ -55,7 +66,8 @@ def _same(a: Hit, b: Hit) -> bool:
 
 def retrieve_more(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
                   q: str, rw: Rewrite, extra_queries: list[str], include_private: bool, has_vectors: bool,
-                  exclude: list[Hit], limit: int, pool: int = 12, per_query: int = 3) -> list[Hit]:
+                  exclude: list[Hit], limit: int, pool: int = 12, per_query: int = 3,
+                  versions: bool = False, as_of: date | None = None) -> list[Hit]:
     """Verifier 补检索（docs/verifier-design.md 第 3、4 节）：第一轮没找全时再取一些新结果。
 
     = 原查询的前 pool 条里第一轮没给过的（先放）+ 每条 extra_queries（模型写的缺口检索词）单独检索的前 per_query 条，
@@ -66,7 +78,7 @@ def retrieve_more(conn: psycopg.Connection, index: BM25Index, get_embedder: Call
     补检索只在 1–2 成的题上发生，多一次检索（几百毫秒）可以接受。
     """
     first = retrieve(conn, index, get_embedder, model, q, pool, "hybrid", True, include_private, has_vectors,
-                     rw=rw).hits
+                     rw=rw, versions=versions, as_of=as_of).hits
     picked: list[Hit] = []
 
     def add(h: Hit) -> None:
@@ -79,6 +91,6 @@ def retrieve_more(conn: psycopg.Connection, index: BM25Index, get_embedder: Call
         add(h)
     for eq in extra_queries:
         for h in retrieve(conn, index, get_embedder, model, eq, per_query, "hybrid", False, include_private,
-                          has_vectors, rw=Rewrite(eq)).hits:
+                          has_vectors, rw=Rewrite(eq), versions=versions, as_of=as_of).hits:
             add(h)
     return picked

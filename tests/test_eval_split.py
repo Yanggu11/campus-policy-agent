@@ -5,7 +5,7 @@ import pytest
 
 from evals import common
 from evals.ablation import group_table
-from evals.check import check, check_source, dev_used_docs
+from evals.check import check, check_quote_leak, check_source, dev_used_docs, leak_groups, pool
 from evals.common import load, load_cache, normalize, save_cache
 from evals.run_answer import judge_prompt, score_item, summarize
 from evals.run_retrieval import summarize_groups
@@ -73,9 +73,28 @@ def test_source_doc_rejects_excluded_and_dev_docs_with_translations():
     used = dev_used_docs(dev, DOCS)
     assert used == {"cl-022", "cl-023"}                       # 翻译版一起排除；全量索引补的来源不算
     it = lambda src: {"id": "t", "source_doc": src}
-    assert "开发集用过" in check_source(it("cl-023"), DOCS, used)[0]
+    assert "泄漏组" in check_source(it("cl-023"), DOCS, used)[0]
     assert "cl-050" in check_source(it("cl-056"), DOCS, used)[0]   # TEST_EXCLUDED
     assert check_source(it("cl-112"), DOCS, used) == []
+
+
+def test_leak_groups_follow_family_and_one_hop_overlap():
+    """同族的新旧版本整组排除；和开发集文档正文高度重合的独立文档也排除（连同它的同族），但重合不传递。"""
+    docs = {d: {"access": "public", "translation_of": None, "family_id": f, "sections": {f"{d}#a": d}}
+            for d, f in [("old", "fam"), ("new", "fam"), ("subset", "subset"), ("full", "full"),
+                         ("full-old", "full"), ("far", "far"), ("alone", "alone")]}
+    assert leak_groups(docs)["old"] == {"old", "new"}
+    overlaps = {("full", "subset"): 0.6, ("far", "full"): 0.5}
+    dev = [BASE | {"id": "d1", "split": "dev", "evidence": [[ev("new", "x")], [ev("subset", "y")]]}]
+    used = dev_used_docs(dev, docs, overlaps)
+    assert used == {"old", "new", "subset", "full", "full-old"}       # far 只和 full 重合：不排除
+    assert pool(docs, used) == {"public": ["alone", "far"], "private": []}
+
+
+def test_test_quote_must_not_appear_in_dev_docs():
+    it = {"id": "t", "evidence": [[ev("cl-128", "date limite : 1er mars 2026")]]}
+    assert check_quote_leak(it, DOCS, {"cl-128"})
+    assert check_quote_leak(it, DOCS, {"cl-112"}) == []
 
 
 # ---------- 公开题和非公开证据 ----------

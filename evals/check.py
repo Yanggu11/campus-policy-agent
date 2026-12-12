@@ -6,7 +6,15 @@
 3. 别的文档里如果有一模一样的原文，必须也列进同一组：否则系统从另一份文档找到正确内容会被判成没命中，分数偏低。
    只看公开题时和公开文档比；--private 时和全部文档比，公开题漏列的非公开来源写进 evals/private/<split>-extra-evidence.json。
 
-测试集另查出题文档 source_doc：不能是开发集证据里出现过的文档（连同翻译版），也不能是 TEST_EXCLUDED 里的文档。
+测试集另查出题文档 source_doc：不能是开发集用过的文档，以及：
+  - 和它同族（新旧版本、各语言版本）或互为翻译的文档（整组排除）；
+  - 和这些文档正文高度重合的独立文档（相同 chunk 占较短一份的 OVERLAP 以上，例如全部交换课程和它的英语授课子集），
+    连同它的同族、翻译。重合只算直接的一跳：A 和开发集文档重合、B 又和 A 重合，B 不因此排除
+    （12-12 试过传递：两份文档共用的一页学校介绍就把另一所学院的整串课程手册都排除了）；
+  - TEST_EXCLUDED 里的文档。
+测试题的证据片段也不能出现在开发集用过的文档里：共用的介绍段落这类零散重合由这一条拦住。
+
+  uv run python -m evals.check pool             # 统计测试集候选池（全部文档）
 
 用法：
   uv run python -m evals.check dev              # 公开题，和公开文档比（需要数据库里已经入库）
@@ -20,18 +28,71 @@ from datetime import date
 from app.db import connect
 from evals.common import LANGS, REFUSE_KINDS, REQUIRED, SPLITS, TAGS, TEST_EXCLUDED, TYPES, load, normalize
 
-Docs = dict[str, dict]   # doc_id → {"access": str, "translation_of": str | None, "sections": {section_id: 规范化后的正文}}
+Docs = dict[str, dict]   # doc_id → {"access", "translation_of", "family_id", "sections": {section_id: 规范化后的正文}}
+OVERLAP = 0.3            # 正文重合到这个比例，和开发集文档重合的独立文档也排除
 
 
 def doc_sections(conn) -> Docs:
     rows = conn.execute("""
-        SELECT v.doc_id, v.access, v.translation_of, s.section_id, string_agg(c.text, ' ' ORDER BY c.seq)
+        SELECT v.doc_id, v.access, v.translation_of, v.family_id, s.section_id, string_agg(c.text, ' ' ORDER BY c.seq)
         FROM document_version v JOIN section s ON s.doc_id = v.doc_id JOIN chunk c ON c.section_id = s.section_id
-        GROUP BY v.doc_id, v.access, v.translation_of, s.section_id""").fetchall()
+        GROUP BY v.doc_id, v.access, v.translation_of, v.family_id, s.section_id""").fetchall()
     docs: Docs = {}
-    for d, a, tr, sec, text in rows:
-        docs.setdefault(d, {"access": a, "translation_of": tr, "sections": {}})["sections"][sec] = normalize(text or "")
+    for d, a, tr, fam, sec, text in rows:
+        docs.setdefault(d, {"access": a, "translation_of": tr, "family_id": fam, "sections": {}})["sections"][sec] = \
+            normalize(text or "")
     return docs
+
+
+def overlap_pairs(conn, threshold: float = OVERLAP) -> dict[tuple[str, str], float]:
+    """正文重合的文档对：相同 chunk 正文（去掉开头的 [章节路径]）占较短一份的比例。"""
+    bodies: dict[str, set[str]] = {}
+    for d, text in conn.execute("SELECT s.doc_id, c.text FROM chunk c JOIN section s USING (section_id)"):
+        body = text.split("] ", 1)[-1] if text.startswith("[") else text
+        bodies.setdefault(d, set()).add(normalize(body))
+    by_body: dict[str, set[str]] = {}
+    for d, bs in bodies.items():
+        for b in bs:
+            by_body.setdefault(b, set()).add(d)
+    shared: dict[tuple[str, str], int] = {}
+    for ds in by_body.values():
+        ds = sorted(ds)
+        for i, a in enumerate(ds):
+            for b in ds[i + 1:]:
+                shared[(a, b)] = shared.get((a, b), 0) + 1
+    out = {}
+    for (a, b), n in shared.items():
+        r = n / min(len(bodies[a]), len(bodies[b]))
+        if r >= threshold:
+            out[(a, b)] = round(r, 2)
+    return out
+
+
+def leak_groups(docs: Docs) -> dict[str, set[str]]:
+    """doc_id → 它所在的组（同族、翻译两种边的连通分量）。"""
+    parent = {d: d for d in docs}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        if a in parent and b in parent:
+            parent[find(a)] = find(b)
+    fams: dict[str, str] = {}
+    for d, v in docs.items():
+        if v.get("translation_of"):
+            union(d, v["translation_of"])
+        f = v.get("family_id") or d
+        if f in fams:
+            union(d, fams[f])
+        fams.setdefault(f, d)
+    groups: dict[str, set[str]] = {}
+    for d in docs:
+        groups.setdefault(find(d), set()).add(d)
+    return {d: groups[find(d)] for d in docs}
 
 
 def _is_date(v) -> bool:
@@ -81,20 +142,48 @@ def check_fields(it: dict, split: str) -> list[str]:
         errors.append(f"{iid}: as_of 要写成 YYYY-MM-DD")
     if it["type"] == "version" and "as_of" not in it:
         errors.append(f"{iid}: version 题要写 as_of（评测时当作今天）")
-    if split == "test" and not it.get("source_doc"):
+    if split == "test" and not it.get("source_doc") and it.get("refuse_kind") != "none":   # none 题不从文档出
         errors.append(f"{iid}: 测试题要写出题文档 source_doc")
     return errors
 
 
-def dev_used_docs(dev_items: list[dict], docs: Docs) -> set[str]:
-    """开发集证据和出题文档里出现过的文档，连同翻译版。为全量索引补的来源（_extra）不算：那是同样的内容别处也写了，不是出题用的文档。"""
+def dev_direct_docs(dev_items: list[dict]) -> set[str]:
+    """开发集证据和出题文档里直接出现的文档。为全量索引补的来源（_extra）不算：那是同样的内容别处也写了，不是出题用的文档。"""
     used = {ev["doc_id"] for it in dev_items for g in it["evidence"] for ev in g if not ev.get("_extra")}
-    used |= {it["source_doc"] for it in dev_items if it.get("source_doc")}
-    for d, v in docs.items():
-        tr = v.get("translation_of")
-        if tr and (d in used or tr in used):
-            used |= {d, tr}
+    return used | {it["source_doc"] for it in dev_items if it.get("source_doc")}
+
+
+def dev_used_docs(dev_items: list[dict], docs: Docs, overlaps: dict | None = None) -> set[str]:
+    """开发集用过的文档，连同同族、翻译版；再加上和它们正文高度重合的文档（只算一跳）及其同族、翻译版。"""
+    groups = leak_groups(docs)
+    used: set[str] = set()
+    for d in dev_direct_docs(dev_items):
+        used |= groups.get(d, {d})
+    near = {b if a in used else a for a, b in (overlaps or {}) if (a in used) != (b in used)}
+    for d in near:
+        used |= groups.get(d, {d})
     return used
+
+
+def check_quote_leak(it: dict, docs: Docs, dev_docs: set[str]) -> list[str]:
+    """测试题的证据片段不能出现在开发集用过的文档里（同样的原文开发集已经见过）。"""
+    errors = []
+    for group in it.get("evidence", []):
+        for ev in group:
+            q = normalize(ev["quote"])
+            hit = sorted(d for d in dev_docs if d in docs and any(q in t for t in docs[d]["sections"].values()))
+            if hit:
+                errors.append(f"{it['id']}: 证据片段「{ev['quote'][:30]}」开发集用过的文档里也有 {hit[:3]}")
+    return errors
+
+
+def pool(docs: Docs, dev_docs: set[str]) -> dict[str, list[str]]:
+    """测试集候选池：不在开发集泄漏组里、也不在 TEST_EXCLUDED 里的文档，按公开 / 非公开分。"""
+    out: dict[str, list[str]] = {"public": [], "private": []}
+    for d, v in sorted(docs.items()):
+        if d not in dev_docs and d not in TEST_EXCLUDED:
+            out[v["access"]].append(d)
+    return out
 
 
 def check_source(it: dict, docs: Docs, dev_docs: set[str]) -> list[str]:
@@ -106,7 +195,7 @@ def check_source(it: dict, docs: Docs, dev_docs: set[str]) -> list[str]:
     if src in TEST_EXCLUDED:
         return [f"{iid}: 出题文档 {src} 不能出测试题：{TEST_EXCLUDED[src]}"]
     if src in dev_docs:
-        return [f"{iid}: 出题文档 {src} 开发集用过（或是开发集文档的翻译版），会泄漏"]
+        return [f"{iid}: 出题文档 {src} 和开发集用过的文档在同一泄漏组（同族、翻译或正文高度重合），会泄漏"]
     return []
 
 
@@ -155,19 +244,40 @@ def check(items: list[dict], split: str, docs: Docs, private: bool = False,
         seen.add(iid)
         errors += check_fields(it, split) + check_evidence(it, docs, private)
         if split == "test":
-            errors += check_source(it, docs, dev_docs or set())
+            errors += check_source(it, docs, dev_docs or set()) + check_quote_leak(it, docs, dev_docs or set())
     return errors
+
+
+def print_pool() -> int:
+    with connect() as conn:
+        docs = doc_sections(conn)
+        overlaps = overlap_pairs(conn)
+    direct = dev_direct_docs(load("dev", private=True))
+    dev_docs = dev_used_docs(load("dev", private=True), docs, overlaps)
+    p = pool(docs, dev_docs)
+    print(f"库里 {len(docs)} 份文档；开发集直接用过 {len(direct & set(docs))} 份，连同泄漏组共 {len(dev_docs)} 份")
+    print(f"正文重合 ≥ {OVERLAP} 的文档对 {len(overlaps)} 对：")
+    for (a, b), r in sorted(overlaps.items(), key=lambda x: -x[1]):
+        print(f"  {a} – {b} {r}")
+    extra = sorted(dev_docs - direct)
+    print(f"因同族 / 翻译 / 重合被一起排除的 {len(extra)} 份：{extra}")
+    print(f"测试集候选池：公开 {len(p['public'])} 份 {p['public']}")
+    print(f"            非公开 {len(p['private'])} 份 {p['private']}")
+    return 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("split", nargs="?", default="dev")
+    ap.add_argument("split", nargs="?", default="dev", help="dev / test / pool（统计测试集候选池）")
     ap.add_argument("--private", action="store_true", help="合并 evals/private/ 里的题和证据，和全部文档比")
     args = ap.parse_args()
+    if args.split == "pool":
+        return print_pool()
     items = load(args.split, args.private)
     with connect() as conn:
         docs = doc_sections(conn)
-    dev_docs = dev_used_docs(load("dev", private=True), docs) if args.split == "test" else None
+        overlaps = overlap_pairs(conn) if args.split == "test" else {}
+    dev_docs = dev_used_docs(load("dev", private=True), docs, overlaps) if args.split == "test" else None
     errors = check(items, args.split, docs, args.private, dev_docs)
     print(f"{args.split}: {len(items)} 题（非公开 {sum(i['private'] for i in items)}）；"
           f"已核对 {sum(i.get('reviewed') is True for i in items)} 题")

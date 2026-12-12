@@ -9,6 +9,7 @@
 import json
 import re
 import unicodedata
+from datetime import date
 from pathlib import Path
 
 EVALS_DIR = Path(__file__).parent
@@ -21,6 +22,14 @@ TAGS = {"exact"}
 REQUIRED = ["id", "split", "type", "lang", "question", "answerable", "evidence", "answer_points", "author", "reviewed"]
 
 # 不能出测试题的文档（docs/eval-design.md 第 6 节"测试集方案"第 1、6 条）。开发集证据里出现过的文档另外由 check 算出
+# 题目没写 as_of 时当作哪天问的：开发集出题的日子。固定下来，评测结果才不随运行日期变
+EVAL_AS_OF = date(2026, 12, 11)
+
+
+def item_as_of(it: dict) -> date:
+    return date.fromisoformat(it["as_of"]) if it.get("as_of") else EVAL_AS_OF
+
+
 TEST_EXCLUDED = {
     "cl-056": "就是欢迎手册 cl-050 第 17 页，cl-050 开发集用过",
     "cl-092": "解析后没有正文",

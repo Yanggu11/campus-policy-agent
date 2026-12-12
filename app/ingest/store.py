@@ -1,6 +1,7 @@
 """把解析结果写进 PostgreSQL（表结构见 db/init.sql）。
 
-同一份文档重复入库是安全的：先删掉旧的版本（章节和 chunk 跟着级联删除），再整份重写。
+同一份文档重复入库是安全的：document_version 那一行只更新内容字段，章节和 chunk 删掉重写；
+版本字段由 app.versions 按 versions.csv 写入，重新入库不会丢。
 """
 import hashlib
 import re
@@ -11,8 +12,6 @@ from psycopg.types.json import Jsonb
 
 from app.ingest.manifest import DocRecord
 from app.ingest.models import Chunk, Section
-
-VALIDITY = {"active", "archived", "unknown"}
 
 
 def doc_kind(rec: DocRecord) -> str:
@@ -42,28 +41,28 @@ def _date(s: str) -> date | None:
 
 def write_document(conn: psycopg.Connection, rec: DocRecord,
                    sections: list[Section], chunks: list[Chunk]) -> None:
+    """写一份文档的内容。版本字段（族、翻译、学年、日期、状态、取代关系）不在这里写，由 app.versions 按 versions.csv 写入，
+    所以重新入库不会丢版本关系（docs/version-chain.md 第 5 节）。"""
     with conn.transaction():
-        # 别的文档可能把它当"另一种语言版本"或"旧版本"引用着，先断开引用，否则删不掉
-        conn.execute("UPDATE document_version SET translation_of = NULL WHERE translation_of = %s", (rec.doc_id,))
-        conn.execute("UPDATE document_version SET supersedes = NULL WHERE supersedes = %s", (rec.doc_id,))
-        conn.execute("DELETE FROM document_version WHERE doc_id = %s", (rec.doc_id,))
-
-        # v0.1：一份文档一个 family（family_id = doc_id）。同一文档的多个版本以后手工归并
+        exists = conn.execute("SELECT 1 FROM document_version WHERE doc_id = %s", (rec.doc_id,)).fetchone()
+        if not exists:
+            # 新文档先自成一族占位，跑 app.versions apply 时再归到正确的族
+            conn.execute(
+                """INSERT INTO document_family (family_id, title, publisher, doc_kind)
+                   VALUES (%s, %s, %s, %s) ON CONFLICT (family_id) DO NOTHING""",
+                (rec.doc_id, rec.title, rec.publisher or None, doc_kind(rec)),
+            )
         conn.execute(
-            """INSERT INTO document_family (family_id, title, publisher, doc_kind)
-               VALUES (%s, %s, %s, %s)
-               ON CONFLICT (family_id) DO UPDATE SET title = EXCLUDED.title,
-                   publisher = EXCLUDED.publisher, doc_kind = EXCLUDED.doc_kind""",
-            (rec.doc_id, rec.title, rec.publisher or None, doc_kind(rec)),
-        )
-        conn.execute(
-            """INSERT INTO document_version (doc_id, family_id, lang, version_label, effective_from,
-                   validity, access, source_url, local_path, sha256, fetched_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-            (rec.doc_id, rec.doc_id, rec.lang, rec.version or None, _date(rec.effective_date),
-             rec.validity if rec.validity in VALIDITY else "unknown", rec.access, rec.url,
+            """INSERT INTO document_version (doc_id, family_id, lang, version_label, access, source_url,
+                   local_path, sha256, fetched_at)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (doc_id) DO UPDATE SET lang = EXCLUDED.lang, version_label = EXCLUDED.version_label,
+                   access = EXCLUDED.access, source_url = EXCLUDED.source_url, local_path = EXCLUDED.local_path,
+                   sha256 = EXCLUDED.sha256, fetched_at = EXCLUDED.fetched_at""",
+            (rec.doc_id, rec.doc_id, rec.lang, rec.version or None, rec.access, rec.url,
              rec.local_path, rec.sha256, _date(rec.downloaded_at)),
         )
+        conn.execute("DELETE FROM section WHERE doc_id = %s", (rec.doc_id,))   # chunk、向量跟着级联删除
         with conn.cursor() as cur:
             cur.executemany(        # sections 的顺序是先父后子，外键不会出错
                 """INSERT INTO section (section_id, doc_id, parent_id, level, kind, number, heading,
@@ -77,18 +76,3 @@ def write_document(conn: psycopg.Connection, rec: DocRecord,
                 [(c.chunk_id, c.section_id, c.seq, c.text, c.lang, c.char_count, Jsonb({}),
                   hashlib.sha256(c.text.encode()).hexdigest()) for c in chunks],
             )
-
-
-def link_translations(conn: psycopg.Connection, records: list[DocRecord]) -> int:
-    """两种语言版本都已入库时，才写 translation_of。返回连上的数量。"""
-    n = 0
-    with conn.transaction():
-        for r in records:
-            if r.pair_id:
-                cur = conn.execute(
-                    """UPDATE document_version SET translation_of = %s
-                       WHERE doc_id = %s AND EXISTS (SELECT 1 FROM document_version WHERE doc_id = %s)""",
-                    (r.pair_id, r.doc_id, r.pair_id),
-                )
-                n += cur.rowcount
-    return n

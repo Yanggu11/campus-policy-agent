@@ -24,6 +24,9 @@ class Hit:
     translation_of: str | None = None
     chunk_ids: list[str] = field(default_factory=list)   # 同一节合并后包含的所有 chunk
     also_in: list[str] = field(default_factory=list)     # 合并进来的另一种语言版本的引用
+    version_code: str = ""          # 版本规则开启时的状态（app/retrieval/versioning.py）；没开时为空
+    version_note: str = ""          # 给模型看的版本说明，接在出处后面
+    added_by_version: bool = False  # 是版本规则从同族补进来的
 
     @property
     def citation(self) -> str:

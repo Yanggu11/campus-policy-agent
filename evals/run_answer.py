@@ -28,7 +28,7 @@ import json
 import statistics
 import time
 
-from app.answer import ARCHIVED_NOTE, MAX_SOURCE_CHARS, answer_verified
+from app.answer import MAX_SOURCE_CHARS, answer_verified, source_note
 from app.config import settings
 from app.db import connect
 from app import llm
@@ -37,8 +37,8 @@ from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import retrieve, retrieve_more
 from app.retrieval.rewrite import Rewrite, llm_variants, rewrite
-from evals.common import (EVALS_DIR, has_evidence, item_matches, load, load_cache, refuse_kind, results_dir,
-                          save_cache)
+from evals.common import (EVALS_DIR, has_evidence, item_as_of, item_matches, load, load_cache, refuse_kind,
+                          results_dir, save_cache)
 from evals.run_retrieval import cached_rewrite
 
 JUDGE_SYSTEM = """你是严格的评审，检查一个校园制度问答系统的回答。只依据给出的原文判断，不用你自己的知识。
@@ -67,7 +67,8 @@ def judge_prompt(question: str, answer: str, sources: list[dict], points: list[s
     # 和生成时给模型的资料格式一致（带出处、同样截断）：第一版只给正文，学校名在文档标题里的句子被误判为"不支持"
     def block(s: dict) -> str:
         text = s["text"] if len(s["text"]) <= MAX_SOURCE_CHARS else s["text"][:MAX_SOURCE_CHARS] + "……"
-        status = ARCHIVED_NOTE if s.get("validity") == "archived" else ""
+        note = s.get("version_note")
+        status = source_note(s.get("validity", ""), f"｜{note}" if note else "")
         return f"[{s['n']}] 出处：{s.get('citation', s['doc_id'])}{status}\n{text}"
     src = "\n\n".join(block(s) for s in sources) or "（回答没有引用任何原文）"
     pts = "\n".join(f"- {p}" for p in points) or "（无）"
@@ -192,13 +193,14 @@ def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float]
 def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = True,
                    dedupe: bool = True, private: bool = False,
                    v1: bool | None = None, v23: bool | None = None, retry: str | None = None,
-                   short_retry: bool | None = None) -> dict[str, dict]:
+                   short_retry: bool | None = None, versions: bool | None = None) -> dict[str, dict]:
     """默认就是 /ask 的配置；消融脚本传入别的检索配置。private：检索包括非公开文档。
     v1 / v23 / retry：Verifier 的开关和补检索策略（docs/verifier-design.md），不传时和 /ask 一样读配置。
 
     端到端延迟：改写现场调一次（清掉进程内缓存）只为计时，检索用存盘的改写结果，各组检索才一致。
 
-    版本题的 as_of 先原样存进结果：把它当"今天"传给系统是 v1.0 版本规则的改动。"""
+    versions：版本规则，不传时读配置。开着时把题目的 as_of（没写就是 EVAL_AS_OF）当"今天"传给检索。"""
+    versions = settings.version_rules if versions is None else versions
     cache = load_cache(private)
     emb = lambda: get_embedder(settings.embedding_model)
     rows = {}
@@ -215,13 +217,14 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
                     llm_variants.cache_clear()
                     rewrite(q)                     # 只计时；/ask 里这一步在检索前现场调
             t0 = time.perf_counter()
+            as_of = item_as_of(it)
             hits = retrieve(conn, idx, emb, settings.embedding_model, q, settings.answer_k, mode,
-                            use_rewrite, private, True, rw=rw, dedupe=dedupe).hits
+                            use_rewrite, private, True, rw=rw, dedupe=dedupe, versions=versions, as_of=as_of).hits
             t1 = time.perf_counter()
 
-            def more(queries, limit, q=q, rw=rw, hits=hits):
+            def more(queries, limit, q=q, rw=rw, hits=hits, as_of=as_of):
                 return retrieve_more(conn, idx, emb, settings.embedding_model, q, rw, queries, private, True,
-                                     exclude=hits, limit=limit)
+                                     exclude=hits, limit=limit, versions=versions, as_of=as_of)
             a = answer_verified(q, hits, more,
                                 v1=settings.verify_v1 if v1 is None else v1,
                                 v23=settings.verify_v23 if v23 is None else v23,
@@ -233,7 +236,8 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
                               "retrieved": [h.citation for h in hits], "as_of": it.get("as_of"),
                               "verify": a.verify,
                               # 模型看到但没引用的资料：评判"无依据断言"要用
-                              "uncited_context": [{k: c[k] for k in ("citation", "doc_id", "validity", "text")}
+                              "uncited_context": [{k: c.get(k) for k in ("citation", "doc_id", "validity",
+                                                                         "version_note", "text")}
                                                   for c in a.context if c["n"] not in a.cited],
                               "llm_calls": llm.call_count() - c0,
                               "usage_rewrite": rw_calls,

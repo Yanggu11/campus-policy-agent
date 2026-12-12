@@ -21,9 +21,10 @@ from app.ingest import html_parser, pdf_parser
 from app.ingest.chunker import chunk_section
 from app.ingest.manifest import load_manifest
 from app.ingest.privacy import SKIP_PAGES
-from app.ingest.store import link_translations, write_document
+from app.ingest.store import write_document
 from app.retrieval.embed import get_embedder
 from app.retrieval.vector import embed_missing
+from app.versions import sync as sync_versions
 
 # v0.1 先做：ECL 学业规章 + 学生站点（ma-vie-etudiante）的中英法页面
 PRESETS = {"v0.1": ["cl-112"] + [f"cl-0{n}" for n in range(70, 86)]}
@@ -37,7 +38,7 @@ def main() -> None:
     ap.add_argument("--include-private", action="store_true", default=settings.include_private,
                     help="加载非公开文档（只在本地用）")
     ap.add_argument("--out", type=Path, default=Path("out/parsed.jsonl"))
-    ap.add_argument("--db", action="store_true", help="同时写进数据库（同一份文档重复写入会先删后写）")
+    ap.add_argument("--db", action="store_true", help="同时写进数据库（重复写入只重写内容，版本信息之后按 versions.csv 恢复）")
     ap.add_argument("--embed", action="store_true", help="入库后给还没有向量的 chunk 生成向量（需要 --db）")
     args = ap.parse_args()
     conn = connect() if args.db else None
@@ -82,7 +83,8 @@ def main() -> None:
                   f"长度中位数 {int(statistics.median(lens))}，最长 {max(lens)}")
     print(f"已写入 {args.out}")
     if conn is not None:
-        print(f"已写入数据库；{link_translations(conn, selected)} 份文档连上了另一种语言版本")
+        print("已写入数据库。按 versions.csv 写版本信息：")
+        sync_versions(conn, args.docs_dir, args.include_private, write_db=True, quiet=True)
         if args.embed:
             print(f"已生成 {embed_missing(conn, get_embedder(settings.embedding_model))} 个 chunk 的向量（{settings.embedding_model}）")
         conn.close()

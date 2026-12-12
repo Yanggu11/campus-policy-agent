@@ -39,6 +39,7 @@ class Config:
     v23: bool = False            # Verifier V2+V3：规则检查 + 定向重写
     retry: str = "all"           # 补检索策略（app.answer.RETRY_POLICIES），只在 v1 时有意义
     short: bool = False          # 补检索后第二次生成用短提示（SYSTEM_V1_SHORT）
+    versions: bool = False       # 版本规则（docs/version-chain.md 第 8 节），as_of 取题目的
 
     @property
     def reference(self) -> bool:
@@ -70,6 +71,10 @@ CONFIGS = [
            short=True),
     Config("verify-v1-short", "当前系统 + V1（第二次生成用短提示）", "hybrid", True, True, kind="verify", v1=True,
            short=True),
+    # 版本规则（12-12）：和 verify-short 只差这一点；检索层也单独看（rewrite-v 对 rewrite）
+    Config("rewrite-v", "当前检索 + 版本规则", "hybrid", True, True, kind="ref", versions=True),
+    Config("verify-short-v", "当前系统 + 版本规则", "hybrid", True, True, kind="verify", v1=True, v23=True,
+           short=True, versions=True),
 ]
 
 RETRIEVAL_COLS = [("hit@1", "Hit@1"), ("hit@3", "Hit@3"), ("hit@6", "Hit@6"), ("recall@6", "Recall@6"), ("rr", "MRR")]
@@ -272,13 +277,14 @@ def main() -> None:
         print(f"注意：{len(missing)} 道题还没有存盘的改写结果，这次会调大模型补上（{missing[:5]}…）")
 
     results = []
-    ranks_now: dict[str, list] = {}        # 当前系统每题各证据组的名次：量充分性判断准不准要用
+    ranks_now: dict[bool, dict[str, list]] = {}   # 当前系统第一轮检索每题各证据组的名次（按版本规则开关分）：量充分性判断准不准要用
     with connect() as conn:
         idx = build_index(conn, args.private)
         for c in configs:
-            rows = evaluate(conn, idx, answerable, cache, c.mode, c.rewrite, dedupe=c.dedupe, private=args.private)
+            rows = evaluate(conn, idx, answerable, cache, c.mode, c.rewrite, dedupe=c.dedupe, private=args.private,
+                            versions=c.versions)
             if (c.mode, c.rewrite, c.dedupe) == ("hybrid", True, True):   # 当前系统的第一轮检索
-                ranks_now = {x["id"]: x["ranks"] for x in rows}
+                ranks_now[c.versions] = {x["id"]: x["ranks"] for x in rows}
             results.append({**asdict(c), "reference": c.reference, "retrieval": summarize_rows(rows),
                             "groups": summarize_groups(rows),
                             "misses": [r["id"] for r in rows if r["hit@6"] < 1]})
@@ -292,13 +298,13 @@ def main() -> None:
             if r["reference"]:
                 continue
             key = (r["mode"], r["rewrite"], r["dedupe"], r["v1"], r["v23"], r["retry"] if r["v1"] else None,
-                   r["short"] and r["v1"])
+                   r["short"] and r["v1"], r["versions"])
             if key not in done:
                 print(f"\n回答层：{r['label']}")
                 gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4],
-                                     retry=r["retry"], short_retry=r["short"])
+                                     retry=r["retry"], short_retry=r["short"], versions=r["versions"])
                 scores, summary = judge_and_score(items, gen)
-                done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now) if (key[3] or key[4]) else None,
+                done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now.get(key[-1], {})) if (key[3] or key[4]) else None,
                                        "stages": stage_report(gen)}
                 if r["kind"] == "verify" or r["key"] == "rewrite":
                     out_dir = results_dir(args.private)

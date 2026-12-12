@@ -24,13 +24,35 @@ CREATE TABLE document_version (
     effective_to    DATE,
     validity        TEXT NOT NULL DEFAULT 'unknown'
         CHECK (validity IN ('active','archived','unknown')),
-    supersedes      TEXT REFERENCES document_version,       -- 被它取代的旧版本
+    academic_year   TEXT CHECK (academic_year ~ '^\d{4}-\d{2}$'),            -- 文件对应的学年，例：2026-27
+    issued_on       TEXT CHECK (issued_on ~ '^\d{4}(-\d{2}(-\d{2})?)?$'),   -- 文件自己的日期，可以只到年或年月
     access          TEXT NOT NULL CHECK (access IN ('public','private')),
     source_url      TEXT,                                    -- 内网文件填 'ENT'
     local_path      TEXT NOT NULL,
     sha256          TEXT NOT NULL,
-    fetched_at      DATE
+    fetched_at      DATE,
+    version_status  TEXT NOT NULL DEFAULT 'manifest'                         -- 版本信息是否经本人确认
+        CHECK (version_status IN ('manifest','proposed','confirmed')),
+    confidence      TEXT CHECK (confidence IN ('high','medium','low')),
+    checked_at      DATE,                                                    -- validity 的核对日
+    basis           TEXT,                                                    -- 判断依据
+    CONSTRAINT effective_range
+        CHECK (effective_from IS NULL OR effective_to IS NULL OR effective_from <= effective_to)
 );
+-- 版本字段（族、翻译、学年、日期、状态、取代关系）都由 versions.csv 写入：python -m app.versions apply
+
+-- 取代关系：一份新版本可以取代多份旧版本（docs/version-chain.md 第 4 节）
+CREATE TABLE version_supersedes (
+    doc_id      TEXT NOT NULL REFERENCES document_version ON DELETE CASCADE,   -- 新版本
+    supersedes  TEXT NOT NULL REFERENCES document_version ON DELETE CASCADE,   -- 被它取代的旧版本
+    status      TEXT NOT NULL DEFAULT 'proposed'                            -- proposed 只做软处理
+        CHECK (status IN ('manifest','proposed','confirmed')),
+    PRIMARY KEY (doc_id, supersedes),
+    CHECK (doc_id <> supersedes)
+);
+
+CREATE TABLE schema_migration (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now());
+INSERT INTO schema_migration (name) VALUES ('001_version_chain.sql'), ('002_version_status.sql');
 
 -- 章节树：编 / 条 / 小标题 / 附件 / 网页面板 / 表格 / 图示
 CREATE TABLE section (
@@ -71,4 +93,5 @@ CREATE TABLE embedding (
 CREATE INDEX ON section (doc_id);
 CREATE INDEX ON chunk (section_id);
 CREATE INDEX ON document_version (family_id);
+CREATE INDEX ON version_supersedes (supersedes);
 CREATE INDEX ON embedding USING hnsw (vector vector_cosine_ops);

@@ -86,13 +86,25 @@ def question_lang(q: str) -> str:
 ARCHIVED_NOTE = "｜状态：archived（旧版本，可能已过期）"
 
 
+# 版本规则开启时，资料最前面加这一段（docs/version-chain.md 第 8 节）
+VERSION_GUIDE = ("（出处后面的「版本」说明是系统按日期和问题里的学年判断的：优先用适用的版本回答；"
+                 "用到标了「不是问题问的学年」「已被取代」「有更新的版本」「还没生效」的资料时，说明它是哪一版；"
+                 "标了几个批次都有效的，分别说明并请用户确认属于哪一批。）")
+
+
+def source_note(validity: str, version_note: str = "") -> str:
+    """出处后面的状态说明。版本规则开启时用它的说明；没开时只标 archived：
+    标出 unknown 时，模型会把"状态未知"也说成"可能已过期"（实测"第二次考试"）。"""
+    if version_note:
+        return version_note
+    return ARCHIVED_NOTE if validity == "archived" else ""
+
+
 def build_context(hits: list[Hit]) -> str:
-    blocks = []
+    blocks = [VERSION_GUIDE] if any(h.version_note for h in hits) else []
     for i, h in enumerate(hits, 1):
         text = h.text if len(h.text) <= MAX_SOURCE_CHARS else h.text[:MAX_SOURCE_CHARS] + "……"
-        # 只标 archived：标出 unknown 时，模型会把"状态未知"也说成"可能已过期"（实测"第二次考试"）
-        status = ARCHIVED_NOTE if h.validity == "archived" else ""
-        blocks.append(f"[{i}] 出处：{h.citation}{status}\n{text}")
+        blocks.append(f"[{i}] 出处：{h.citation}{source_note(h.validity, h.version_note)}\n{text}")
     return "\n\n".join(blocks)
 
 
@@ -132,7 +144,8 @@ def renumber(text: str, n_sources: int) -> tuple[str, list[int], list[int]]:
 
 def source_entry(n: int, h: Hit) -> dict:
     return {"n": n, "citation": h.citation, "doc_id": h.doc_id, "source_url": h.source_url,
-            "validity": h.validity, "access": h.access, "also_in": h.also_in, "text": h.text}
+            "validity": h.validity, "access": h.access, "also_in": h.also_in, "text": h.text,
+            "version": h.version_code, "version_note": h.version_note.lstrip("｜")}
 
 
 RETRY_TEMPERATURE = 0.2       # 温度 0 时同样的提示很可能原样再坏一次

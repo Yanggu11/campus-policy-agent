@@ -22,7 +22,8 @@ from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import retrieve
 from app.retrieval.rewrite import Rewrite, rewrite
-from evals.common import EVALS_DIR, group_ranks, has_evidence, load, load_cache, results_dir, retrieval_scores, save_cache
+from evals.common import (EVALS_DIR, group_ranks, has_evidence, item_as_of, load, load_cache, results_dir,
+                          retrieval_scores, save_cache)
 
 K = 6            # 和 /ask 给大模型看的条数一致
 DIAG_K = 20      # 没进前 6 时，再看看排在第几
@@ -43,17 +44,20 @@ METRICS = ["hit@1", "hit@3", "hit@6", "recall@6", "rr"]
 
 
 def evaluate(conn, idx, items: list[dict], cache: dict, mode: str, use_rewrite: bool,
-             dedupe: bool = True, refresh: bool = False, private: bool = False) -> list[dict]:
+             dedupe: bool = True, refresh: bool = False, private: bool = False,
+             versions: bool = False) -> list[dict]:
     """对每道有证据的题跑一遍检索，返回每题的名次和分数。消融脚本也调这个函数。
 
-    private：检索时是否包括非公开文档；idx 要用同样的 include_private 建。"""
+    private：检索时是否包括非公开文档；idx 要用同样的 include_private 建。
+    versions：开版本规则，as_of 取题目的（没写就是 EVAL_AS_OF）。"""
     emb = lambda: get_embedder(settings.embedding_model)
     rows = []
     for it in items:
         q = it["question"]
         rw = cached_rewrite(q, cache, refresh) if use_rewrite else Rewrite(q)
         run = lambda k: retrieve(conn, idx, emb, settings.embedding_model, q, k, mode,
-                                 use_rewrite, private, True, rw=rw, dedupe=dedupe).hits
+                                 use_rewrite, private, True, rw=rw, dedupe=dedupe,
+                                 versions=versions, as_of=item_as_of(it)).hits
         ranks = group_ranks(it["evidence"], run(K))
         diag = group_ranks(it["evidence"], run(DIAG_K)) if None in ranks else ranks
         rows.append({"id": it["id"], "type": it["type"], "lang": it["lang"], "question": q,

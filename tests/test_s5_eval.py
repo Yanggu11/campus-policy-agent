@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,13 +19,14 @@ import pytest
 import app.agent.graph as graph_mod
 import app.agent.run as run_mod
 import app.answer as answer_mod
+import evals.run_answer as ra
 import evals.version_answer as va
 from app.agent.graph import answer_agent
 from app.agent.tools import ToolCtx, ToolResult
 from app.retrieval.hits import Hit
 from app.retrieval.pipeline import Result
 from app.retrieval.rewrite import Rewrite
-from evals.compare_agent import analyze_retry_item, compare_runs, format_report
+from evals.compare_agent import _check_version_suite_integrity, analyze_retry_item, compare_runs, format_report
 from evals.run_answer import score_item, summarize
 from evals.version_answer import grade_version_case, run_version_answers
 
@@ -542,3 +544,130 @@ def test_compare_agent_smoke_on_saved_quick_results_flags_incomparable():
     assert any(b.startswith("first_hits_mismatch") for b in rep["adoption"]["blockers"])
     assert any(b.startswith("latency_missing_rewrite") for b in rep["adoption"]["blockers"])
     assert rep["agent_behavior"]["time_blocked"]["unknown_legacy_trace"] == ["dev-020", "dev-039", "dev-055", "dev-v02"]
+
+
+# ---------- 5. P0 回归：命令行入口遇生成报错仍正常落盘 & 版本专项全维度可比性校验 ----------
+
+def test_run_answer_and_version_answer_main_save_json_on_generation_errors(monkeypatch, tmp_path):
+    """Codex P0-1 复现回归：有依据题与应拒答题均发生生成报错时，run_answer.main 不抛 KeyError 且完整落盘。"""
+    items = [
+        {"id": "dev-a1", "type": "fact", "answerable": True, "reviewed": True,
+         "question": "CVEC?", "answer_points": ["105"], "evidence": [[{"doc_id": "cl-070", "quote": "105"}]]},
+        {"id": "dev-u1", "type": "unanswerable", "answerable": False, "reviewed": True,
+         "question": "Hotpot?", "answer_points": [], "evidence": []},
+    ]
+    fake_rows = {
+        "dev-a1": {"question": "CVEC?", "answer": "", "found": False, "warnings": [], "error": "HTTP 500",
+                   "sources": [], "retrieved": [], "uncited_context": [], "verify": {}, "llm_calls": 1,
+                   "usage_rewrite": [], "usage_answer": [{"role": "answer", "error": "HTTPStatusError"}],
+                   "latency": {"retrieve": 0.1, "generate": 0.5}},
+        "dev-u1": {"question": "Hotpot?", "answer": "", "found": False, "warnings": [], "error": "ReadTimeout",
+                   "sources": [], "retrieved": [], "uncited_context": [], "verify": {}, "llm_calls": 1,
+                   "usage_rewrite": [], "usage_answer": [{"role": "answer", "error": "ReadTimeout"}],
+                   "latency": {"retrieve": 0.1, "generate": 0.5}},
+    }
+
+    monkeypatch.setattr(ra, "load", lambda split, priv: items)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path)
+    monkeypatch.setattr(ra, "load_cache", lambda priv: {})
+    monkeypatch.setattr(ra, "run_generation", lambda *a, **kw: fake_rows)
+    monkeypatch.setattr(ra, "use_cache", lambda folder, roles: nullcontext(None))
+    monkeypatch.setattr(ra.runopts, "confirm_budget", lambda total, args: None)
+    monkeypatch.setattr(ra, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--llm", "dev", "--tag", "errtest", "--yes"])
+
+    ra.main()
+    saved = list(tmp_path.glob("answer-dev*-errtest.json"))
+    assert len(saved) == 1
+    data = json.loads(saved[0].read_text(encoding="utf-8"))
+    assert data["summary"]["n_generation_errors"] == 2
+    assert data["scores"]["dev-a1"]["generation_error"] is True
+    assert data["scores"]["dev-u1"]["generation_error"] is True
+    assert data["rows"]["dev-a1"]["error"] == "HTTP 500"
+
+    # 同步确认 version_answer.main 遇生成报错也正常落盘且退出码为 0
+    v_cases = [{"id": "vp-03", "family": "covid-rentree", "as_of": "2026-12-11", "question": "Mask?",
+                "status": {"cl-109": "expired"}, "applicable": []}]
+    v_rows = {"vp-03": {"question": "Mask?", "family": "covid-rentree", "as_of": "2026-12-11",
+                        "answer": "", "found": False, "warnings": [], "error": "HTTP 500", "sources": [],
+                        "retrieved": [], "first_hits_meta": [], "first_hits_sha256": "abc",
+                        "rewrite_digest": {"source": "llm", "queries_sha256": "rw1"}, "verify": {},
+                        "llm_calls": 1, "usage_rewrite": [], "usage_answer": [], "latency": {"retrieve": 0.1, "generate": 0.2}}}
+    v_grades = {"vp-03": grade_version_case(v_cases[0], v_rows["vp-03"])}
+    v_summary = va.summarize_version_answers(v_cases, v_rows, v_grades)
+    monkeypatch.setattr(va, "load_cases", lambda priv: v_cases)
+    monkeypatch.setattr(va, "results_dir", lambda priv: tmp_path)
+    monkeypatch.setattr(va, "load_cache", lambda priv: {})
+    monkeypatch.setattr(va, "run_version_answers", lambda *a, **kw: (v_rows, v_grades, v_summary))
+    monkeypatch.setattr(va, "use_cache", lambda folder, roles: nullcontext(None))
+    monkeypatch.setattr(va.runopts, "confirm_budget", lambda total, args: None)
+    monkeypatch.setattr(va, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["version_answer", "--llm", "dev", "--engine", "legacy", "--tag", "verr", "--yes"])
+
+    assert va.main() == 0
+    vsaved = list(tmp_path.glob("version-answer-legacy*-verr.json"))
+    assert len(vsaved) == 1
+    vdata = json.loads(vsaved[0].read_text(encoding="utf-8"))
+    assert vdata["summary"]["generation_error_count"] == 1
+    assert vdata["grades"]["vp-03"]["outcome"] == "generation_error"
+
+
+def test_version_suite_integrity_catches_as_of_rewrite_hits_rows_grades_and_expected_mismatch():
+    """Codex P0-2 复现回归：版本专项同题号但 as_of / rewrite_digest / first_hits_sha256 不一致必须拦截。"""
+    llm_cfg = {"rewrite": {"provider": "deepseek", "model": "m"}, "answer": {"provider": "deepseek", "model": "m"}}
+    b0_ver_bad = {
+        "summary": {"engine": "legacy", "version_rules": False, "llm": llm_cfg, "applicable_cited_count": 0},
+        "grades": {
+            "vd-01": {"as_of": "2026-03-01", "outcome": "wrong_version", "cited_applicable": [], "cited_wrong": ["a"], "used_lookup_versions": False, "needs_clarification": False},
+            "vd-02": {"as_of": "2026-12-11", "outcome": "wrong_version", "cited_applicable": [], "cited_wrong": ["b"], "used_lookup_versions": False, "needs_clarification": False},
+        },
+        "rows": {
+            "vd-01": {"as_of": "2026-03-01", "rewrite_digest": {"queries_sha256": "rw_a"}, "first_hits_sha256": "hits_a", "llm_calls": 2},
+            "vd-02": {"as_of": "2026-12-11", "rewrite_digest": {"queries_sha256": "rw_b"}, "first_hits_sha256": "hits_b", "llm_calls": 2},
+        },
+    }
+    g2_ver_bad = {
+        "summary": {"engine": "agent", "version_rules": False, "llm": llm_cfg, "applicable_cited_count": 2},
+        "grades": {
+            "vd-01": {"as_of": "2026-09-01", "outcome": "correct_version", "cited_applicable": ["a1"], "cited_wrong": [], "used_lookup_versions": True, "needs_clarification": False},
+            "vd-02": {"as_of": "2026-12-11", "outcome": "correct_version", "cited_applicable": ["b1"], "cited_wrong": [], "used_lookup_versions": True, "needs_clarification": False},
+        },
+        "rows": {
+            "vd-01": {"as_of": "2026-09-01", "rewrite_digest": {"queries_sha256": "rw_DIFF"}, "first_hits_sha256": "hits_DIFF", "llm_calls": 3},
+            "vd-02": {"as_of": "2026-12-11", "rewrite_digest": {"queries_sha256": "rw_b"}, "first_hits_sha256": "hits_b", "llm_calls": 3},
+        },
+    }
+
+    ok, issues = _check_version_suite_integrity(
+        b0_ver_bad, g2_ver_bad, expected_ids={"vd-01", "vd-02", "vd-03"}, main_version_rules=False,
+    )
+    assert ok is False
+    assert any(i.startswith("version_suite_expected_cases_mismatch") for i in issues)
+    assert any(i.startswith("version_suite_as_of_mismatch") for i in issues)
+    assert any(i.startswith("version_suite_rewrite_mismatch") for i in issues)
+    assert any(i.startswith("version_suite_first_hits_mismatch") for i in issues)
+
+    # 校验 rows/grades 题号不一致与缺失 engine
+    bad_rg = dict(b0_ver_bad, summary={"version_rules": False, "llm": llm_cfg}, rows={"vd-01": b0_ver_bad["rows"]["vd-01"]})
+    ok2, issues2 = _check_version_suite_integrity(bad_rg, g2_ver_bad)
+    assert ok2 is False
+    assert "version_suite_b0_rows_grades_mismatch" in issues2
+    assert any(i.startswith("version_suite_b0_engine") for i in issues2)
+
+    # 完全一致时必须通过
+    g2_ver_ok = {
+        "summary": {"engine": "agent", "version_rules": False, "llm": llm_cfg, "applicable_cited_count": 2},
+        "grades": {
+            "vd-01": {"as_of": "2026-03-01", "outcome": "correct_version", "cited_applicable": ["a1"], "cited_wrong": [], "used_lookup_versions": True, "needs_clarification": False},
+            "vd-02": {"as_of": "2026-12-11", "outcome": "correct_version", "cited_applicable": ["b1"], "cited_wrong": [], "used_lookup_versions": True, "needs_clarification": False},
+        },
+        "rows": {
+            "vd-01": {"as_of": "2026-03-01", "rewrite_digest": {"queries_sha256": "rw_a"}, "first_hits_sha256": "hits_a", "llm_calls": 3},
+            "vd-02": {"as_of": "2026-12-11", "rewrite_digest": {"queries_sha256": "rw_b"}, "first_hits_sha256": "hits_b", "llm_calls": 3},
+        },
+    }
+    ok3, issues3 = _check_version_suite_integrity(
+        b0_ver_bad, g2_ver_ok, expected_ids={"vd-01", "vd-02"}, main_version_rules=False,
+    )
+    assert ok3 is True and issues3 == []
+

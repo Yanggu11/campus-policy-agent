@@ -320,19 +320,22 @@ def main() -> int:
             summary["cache_hits"] = {r: {"hit": cc.hits[r], "miss": cc.misses[r]} for r in sorted(cc.roles)}
     summary["estimate"] = est
 
-    print(
-        f"\n汇总：通过 {summary['passed_count']}/{summary['n_cases']}，"
-        f"适用版本正确引用 {summary['applicable_cited_count']}/{summary['n_applicable_cases']}，"
-        f"outcomes={summary['outcomes']}，"
-        f"均次 {summary['llm_calls_mean']}（最大 {summary['llm_calls_max']}），"
-        f"P50={summary['latency_p50']}s / P95={summary['latency_p95']}s"
-    )
-    print("费用：\n" + cost.format_report(summary["cost"]))
+    # 先落盘再打印，保证任何打印异常都不会丢失结果
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
         json.dumps({"summary": summary, "grades": grades, "rows": rows}, ensure_ascii=False, indent=1),
         encoding="utf-8",
     )
+
+    print(
+        f"\n汇总：通过 {summary['passed_count']}/{summary['n_cases']}，"
+        f"适用版本正确引用 {summary['applicable_cited_count']}/{summary['n_applicable_cases']}，"
+        f"生成报错 {summary['generation_error_count']}，"
+        f"outcomes={summary['outcomes']}，"
+        f"均次 {summary['llm_calls_mean']}（最大 {summary['llm_calls_max']}），"
+        f"P50={summary['latency_p50']}s / P95={summary['latency_p95']}s"
+    )
+    print("费用：\n" + cost.format_report(summary["cost"]))
     print(f"结果已写入 {out.relative_to(EVALS_DIR.parent)}")
     return 0
 

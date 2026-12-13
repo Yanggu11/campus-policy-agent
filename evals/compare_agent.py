@@ -544,8 +544,14 @@ def _row_first_hits_key(row: dict) -> Any:
     return ("cit", row.get("retrieved"))
 
 
-def _check_version_suite_integrity(b0_ver: dict | None, g2_ver: dict | None) -> tuple[bool, list[str]]:
-    """核查 version-dev 真实回答对照是否双边完整、同配置、零报错。"""
+def _check_version_suite_integrity(
+    b0_ver: dict | None,
+    g2_ver: dict | None,
+    *,
+    expected_ids: set[str] | None = None,
+    main_version_rules: Any = None,
+) -> tuple[bool, list[str]]:
+    """严格核查 version-dev 真实回答对照：题集、rows/grades 对齐、as_of、改写与首轮块摘要、配置引擎及零报错。"""
     if b0_ver is None and g2_ver is None:
         return False, []
     issues: list[str] = []
@@ -555,18 +561,82 @@ def _check_version_suite_integrity(b0_ver: dict | None, g2_ver: dict | None) -> 
     b0_g, g2_g = b0_ver.get("grades") or {}, g2_ver.get("grades") or {}
     b0_s, g2_s = b0_ver.get("summary") or {}, g2_ver.get("summary") or {}
     b0_r, g2_r = b0_ver.get("rows") or {}, g2_ver.get("rows") or {}
-    if not b0_g or set(b0_g) != set(g2_g):
+
+    if not b0_g or not g2_g or set(b0_g) != set(g2_g):
         issues.append("version_suite_case_set_mismatch")
-    if b0_s.get("engine") and b0_s.get("engine") != "legacy":
+    if not b0_r or set(b0_r) != set(b0_g):
+        issues.append("version_suite_b0_rows_grades_mismatch")
+    if not g2_r or set(g2_r) != set(g2_g):
+        issues.append("version_suite_g2_rows_grades_mismatch")
+    if expected_ids is not None and (set(b0_g) != expected_ids or set(g2_g) != expected_ids):
+        issues.append(
+            f"version_suite_expected_cases_mismatch:missing_b0={sorted(expected_ids - set(b0_g))},"
+            f"missing_g2={sorted(expected_ids - set(g2_g))}"
+        )
+
+    if b0_s.get("engine") != "legacy":
         issues.append(f"version_suite_b0_engine:{b0_s.get('engine')}")
-    if g2_s.get("engine") and g2_s.get("engine") != "agent":
+    if g2_s.get("engine") != "agent":
         issues.append(f"version_suite_g2_engine:{g2_s.get('engine')}")
-    if b0_s.get("version_rules") != g2_s.get("version_rules"):
+    if b0_s.get("version_rules") is None or g2_s.get("version_rules") is None:
+        issues.append(
+            f"version_suite_version_rules_missing:b0={b0_s.get('version_rules')},g2={g2_s.get('version_rules')}"
+        )
+    elif b0_s.get("version_rules") != g2_s.get("version_rules"):
         issues.append("version_suite_version_rules_mismatch")
+    elif main_version_rules is not None and b0_s.get("version_rules") != main_version_rules:
+        issues.append("version_suite_main_version_rules_mismatch")
+
     b0_llm = {k: v for k, v in (b0_s.get("llm") or {}).items() if k != "judge"}
     g2_llm = {k: v for k, v in (g2_s.get("llm") or {}).items() if k != "judge"}
-    if b0_llm and g2_llm and b0_llm != g2_llm:
+    if not b0_llm or not g2_llm or b0_llm != g2_llm:
         issues.append("version_suite_llm_mismatch")
+
+    # 逐题核查 as_of、rewrite_digest、first_hits 有序块摘要
+    common_ver_ids = sorted(set(b0_r) & set(g2_r))
+    diff_as_of: list[str] = []
+    missing_rw_digest: list[str] = []
+    diff_rw_digest: list[str] = []
+    missing_hits_digest: list[str] = []
+    diff_hits_digest: list[str] = []
+    g2_over_5: list[str] = []
+
+    for cid in common_ver_ids:
+        r0, r1 = b0_r[cid], g2_r[cid]
+        g0, g1 = b0_g.get(cid) or {}, g2_g.get(cid) or {}
+        a0, a1 = r0.get("as_of"), r1.get("as_of")
+        if not a0 or not a1 or a0 != a1 or (g0.get("as_of") and g0.get("as_of") != a0) or (g1.get("as_of") and g1.get("as_of") != a1):
+            diff_as_of.append(cid)
+
+        rd0, rd1 = r0.get("rewrite_digest"), r1.get("rewrite_digest")
+        if not isinstance(rd0, dict) or not rd0.get("queries_sha256") or not isinstance(rd1, dict) or not rd1.get("queries_sha256"):
+            missing_rw_digest.append(cid)
+        elif rd0.get("queries_sha256") != rd1.get("queries_sha256"):
+            diff_rw_digest.append(cid)
+
+        has_h0 = bool(r0.get("first_hits_sha256") or r0.get("first_hits_meta") is not None)
+        has_h1 = bool(r1.get("first_hits_sha256") or r1.get("first_hits_meta") is not None)
+        if not has_h0 or not has_h1:
+            missing_hits_digest.append(cid)
+        elif _row_first_hits_key(r0) != _row_first_hits_key(r1):
+            diff_hits_digest.append(cid)
+
+        if int(r1.get("llm_calls") or 0) > 5:
+            g2_over_5.append(cid)
+
+    if diff_as_of:
+        issues.append(f"version_suite_as_of_mismatch:{diff_as_of}")
+    if missing_rw_digest:
+        issues.append(f"version_suite_rewrite_digest_missing:{missing_rw_digest}")
+    if diff_rw_digest:
+        issues.append(f"version_suite_rewrite_mismatch:{diff_rw_digest}")
+    if missing_hits_digest:
+        issues.append(f"version_suite_first_hits_digest_missing:{missing_hits_digest}")
+    if diff_hits_digest:
+        issues.append(f"version_suite_first_hits_mismatch:{diff_hits_digest}")
+    if g2_over_5:
+        issues.append(f"version_suite_g2_calls_over_5:{g2_over_5}")
+
     b0_errs = [cid for cid, g in b0_g.items() if g.get("outcome") == "generation_error"] + [
         cid for cid, r in b0_r.items() if r.get("error")
     ]
@@ -775,6 +845,7 @@ def compare_runs(
     dev_items: list[dict] | None = None,
     b0_ver: dict | None = None,
     g2_ver: dict | None = None,
+    expected_version_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     """核心纯函数：比较 B0 与 G2 两组结果（以及可选的 version-dev 真实回答对照）。"""
     b0_rows, g2_rows = b0["rows"], g2["rows"]
@@ -902,7 +973,9 @@ def compare_runs(
     dev_ver_ids = [qid for qid in common_ids if (meta.get(qid) or {}).get("type") == "version"]
     dev_ver_b0 = sum(1 for qid in dev_ver_ids if b0_rows[qid].get("found") and (b0_scores[qid].get("evidence_cited") or 0) >= 1.0)
     dev_ver_g2 = sum(1 for qid in dev_ver_ids if g2_rows[qid].get("found") and (g2_scores[qid].get("evidence_cited") or 0) >= 1.0)
-    ver_complete, ver_issues = _check_version_suite_integrity(b0_ver, g2_ver)
+    ver_complete, ver_issues = _check_version_suite_integrity(
+        b0_ver, g2_ver, expected_ids=expected_version_ids, main_version_rules=b0_sum.get("version_rules"),
+    )
 
     version_cmp: dict[str, Any] = {
         "dev_version_ids": dev_ver_ids,
@@ -1064,8 +1137,14 @@ def main() -> int:
     b0_ver = json.loads(args.b0_ver.read_text(encoding="utf-8")) if args.b0_ver else None
     g2_ver = json.loads(args.g2_ver.read_text(encoding="utf-8")) if args.g2_ver else None
     dev_items = load("dev", private=not args.public_only)
+    expected_ver_ids = None
+    if b0_ver is not None or g2_ver is not None:
+        from evals.version_dev import load_cases
+        expected_ver_ids = {c["id"] for c in load_cases(private=not args.public_only)}
 
-    rep = compare_runs(b0, g2, dev_items=dev_items, b0_ver=b0_ver, g2_ver=g2_ver)
+    rep = compare_runs(
+        b0, g2, dev_items=dev_items, b0_ver=b0_ver, g2_ver=g2_ver, expected_version_ids=expected_ver_ids,
+    )
     print(format_report(rep))
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

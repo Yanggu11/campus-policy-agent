@@ -399,11 +399,18 @@ def main() -> None:
             summary["cache_hits"] = {r: {"hit": cc.hits[r], "miss": cc.misses[r]} for r in sorted(cc.roles)}
     summary["estimate"] = est
 
+    # 先落盘再打印，避免格式化异常导致整组付费实验结果丢失
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"summary": summary, "scores": scores, "rows": rows}, ensure_ascii=False, indent=1),
+                   encoding="utf-8")
+
     print(f"\n{'题':<9}{'类型':<14}{'作答':>4}{'证据':>6}{'引用对/有引用':>12}{'无引用':>6}{'要点':>6}{'秒':>6}")
     for it in items:
         s, r = scores[it["id"]], rows[it["id"]]
         sec = sum(r["latency"].values())
-        if refuse_kind(it) == "none":
+        if s.get("generation_error"):
+            print(f"{it['id']:<9}{it['type']:<14}{'错!':>4}  生成失败，不计入{sec:>20.1f}")
+        elif refuse_kind(it) == "none":
             print(f"{it['id']:<9}{it['type']:<14}{'拒' if s['refused'] else '答!':>4}{'':>6}{'':>12}{'':>6}{'':>6}{sec:>6.1f}")
         elif s["refused"]:
             print(f"{it['id']:<9}{it['type']:<14}{'拒!':>4}{'':>6}{'':>12}{'':>6}{'0':>6}{sec:>6.1f}")
@@ -423,9 +430,6 @@ def main() -> None:
     for r, v in (summary.get("cache_hits") or {}).items():
         n = v["hit"] + v["miss"]
         print(f"  {cost.ROLE_NAMES[r]}缓存命中 {v['hit']}/{n}" + (f"（{v['hit'] / n:.0%}）" if n else ""))
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"summary": summary, "scores": scores, "rows": rows}, ensure_ascii=False, indent=1),
-                   encoding="utf-8")
     print(f"\n结果已写入 {out.relative_to(EVALS_DIR.parent)}（每句的评判理由在 rows.*.judge 里）")
 
 

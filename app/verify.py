@@ -8,6 +8,8 @@ v0.5 先在存盘的开发集回答上离线跑（evals/verify_offline.py），�
 import re
 from dataclasses import dataclass
 
+from app.version_status import needs_notice
+
 # ---------- 切句和引用 ----------
 
 _MARK = re.compile(r"\[(\d+)\]")
@@ -283,7 +285,9 @@ _ABSENT = re.compile(r"没有|没写|未写|未提|未给|无法确认|找不到
 
 _TIMELY = re.compile(
     r"归档|旧版|旧的|过期|失效|早期|以前的|当时|最新通知|archived|outdated|out of date|older|old version|previous|"
-    r"no longer|archivé|ancien|obsolète|périmé|plus à jour|n'est plus", re.I)
+    r"no longer|archivé|ancien|obsolète|périmé|plus à jour|n'est plus|"
+    r"(?:20\d\d\s*[-/–]\s*\d{2,4}|上一|下一|这一|其他)\s*学年|学年(?:的)?(?:版本|规定|资料)|还没(?:发布|生效)|尚未(?:发布|生效)|"
+    r"academic year|année universitaire|not yet|pas encore", re.I)
 
 
 def _source_text(s: dict) -> str:
@@ -332,7 +336,7 @@ def check(answer: str, sources: list[dict]) -> list[Issue]:
             detail = (f"在 [{']['.join(map(str, elsewhere))}] 里有，引用标错了" if elsewhere
                       else f"所引 [{']['.join(map(str, cited))}] 里没有")
             issues.append(Issue("not_in_cited", sent.text, raw, detail))
-    if any(s.get("validity") == "archived" and int(s["n"]) in cited_all for s in sources) \
+    if any(needs_notice(s.get("validity", ""), s.get("version", "")) and int(s["n"]) in cited_all for s in sources) \
             and not _TIMELY.search(answer):
-        issues.append(Issue("archived_no_notice", "", "", "引用了 archived 资料，正文没有时效说明"))
+        issues.append(Issue("archived_no_notice", "", "", "引用了不是当前适用版本的资料（archived 或版本规则判为过时），正文没有时效说明"))
     return issues

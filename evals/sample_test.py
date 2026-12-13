@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass
 
 from app import llm
 from app.db import connect
-from evals.check import dev_used_docs, doc_sections, overlap_pairs, pool
+from evals.check import dev_used_docs, doc_sections, overlap_pairs, pool, same_edition
 from evals.common import EVALS_DIR, load, normalize
 
 SEED = 20261212
@@ -318,7 +318,8 @@ def _extend(quote: str, raw: str, doc_norm: dict[str, str]) -> str | None:
 def fix(paths: list) -> None:
     """自动修两类机械问题（不改题意）：
     - 片段在同一文档命中多个章节：在抽到的那一节里加长到唯一（人工题取第一个命中的章节）；
-    - 别的文档里也写着同一个片段：补进同一组。公开题补进来的非公开来源标 _extra，冻结时挪进 test-extra-evidence.json。"""
+    - 同一版次的副本（同族、同学年、同文件日期）里也写着同一个片段：补进同一组。公开题补进来的非公开来源标 _extra，
+      冻结时挪进 test-extra-evidence.json。别的学院、项目、学年里的同一句不自动补（evals/check.py 第 3 条）。"""
     with connect() as conn:
         docs = doc_sections(conn)
         sections = {s.section_id: s for s in load_sections(conn)}
@@ -348,7 +349,7 @@ def fix(paths: list) -> None:
                     listed = {e["doc_id"] for e in group}
                     q = normalize(ev["quote"])
                     for other, v in sorted(docs.items()):
-                        if other not in listed and any(q in t for t in v["sections"].values()):
+                        if other not in listed and same_edition(v, docs[d]) and any(q in t for t in v["sections"].values()):
                             extra = not it["private"] and v["access"] != "public"
                             group.append({"doc_id": other, "quote": ev["quote"]} | ({"_extra": True} if extra else {}))
                             listed.add(other)

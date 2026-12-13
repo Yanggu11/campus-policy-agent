@@ -94,7 +94,7 @@ def test_historical_as_of():
     m = fact_sheets()
     past = date(2025, 10, 1)
     assert st(m, "fs2", past).code not in ("other_year", "superseded", "expired")
-    assert st(m, "fs4", past).code == "not_yet"
+    assert st(m, "fs4", past).code == "unpublished"
     assert st(m, "fs1", past).code == "superseded"
 
 
@@ -135,7 +135,7 @@ def test_archived_without_newer_sibling():
 
 def test_explicit_dates():
     m = {"x": meta("x", eff_from=date(2027, 1, 1)), "y": meta("y", family="g", eff_to=date(2026, 6, 30))}
-    assert st(m, "x").code == "not_yet"
+    assert st(m, "x").code == "not_effective"
     assert st(m, "y").code == "expired"
 
 
@@ -259,3 +259,90 @@ def test_old_version_with_same_text_is_merged(fam_db):
     fam_db.commit()
     out = apply_versions(fam_db, [_hit(fam_db, "new"), _hit(fam_db, "old")], "q", TODAY, "m", include_private=False)
     assert [h.doc_id for h in out] == ["new", "old"]                     # 改了一个数字：留着
+
+
+# ---------- 12-13 Codex 审查的回归 ----------
+
+def test_published_next_year_version_is_upcoming_not_unpublished():
+    """第 1 条：2026-02 发布的 2026-27 版（cl-153 的情形）在 2026-03-01 已经发布，只是管下一学年。"""
+    m = fact_sheets()
+    march = date(2026, 3, 1)
+    s = st(m, "fs3", march)
+    assert s.code == "upcoming" and "已发布" in s.note and s.prefer == ["fs2"]
+    assert st(m, "fs4", march).code == "unpublished"           # 2026-09 才发布的：这才是没发布
+    assert st(m, "fs2", march).code == "current"
+    assert st(m, "fs3", march, q="2026-27 学年").code == "current"   # 问的就是下一学年：它就是适用版本
+
+
+def test_future_year_without_issue_date_is_not_unpublished():
+    m = {"a": meta("a", year="2025-26", validity="archived"), "b": meta("b", year="2026-27")}
+    assert st(m, "b", date(2026, 3, 1)).code == "upcoming"
+
+
+def test_prefer_never_points_to_unavailable_versions():
+    """第 1 条：prefer 候选统一排除 as_of 时还没发布、还没生效的版本。"""
+    m = {"old": meta("old", year="2025-26", validity="archived"),
+         "pub": meta("pub", year="2026-27", issued="2026-11"),
+         "eff": meta("eff", family="g", issued="2026-01", eff_from=date(2027, 1, 1)),
+         "cur": meta("cur", family="g", issued="2025-01")}
+    oct_ = date(2026, 10, 1)
+    s = st(m, "old", oct_)
+    assert "pub" not in s.prefer and s.code != "other_year"     # 2026-11 才发布：10 月时不能指向它
+    assert st(m, "old", date(2026, 12, 1)).prefer == ["pub"]
+    assert "eff" not in st(m, "cur").prefer                     # 写明 2027 年才生效：不能指向它
+    assert st(m, "old", oct_, q="2026-27 学年").prefer == []    # 问的学年只有还没发布的版本
+
+
+def test_unknown_status_does_not_fall_back_to_static_archived():
+    """第 2 条：版本规则开着、检索层判 unknown（cl-108 在 2021-10-15）时，生成、Verifier、评判都不再按
+    静态 archived 加过期提醒；规则关着时保留原行为。"""
+    from app.verify import check
+    from app.version_status import needs_notice, source_note
+    assert source_note("archived", "", "unknown") == "" and not needs_notice("archived", "unknown")
+    assert source_note("archived") .startswith("｜状态：archived") and needs_notice("archived")
+    assert needs_notice("active", "other_year") and needs_notice("unknown", "upcoming")
+    src = lambda v, code: [{"n": "1", "text": "Le port du masque est obligatoire.", "validity": v,
+                            "citation": "[cl-108 · x]", "version": code}]
+    kinds = lambda a, s: [i.kind for i in check(a, s)]
+    assert kinds("必须戴口罩 [1]。", src("archived", "unknown")) == []
+    assert kinds("必须戴口罩 [1]。", src("active", "other_year")) == ["archived_no_notice"]
+    assert kinds("按上一学年的规定，必须戴口罩 [1]。", src("active", "other_year")) == []
+    assert kinds("必须戴口罩 [1]。", src("archived", "")) == ["archived_no_notice"]
+
+
+def test_merge_keeps_old_hit_whose_later_chunk_differs(fam_db):
+    """第 3 条：同节合并的旧版结果第一块和新版相同、后面一块不同：整条留着。"""
+    fam_db.execute("UPDATE chunk SET text = '[Old › A] Same intro' WHERE chunk_id = 'old#root:0'")
+    fam_db.execute("UPDATE chunk SET text = '[New › A] Same intro' WHERE chunk_id = 'new#root:0'")
+    fam_db.execute("""INSERT INTO chunk (chunk_id, section_id, seq, text, lang, char_count, content_hash)
+                      SELECT 'old#root:1', section_id, 1, '[Old › A] Minor Course (2 ECTS)', lang, 30, 'h2'
+                      FROM chunk WHERE chunk_id = 'old#root:0'""")
+    fam_db.commit()
+    old = _hit(fam_db, "old")
+    old.chunk_ids = ["old#root:0", "old#root:1"]
+    out = apply_versions(fam_db, [_hit(fam_db, "new"), old], "q", TODAY, "m", include_private=False)
+    assert [h.doc_id for h in out] == ["new", "old"] and not out[0].also_in
+    fam_db.execute("UPDATE chunk SET text = '[Old › A] Same intro' WHERE chunk_id = 'old#root:1'")
+    fam_db.commit()
+    old.chunk_ids = ["old#root:0", "old#root:1"]
+    out = apply_versions(fam_db, [_hit(fam_db, "new"), old], "q", TODAY, "m", include_private=False)
+    assert [h.doc_id for h in out] == ["new"]                   # 每一块都和新版相同：才并掉
+
+
+def test_public_lookup_hides_basis_that_mentions_private_docs(fam_db):
+    """第 4 条：依据里提到看不到的文档时，公开实例不给这段依据（cl-090 的依据提到非公开的 cl-060）。"""
+    fam_db.execute("UPDATE document_version SET basis = '比 cl-999 晚一个版次' WHERE doc_id = 'new'")
+    fam_db.execute("UPDATE document_version SET basis = '官网旧版' WHERE doc_id = 'old'")
+    fam_db.commit()
+    pub = {v["doc_id"]: v["basis"] for v in lookup_versions(fam_db, "new", as_of=TODAY)["versions"]}
+    assert pub == {"old": "官网旧版", "new": None}
+    priv = {v["doc_id"]: v["basis"] for v in lookup_versions(fam_db, "new", as_of=TODAY, include_private=True)["versions"]}
+    assert priv["new"] == "比 cl-999 晚一个版次"
+
+
+def test_explicit_year_beats_supersedes_from_another_year():
+    """问 2025-26：2026-27 的二月版（被九月版取代）应指向 2025-26 版，而不是九月版（vd-03）。"""
+    m = fact_sheets()
+    s = st(m, "fs3", q="2025-26 学年")
+    assert s.code == "other_year" and s.prefer == ["fs2"]
+    assert st(m, "fs1", q="2025-26 学年").code == "superseded"      # 同一学年被更新的版次取代：仍按取代

@@ -13,8 +13,8 @@ from datetime import date
 import psycopg
 
 from app.retrieval.hits import Hit, fetch_hits
-
-OUTDATED = {"expired", "other_year", "older_edition", "superseded", "stale", "not_yet"}
+from app.version_status import DEFERRED, NOT_AVAILABLE, OUTDATED   # 状态码（三种时间怎么分）在那边定义
+from app.versions import public_text
 
 
 @dataclass
@@ -100,7 +100,8 @@ def _year_label(m: VMeta) -> str:
 
 @dataclass
 class VStatus:
-    code: str                 # current / parallel / other_year / older_edition / superseded / expired / not_yet / stale / unknown
+    code: str                 # current / parallel / upcoming / other_year / older_edition / superseded / expired /
+                              # unpublished / not_effective / stale / unknown
     note: str = ""            # 给模型看的说明，空 = 不加
     prefer: list[str] = field(default_factory=list)    # 应该补进来、排在前面的同族版本
     hard: bool = False        # 已确认的整份取代：更合适的版本在上下文里时，旧版可以拿掉
@@ -116,8 +117,15 @@ def _siblings(m: VMeta, meta: dict[str, VMeta]) -> list[VMeta]:
             and x.doc_id != m.translation_of and x.translation_of != m.doc_id]
 
 
-def _pick(cands: list[VMeta], lang: str) -> list[str]:
-    """候选里挑最新的版次（去掉被候选里别的版本取代的；都有文件日期时只留最新的），每个版次一份，同语言优先。"""
+def _available(x: VMeta, as_of: date) -> bool:
+    """as_of 那天已经发布、也没写着还没生效。只知道学年、不知道发布日期的，不当作没发布。"""
+    return not _after(x.issued_on, as_of) and not (x.effective_from and as_of < x.effective_from)
+
+
+def _pick(cands: list[VMeta], lang: str, as_of: date) -> list[str]:
+    """候选里挑最新的版次（先去掉 as_of 时还没发布、没生效的；去掉被候选里别的版本取代的；
+    都有文件日期时只留最新的），每个版次一份，同语言优先。"""
+    cands = [x for x in cands if _available(x, as_of)]
     ids = {x.doc_id for x in cands}
     cands = [x for x in cands if not any(n in ids for n, _ in x.superseded_by)]
     if cands and all(x.issued_on for x in cands):
@@ -146,56 +154,65 @@ def status_of(m: VMeta, meta: dict[str, VMeta], as_of: date, target: str | None 
     sibs = _siblings(m, meta)
 
     # 1. 写明的生效区间、文件日期
+    if _after(m.issued_on, as_of):
+        return VStatus("unpublished", f"｜版本：{m.issued_on} 发布的版本，{as_of} 时这份文件还没有发布")
     if m.effective_from and as_of < m.effective_from:
-        return VStatus("not_yet", f"｜版本：{m.effective_from} 起生效，{as_of} 时还没生效")
-    if _after(m.issued_on, as_of) or (m.academic_year and not explicit and m.academic_year > tgt
-                                      and not (today_ish and m.validity == "active")):
-        return VStatus("not_yet", f"｜版本：{_year_label(m)}，{as_of} 时这份文件还没有发布")
+        return VStatus("not_effective", f"｜版本：已发布，{m.effective_from} 起生效，{as_of} 时还没生效")
     if m.effective_to and as_of > m.effective_to:
         return VStatus("expired", f"｜状态：已过期（{m.effective_to} 失效）")
 
     # 2. 整份取代：新版在 as_of 时已经有了
-    newer = [(n, st) for n, st in m.superseded_by
-             if not _after(meta[n].issued_on, as_of) and not (meta[n].effective_from and as_of < meta[n].effective_from)]
-    if newer and not (explicit and m.academic_year == tgt and all(meta[n].academic_year != tgt for n, _ in newer)):
+    newer = [(n, st) for n, st in m.superseded_by if _available(meta[n], as_of)]
+    # 问题写明了学年、而取代它的新版都不是那一学年：按学年判断（指向问的那一学年的版本），不按取代判断。
+    # 12-13 版本专项测试 vd-03：问 2025-26 时，2026-27 的二月版被判"已被九月版取代"，补进来的是 2026-27 版
+    if newer and not (explicit and m.academic_year and all(meta[n].academic_year != tgt for n, _ in newer)):
         hard = any(st == "confirmed" for _, st in newer)
         labels = "、".join(f"{n}（{_year_label(meta[n]) or '新版'}）" for n, _ in newer)
         return VStatus("superseded", f"｜版本：已被 {labels} 取代" + ("" if hard else "（取代关系未经确认）"),
                        prefer=[n for n, _ in newer], hard=hard)
 
     # 3. 同一学年有更晚发布的版次（例：EC-Lille 双学位课程 2025-26 学年的 2025-06 版和 2026-07 版）
-    if m.academic_year and m.issued_on:
+    #    问题写明的是别的学年时跳过，交给第 4 步按学年指向问的那一学年
+    if m.academic_year and m.issued_on and not (explicit and m.academic_year != tgt):
         later = [x for x in sibs if x.academic_year == m.academic_year and x.issued_on and x.issued_on > m.issued_on
-                 and not _after(x.issued_on, as_of)]
+                 and _available(x, as_of)]
         if later:
             best = max(x.issued_on for x in later)
             return VStatus("older_edition", f"｜版本：{m.academic_year} 学年 {m.issued_on} 的版本；同一学年有更新的版本（{best}）",
-                           prefer=_pick([x for x in later if x.issued_on == best], m.lang))
+                           prefer=_pick([x for x in later if x.issued_on == best], m.lang, as_of))
 
     # 4. 按学年
     if m.academic_year:
-        same = [x for x in sibs if x.academic_year == tgt]
+        same = [x for x in sibs if x.academic_year == tgt and _available(x, as_of)]
         if explicit:
             if m.academic_year == tgt:
                 return VStatus("current", f"｜版本：{m.academic_year} 学年（问题问的就是这一学年）")
             return VStatus("other_year", f"｜版本：{m.academic_year} 学年，不是问题问的 {tgt} 学年"
-                           + ("" if same else f"；资料里没有 {tgt} 学年的版本"), prefer=_pick(same, m.lang))
+                           + ("" if same else f"；资料里没有 {as_of} 时已发布的 {tgt} 学年版本"), prefer=_pick(same, m.lang, as_of))
         if today_ish and m.validity == "active":
             par = [x for x in sibs if x.validity == "active" and x.academic_year and x.academic_year != m.academic_year
-                   and _validity_holds(x, as_of)]
+                   and _validity_holds(x, as_of) and _available(x, as_of)]
             if par:
                 years = "、".join(sorted({m.academic_year, *(x.academic_year for x in par)}))
                 return VStatus("parallel", f"｜版本：{m.academic_year} 学年（批次）。同一文件的 {years} 几个批次现在都有效，"
-                               "问题没写是哪一批：分别说明，并请用户确认自己属于哪一批", prefer=_pick(par, m.lang))
+                               "问题没写是哪一批：分别说明，并请用户确认自己属于哪一批", prefer=_pick(par, m.lang, as_of))
             return VStatus("current", f"｜版本：{m.academic_year} 学年（现行）")
         if m.academic_year == tgt:
             return VStatus("current", f"｜版本：{m.academic_year} 学年（按日期适用）")
+        if m.academic_year > tgt:
+            # 已发布（或发布日期不详）、管以后学年的文件：不是"还没发布"（12-13：2026-02 发布的 2026-27 版
+            # Fact Sheet 在 2026-03 被判成还没发布）
+            same = [x for x in sibs if x.academic_year == tgt and _available(x, as_of)]
+            when = f"{m.issued_on} 已发布" if m.issued_on else "发布日期不详"
+            return VStatus("upcoming", f"｜版本：{m.academic_year} 学年的版本（{when}），{as_of} 所在的 {tgt} 学年还没到它"
+                           + ("" if same else f"；资料里没有 {tgt} 学年的版本"), prefer=_pick(same, m.lang, as_of))
         if m.academic_year < tgt:
-            later = [x for x in sibs if x.academic_year and m.academic_year < x.academic_year <= tgt]
+            later = [x for x in sibs if x.academic_year and m.academic_year < x.academic_year <= tgt
+                     and _available(x, as_of)]
             if later:
                 best = max(x.academic_year for x in later)
                 return VStatus("other_year", f"｜版本：{m.academic_year} 学年旧版；同一文件有 {best} 学年的版本",
-                               prefer=_pick([x for x in later if x.academic_year == best], m.lang))
+                               prefer=_pick([x for x in later if x.academic_year == best], m.lang, as_of))
             if m.validity == "archived":
                 return VStatus("expired", f"｜状态：archived（{m.academic_year} 学年的旧版本，可能已过期）")
             if not today_ish:
@@ -204,11 +221,11 @@ def status_of(m: VMeta, meta: dict[str, VMeta], as_of: date, target: str | None 
 
     # 5. 没有学年：按文件日期比同族的新版次
     if m.issued_on:
-        later = [x for x in sibs if x.issued_on and x.issued_on > m.issued_on and not _after(x.issued_on, as_of)]
+        later = [x for x in sibs if x.issued_on and x.issued_on > m.issued_on and _available(x, as_of)]
         if later:
             best = max(x.issued_on for x in later)
             return VStatus("older_edition", f"｜版本：{m.issued_on} 的版本；同一文件有更新的版本（{best}）",
-                           prefer=_pick([x for x in later if x.issued_on == best], m.lang))
+                           prefer=_pick([x for x in later if x.issued_on == best], m.lang, as_of))
 
     # 6. 只剩核对日的 validity（as_of 早于核对的学年时不用：2026 年核对时已归档，不等于 2021 年也已归档）
     if m.validity == "archived" and today_ish:
@@ -275,7 +292,7 @@ def apply_versions(conn: psycopg.Connection, hits: list[Hit], q: str, as_of: dat
         out.append(h)
 
     # 过时版本和结果里新版的对应段落内容相同：并进新版那一条
-    out = _merge_same(conn, out, meta, as_of, tgt, model)
+    out = _merge_same(conn, out, meta, as_of, tgt)
 
     # 同族里过时的排到不过时的后面（保持其余相对顺序）
     fam = {h.doc_id: meta[h.doc_id].family_id for h in out if h.doc_id in meta}
@@ -283,15 +300,16 @@ def apply_versions(conn: psycopg.Connection, hits: list[Hit], q: str, as_of: dat
     for h in out:
         if h in ordered:
             continue
-        if h.version_code in OUTDATED:
+        if h.version_code in DEFERRED:
             for g in out:
                 if g not in ordered and g is not h and fam.get(g.doc_id) == fam.get(h.doc_id) \
-                        and g.version_code not in OUTDATED:
+                        and g.version_code not in DEFERRED:
                     ordered.append(g)
         ordered.append(h)
 
     # as_of 那天还没发布、还没生效的文件排到最后（不在同一族里也排）
-    ordered = [h for h in ordered if h.version_code != "not_yet"] + [h for h in ordered if h.version_code == "not_yet"]
+    ordered = [h for h in ordered if h.version_code not in NOT_AVAILABLE] + \
+              [h for h in ordered if h.version_code in NOT_AVAILABLE]
 
     # 已确认的整份取代：新版在上下文里、问题又没问旧版那一年，旧版拿掉
     docs_in = {h.doc_id for h in ordered}
@@ -312,30 +330,31 @@ def _body(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
-def _merge_same(conn, hits: list[Hit], meta: dict[str, VMeta], as_of: date, tgt: str | None,
-                model: str) -> list[Hit]:
-    by_chunk = {c: h for h in hits for c in h.chunk_ids}
+def _merge_same(conn, hits: list[Hit], meta: dict[str, VMeta], as_of: date, tgt: str | None) -> list[Hit]:
+    """过时版本的结果，每一块正文都能在结果里更合适版本（prefer）的块中逐字找到时，才并进去。
+    一条结果可能是同一节合并起来的几块：只比第一块会把后面内容不同的旧版整条删掉（12-13 Codex 审查第 3 条）。"""
+    texts = _chunk_texts(conn, [c for h in hits for c in h.chunk_ids])
     out = []
     for h in hits:
         st = status_of(meta[h.doc_id], meta, as_of, tgt) if h.doc_id in meta else None
-        keep = True
-        if st is not None and st.outdated:
-            for d in st.prefer:
-                cid = _nearest_chunk(conn, d, h.chunk_ids[0], model)
-                target = by_chunk.get(cid)
-                if target is not None and target is not h and _body(_chunk_text(conn, cid)) == _body(
-                        _chunk_text(conn, h.chunk_ids[0])):
-                    target.also_in.append(h.citation)
-                    keep = False
-                    break
-        if keep:
+        target = None
+        if st is not None and st.code in DEFERRED and st.prefer:
+            bodies = {_body(texts.get(c, "")): g for g in hits if g is not h and g.doc_id in st.prefer
+                      for c in g.chunk_ids}
+            mine = [_body(texts.get(c, "")) for c in h.chunk_ids]
+            if mine and all(b and b in bodies for b in mine):
+                target = bodies[mine[0]]
+        if target is not None:
+            target.also_in.append(h.citation)
+        else:
             out.append(h)
     return out
 
 
-def _chunk_text(conn, chunk_id: str) -> str:
-    row = conn.execute("SELECT text FROM chunk WHERE chunk_id = %s", (chunk_id,)).fetchone()
-    return row[0] if row else ""
+def _chunk_texts(conn, chunk_ids: list[str]) -> dict[str, str]:
+    if not chunk_ids:
+        return {}
+    return dict(conn.execute("SELECT chunk_id, text FROM chunk WHERE chunk_id = ANY(%s)", (chunk_ids,)).fetchall())
 
 
 # ---------- 只读工具的基础函数 ----------
@@ -355,6 +374,8 @@ def lookup_versions(conn: psycopg.Connection, doc_id: str | None = None, family_
                      key=lambda m: (m.academic_year or "", m.issued_on or "", m.doc_id))
     if not members:
         return {"found": False}
+    # 公开实例：依据、族名提到看不到的文档时不给（和导出公开版本信息用同一条规则）
+    show = (lambda t: t) if include_private else (lambda t: public_text(t, set(meta)) or None)
     versions, prefer = [], []
     for m in members:
         st = status_of(m, meta, as_of, academic_year)
@@ -366,13 +387,13 @@ def lookup_versions(conn: psycopg.Connection, doc_id: str | None = None, family_
             "effective_from": m.effective_from.isoformat() if m.effective_from else None,
             "effective_to": m.effective_to.isoformat() if m.effective_to else None,
             "validity": m.validity, "checked_at": m.checked_at.isoformat() if m.checked_at else None,
-            "version_status": m.version_status, "confidence": m.confidence, "basis": m.basis,
+            "version_status": m.version_status, "confidence": m.confidence, "basis": show(m.basis),
             "translation_of": m.translation_of,
             "supersedes": [{"doc_id": d, "status": s} for d, s in m.supersedes],
             "superseded_by": [{"doc_id": d, "status": s} for d, s in m.superseded_by],
             "status": st.code, "note": st.note.lstrip("｜"),
         })
     parallel = any(v["status"] == "parallel" for v in versions)
-    return {"found": True, "family_id": family_id, "family_title": members[0].family_title,
+    return {"found": True, "family_id": family_id, "family_title": show(members[0].family_title) or family_id,
             "as_of": as_of.isoformat(), "academic_year": academic_year or academic_year_of(as_of),
             "versions": versions, "applicable": prefer, "needs_clarification": parallel and academic_year is None}

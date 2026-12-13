@@ -18,6 +18,7 @@ from app.llm import LLMError, LLMFormatError, chat_json, collect
 from app.retrieval.diversify import MAX_SECTION_CHARS
 from app.retrieval.hits import Hit
 from app.verify import Issue, check
+from app.version_status import needs_notice, source_note
 
 # 一条结果最长多少字：长度在检索去重时就控制好了（按得分挑块），这里只是保险，正常不会再截
 MAX_SOURCE_CHARS = MAX_SECTION_CHARS
@@ -82,29 +83,21 @@ def question_lang(q: str) -> str:
     return detect_lang(q, "fr+en")
 
 
-# 生成和评判（evals/run_answer.py）用同一句标记：评判看不到它时，"该资料已归档"会被误判成不支持
-ARCHIVED_NOTE = "｜状态：archived（旧版本，可能已过期）"
+# 生成和评判（evals/run_answer.py）用同一句标记：评判看不到它时，"该资料已归档"会被误判成不支持。
+# 出处后面的状态说明、要不要时效提醒，统一在 app/version_status.py
 
 
 # 版本规则开启时，资料最前面加这一段（docs/version-chain.md 第 8 节）
 VERSION_GUIDE = ("（出处后面的「版本」说明是系统按日期和问题里的学年判断的：优先用适用的版本回答；"
-                 "用到标了「不是问题问的学年」「已被取代」「有更新的版本」「还没生效」的资料时，说明它是哪一版；"
+                 "用到标了「不是问题问的学年」「已被取代」「有更新的版本」「还没生效」「还没发布」「还没到它」的资料时，说明它是哪一版；"
                  "标了几个批次都有效的，分别说明并请用户确认属于哪一批。）")
-
-
-def source_note(validity: str, version_note: str = "") -> str:
-    """出处后面的状态说明。版本规则开启时用它的说明；没开时只标 archived：
-    标出 unknown 时，模型会把"状态未知"也说成"可能已过期"（实测"第二次考试"）。"""
-    if version_note:
-        return version_note
-    return ARCHIVED_NOTE if validity == "archived" else ""
 
 
 def build_context(hits: list[Hit]) -> str:
     blocks = [VERSION_GUIDE] if any(h.version_note for h in hits) else []
     for i, h in enumerate(hits, 1):
         text = h.text if len(h.text) <= MAX_SOURCE_CHARS else h.text[:MAX_SOURCE_CHARS] + "……"
-        blocks.append(f"[{i}] 出处：{h.citation}{source_note(h.validity, h.version_note)}\n{text}")
+        blocks.append(f"[{i}] 出处：{h.citation}{source_note(h.validity, h.version_note, h.version_code)}\n{text}")
     return "\n\n".join(blocks)
 
 
@@ -209,8 +202,8 @@ def generate(q: str, hits: list[Hit], sufficiency: bool = False,
         warnings.append(f"去掉了不存在的引用编号：{invalid}")
     if found and not order:
         warnings.append("回答没有标出处，可能不可靠")
-    if any(s["validity"] == "archived" for s in sources):
-        warnings.append("部分依据来自已归档的旧版本文档，可能已过期")
+    if any(needs_notice(s["validity"], s["version"]) for s in sources):
+        warnings.append("部分依据不是当前适用的版本（旧版、已归档或适用于其他学年），请留意时效")
     if not found and not text:
         text = NOT_FOUND[lang]
     return Answer(text, found, sources, warnings, raw=normalize_markers(raw), cited=order, sufficiency=suff,

@@ -28,8 +28,11 @@ def test_retrieval_scores():
 
 
 def test_check_flags_bad_items():
-    docs = {"cl-071": {"access": "public", "sections": {"cl-071#a": normalize("the amount is €105")}},
-            "cl-070": {"access": "public", "sections": {"cl-070#a": normalize("le montant est de 105 €, the amount is €105")}},
+    ed = {"family_id": "cvec", "academic_year": "2025-26", "issued_on": None}      # 同一版次的两份副本
+    docs = {"cl-071": ed | {"access": "public", "sections": {"cl-071#a": normalize("the amount is €105")}},
+            "cl-070": ed | {"access": "public", "sections": {"cl-070#a": normalize("le montant est de 105 €, the amount is €105")}},
+            "cl-072": {"access": "public", "family_id": "other", "academic_year": "2025-26", "issued_on": None,
+                       "sections": {"cl-072#a": normalize("the amount is €105")}},              # 别的文件写着同一句
             "cl-112": {"access": "private", "sections": {"cl-112#a": "x"}},
             "cl-030": {"access": "public", "sections": {"cl-030#a": "stage 36 semaines", "cl-030#b": "stage 22 semaines"}}}
     base = {"split": "dev", "type": "fact", "lang": "zh", "question": "q", "answerable": True,
@@ -49,6 +52,7 @@ def test_check_flags_bad_items():
     assert any("x3" in e and "不一致" in e for e in errs)
     assert any("x4" in e and "2 个章节" in e for e in errs)
     assert any("x5" in e and "漏列" in e and "cl-070" in e for e in errs)
+    assert not any("cl-072" in e for e in errs)          # 原文相同、但不是同一版次：不强制列
     assert not any(e.startswith("x6") for e in errs)
 
 

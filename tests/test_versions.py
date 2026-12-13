@@ -289,7 +289,7 @@ def test_export_public_drops_private_links_and_ids(tmp_path):
         VersionRow("cl-900", "f", "F", translation_of="cl-001", validity="active")])
     m, v = export_public(tmp_path, tmp_path / "out")
     text = m.read_text(encoding="utf-8") + v.read_text(encoding="utf-8")
-    assert "cl-900" not in text and "内部备注" not in text and "非公开文件" in text
+    assert "cl-900" not in text and "内部备注" not in text and "非公开文件" not in text   # 提到非公开文件的依据整段不导出
     rows = load_versions(v)
     assert [r.doc_id for r in rows] == ["cl-001"] and rows[0].translation_of == "" and rows[0].supersedes == []
 

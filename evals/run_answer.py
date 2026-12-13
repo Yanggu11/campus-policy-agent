@@ -68,7 +68,7 @@ def judge_prompt(question: str, answer: str, sources: list[dict], points: list[s
     def block(s: dict) -> str:
         text = s["text"] if len(s["text"]) <= MAX_SOURCE_CHARS else s["text"][:MAX_SOURCE_CHARS] + "……"
         note = s.get("version_note")
-        status = source_note(s.get("validity", ""), f"｜{note}" if note else "")
+        status = source_note(s.get("validity", ""), f"｜{note}" if note else "", s.get("version", ""))
         return f"[{s['n']}] 出处：{s.get('citation', s['doc_id'])}{status}\n{text}"
     src = "\n\n".join(block(s) for s in sources) or "（回答没有引用任何原文）"
     pts = "\n".join(f"- {p}" for p in points) or "（无）"
@@ -237,7 +237,7 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
                               "verify": a.verify,
                               # 模型看到但没引用的资料：评判"无依据断言"要用
                               "uncited_context": [{k: c.get(k) for k in ("citation", "doc_id", "validity",
-                                                                         "version_note", "text")}
+                                                                         "version", "version_note", "text")}
                                                   for c in a.context if c["n"] not in a.cited],
                               "llm_calls": llm.call_count() - c0,
                               "usage_rewrite": rw_calls,

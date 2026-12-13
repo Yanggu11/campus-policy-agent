@@ -507,15 +507,24 @@ PUBLIC_MANIFEST_COLS = ["doc_id", "title", "url", "archive_url", "archived_at", 
                         "publisher", "version", "status", "local_path", "sha256", "downloaded_at"]
 
 
+_DOC_ID = re.compile(r"\bcl-\d{3}\b")
+
+
+def public_text(text: str | None, visible: set[str]) -> str:
+    """给公开实例看的依据、族名：提到看不到的文档（非公开文件）时整段不给。
+    只把编号换成"非公开文件"仍会泄露"有一份内部文件"（12-13 Codex 审查第 4 条），和 lookup_versions
+    "看不到的文档和不存在的文档返回一样"的原则冲突。"""
+    text = text or ""
+    return "" if any(d not in visible for d in _DOC_ID.findall(text)) else text
+
+
 def export_public(docs_dir: Path, out_dir: Path) -> tuple[Path, Path]:
     """公开评测复现用：只导出公开文档的清单和版本信息。
-    指向非公开文档的翻译、取代关系去掉；依据里出现的非公开文档编号换成"非公开文件"；manifest 的备注不导出。"""
+    指向非公开文档的翻译、取代关系去掉；依据、族名提到非公开文档的整段不导出（public_text）；manifest 的备注不导出。"""
     with (docs_dir / "manifest.csv").open(encoding="utf-8", newline="") as f:
         man = list(csv.DictReader(f))
     public = {r["doc_id"] for r in man if r["status"] == "done"}
     hidden = {r["doc_id"] for r in man} - public
-    pat = re.compile(r"\bcl-\d{3}\b")
-    redact = lambda t: pat.sub(lambda m: m.group(0) if m.group(0) in public else "非公开文件", t or "")
     out_dir.mkdir(parents=True, exist_ok=True)
     m_path, v_path = out_dir / "public-manifest.csv", out_dir / "public-versions.csv"
     with m_path.open("w", encoding="utf-8", newline="") as f:
@@ -531,8 +540,8 @@ def export_public(docs_dir: Path, out_dir: Path) -> tuple[Path, Path]:
             continue
         r.translation_of = r.translation_of if r.translation_of in public else ""
         r.supersedes = [x for x in r.supersedes if x in public]
-        r.basis = redact(r.basis)
-        r.family_title = redact(r.family_title)
+        r.basis = public_text(r.basis, public)
+        r.family_title = public_text(r.family_title, public) or r.family_id
         rows.append(r)
     save_versions(v_path, rows)
     return m_path, v_path

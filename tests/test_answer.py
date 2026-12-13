@@ -56,7 +56,7 @@ def test_warnings_for_no_citation_invalid_number_and_archived(monkeypatch):
     assert "回答没有标出处，可能不可靠" in ans.generate("q", HITS).warnings
     monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": "旧规定 [3] [7]"}))
     w = ans.generate("q", HITS).warnings
-    assert any("[7]" in x for x in w) and any("过期" in x for x in w)
+    assert any("[7]" in x for x in w) and any("时效" in x for x in w)
 
 
 def test_not_found_uses_question_language(monkeypatch):

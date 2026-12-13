@@ -108,8 +108,10 @@ def test_public_item_may_use_private_doc_only_via_extra_evidence():
 
 
 def test_missing_private_source_reported_only_in_private_mode():
-    docs = DOCS | {"cl-060": {"access": "private", "translation_of": None,
-                              "sections": {"cl-060#a": normalize("the amount is €105 for all")}}}
+    same = {"family_id": "f", "academic_year": None, "issued_on": None}
+    docs = DOCS | {"cl-071": DOCS["cl-071"] | same,
+                   "cl-060": same | {"access": "private", "translation_of": None,
+                                     "sections": {"cl-060#a": normalize("the amount is €105 for all")}}}
     it = BASE | {"id": "p3", "split": "dev", "evidence": [[ev("cl-071", "the amount is €105")]]}
     assert check([it], "dev", docs) == []
     errs = check([it], "dev", docs, private=True)
@@ -214,3 +216,38 @@ def test_groups_split_exact_and_private():
     assert g["公开题"]["n"] == 2 and g["非公开题"]["n"] == 1
     assert "exact（1）" in group_table([{"label": "A", "groups": g}])
     assert "非公开题" not in summarize_groups([row([], False, 1.0)])          # 空组不列
+
+
+def test_same_text_in_other_programme_or_edition_is_not_forced():
+    """12-13 Codex 审查第 5 条：原文相同不等于等价证据。双学位题不能因为交换手册里有同一行课程表就强制列进去；
+    同族的旧版次也不强制；只有同一版次的副本才强制。"""
+    line = normalize("Minor Course (2 ECTS, choose 1 course out of 3)")
+    docs = {"dd": {"access": "public", "translation_of": None, "family_id": "enscl-dd", "academic_year": "2025-26",
+                   "issued_on": "2025-04", "sections": {"dd#a": line}},
+            "ex": {"access": "public", "translation_of": None, "family_id": "enscl-exchange", "academic_year": "2025-26",
+                   "issued_on": "2025-04", "sections": {"ex#a": line}},
+            "dd-old": {"access": "public", "translation_of": None, "family_id": "enscl-dd", "academic_year": "2024-25",
+                       "issued_on": "2024-04", "sections": {"dd-old#a": line}},
+            "dd-copy": {"access": "public", "translation_of": None, "family_id": "enscl-dd", "academic_year": "2025-26",
+                        "issued_on": "2025-04", "sections": {"dd-copy#a": line}}}
+    it = BASE | {"id": "v1", "split": "dev", "evidence": [[ev("dd", "Minor Course (2 ECTS, choose 1 course out of 3)")]]}
+    errs = check([it], "dev", docs)
+    assert len(errs) == 1 and "dd-copy" in errs[0] and "ex" not in errs[0].replace("dd-copy", "")
+
+
+def test_non_version_item_must_not_list_outdated_edition():
+    """非版本题的证据只列 as_of 时适用的版本；版本题不查。"""
+    from datetime import date
+    from app.retrieval.versioning import VMeta
+    from evals.check import check_applicable
+    mk = lambda d, y, v: VMeta(d, "fs", "F", "en", "public", y, None, None, None, v, "confirmed", "high",
+                               date(2026, 12, 11), "", None)
+    meta = {"old": mk("old", "2025-26", "archived"), "new": mk("new", "2026-27", "active")}
+    it = BASE | {"id": "a1", "split": "dev", "as_of": None,
+                 "evidence": [[ev("new", "x"), ev("old", "x")]]}
+    errs = check_applicable(it, meta)
+    assert len(errs) == 1 and "old" in errs[0] and "other_year" in errs[0]
+    assert check_applicable(it | {"type": "version"}, meta) == []
+    asked = it | {"question": "2025-26 学年的规定", "evidence": [[ev("old", "x")]]}
+    assert check_applicable(asked, meta) == []                                  # 问的就是那一学年：旧版就是适用版本
+    assert "new" in check_applicable(asked | {"evidence": [[ev("new", "x")]]}, meta)[0]

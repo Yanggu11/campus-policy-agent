@@ -1,6 +1,7 @@
 # Agent 工作流设计（T05，LangGraph）
 
-> 2026-12-13 · 状态：**设计稿，待本人确认**。只写设计，不装依赖、不跑付费实验。
+> 2026-12-13 · 状态：**方向已通过（Codex 审查、本人确认）**。S1 已完成（第 10 节）；S2 起未开工，不装依赖、不跑付费实验。
+> 已定（12-13）：补查最多 2 轮，8 秒只决定是否进入第 2 轮；每题最多 5 次模型调用，格式重试计入；关版本规则时版本工具只由模型主动请求（第 6 节）；决策编号 重排 009、本设计 010，实验 E25；S5 实施前重新估算费用、再确认。
 > 相关：[Verifier 设计](verifier-design.md)、[决策 006](decisions/006-verifier.md)、[版本链](version-chain.md) 第 8–10 节、[决策 008](decisions/008-llm-cost.md)、[评测设计](eval-design.md)
 
 ## 0. 结论
@@ -110,7 +111,7 @@ flowchart TD
 | 用哪个工具、带什么参数 | 模型提出（`need`） | 同上。和充分性在同一次调用里给出，不多花一次调用 |
 | 参数是否合法、编号是否在上下文里、有没有重复调用 | 代码 | 防止调不存在的文档，或越过访问级别 |
 | 还剩几轮、几次调用、多少时间 | 代码 | 成本和延迟是硬约束，不交给模型 |
-| 问题写明学年、上下文里有版本状态时，补一次 `lookup_versions` | 代码（模型没提时兜底） | 查一次数据库只要几毫秒，信号明确，不该依赖模型想起来 |
+| 问题写明学年、上下文里有版本状态时，补一次 `lookup_versions` | `VERSION_RULES` 开着时由代码兜底（模型没提也查）；关着时只由模型主动请求（第 6 节） | 查一次数据库只要几毫秒，信号明确；关规则时不兜底，避免把版本规则的作用算到 Agent 头上 |
 | 出处、引用编号、版本说明的文字 | 代码 | 沿用现有做法：出处由代码生成，模型只写编号 |
 | 最后是拒答、部分作答，还是完整作答 | 模型给档位，代码按档位组装 | 沿用 V1 的处理 |
 
@@ -149,7 +150,7 @@ flowchart TD
 | 工具轮数 | 2 | 补检索 1 轮 | 直接进入 check |
 | 每轮工具数 | 2（多余的 `need` 忽略） | 1 | 只执行前 2 个合法请求 |
 | 生成调用（不含改写、V3） | 3：第一次 + 每轮补查后 1 次 | 2 | 不再补查 |
-| 每题模型调用总数 | 5：改写 1 + 生成 3 + V3 重写 1；格式重试另计 | 最多 4（开发集平均 2.37） | 硬上限，进 finish |
+| 每题模型调用总数 | 5，**格式重试计入**（改写 1 + 生成、补查后再生成、V3 重写及它们的格式重试共 4） | 不设上限：最坏 7 次（每次生成都格式重试）；开发集平均 2.37，实测最多 4 | 硬上限：预算不够一次生成时不再补查、不做 V3 重写，带着当前回答进 finish，`stop_reason=budget`。只对 G2 生效；B0、G1 照旧不设上限，保证 G1 和 B0 逐题一致 |
 | 上下文条数 | 10（`MAX_RETRY_CONTEXT`） | 10 | merge 时按"保留已引用的 → 新资料 → 其余"截断 |
 | 时间 | 进入第 2 轮前已超过 8 秒就不再补查；单次调用沿用现有超时 | 无 | 带着当前回答结束，`trace` 里写明停止原因 |
 
@@ -194,7 +195,8 @@ class QAState(TypedDict):
   - 补查率、平均轮数、各工具调用次数。
   - 有效工具调用率：带来的新出处最终被回答引用。
   - **无效补查**：补查后档位没变，而且新资料一条都没被引用。`e21/g1` 里档位没变的有 16/20，按这个口径算的确切数字在 S5 里和 B0 一起重算。这是主要目标。
-  - **工具选择对不对**：用已有标注当参照。应拒答题应该 `stop`，不该 `search_more`；insufficient 题补查一次以内就该停；版本题和 `version-dev` 的 10 个用例，应该用到 `lookup_versions`，并引用适用版本。
+  - **工具选择对不对**：用已有标注当参照。应拒答题应该 `stop`，不该 `search_more`；insufficient 题补查一次以内就该停；版本题和 `version-dev` 的用例，应该用到 `lookup_versions`，并引用适用版本。
+  - **版本专项单列**：现有 `evals/version_dev.py` 只查状态和排序，不生成回答，量不了"引用了适用版本"。S5 另对 `version-dev` 用例（全量 10 个）让 B0、G2 各实际生成一次，代码核对引用的出处是不是适用版本，不需要评判；费用和 60 题对照分开估算。
 - 成本：平均调用数、平均 token、每题费用。
 - 延迟：端到端 P50 / P95，现场调改写，不用生成缓存（缓存命中时延迟没有意义）。
 
@@ -203,7 +205,7 @@ class QAState(TypedDict):
 2. 引用正确率不低于 B0 减 0.01，无依据断言率不高于 B0 加 0.01，漏拒率不升。
 3. 至少一项 Agent 价值成立：
    - (a) 无效补查减少一半以上，且 P95 不高于 B0；
-   - (b) 5 道版本题加 `version-dev` 用例里，引用了适用版本的题数比 B0 多 2 个以上。
+   - (b) 版本专项（5 道版本题 + `version-dev` 用例的实际生成）里，引用了适用版本的题数比 B0 多 2 个以上。
 4. 平均调用数不高于 B0 加 0.3；P95 ≤ 15 秒，或者不高于 B0。
 
 全部满足就采用 G2 作默认。满足 1、2、4 但 3 不成立：G1 照样采用（因为有工程收益），G2 不默认开，如实写"工具选择在开发集上没有带来可测的收益"。1 或 2 不满足：先看是哪几题，不为了过线调提示；改一次以后仍不满足，就放弃 G2。
@@ -221,13 +223,77 @@ class QAState(TypedDict):
 
 | 步 | 内容 | 验收 | 费用 |
 |---|---|---|---|
-| S1 共用入口 | 新增 `app/agent/run.py`：`answer_question(deps, q, as_of, opts) -> Answer`，`/ask` 和 `evals/run_answer.py` 都改用它，删掉两边重复的"检索 + more + answer_verified" | 全量测试通过；15 题快速集断网回放，逐题分数和存盘一致；`/ask` 返回字段不变 | 0 元 |
+| S1 共用入口 ✅ | 新增 `app/agent/run.py`：`answer_question(conn, index, emb, model, q, opts, rw=None) -> AskResult`（回答、改写、首轮命中、检索方式、计时），`/ask` 和 `evals/run_answer.py` 都改用它 | 见下方"S1 验证" | 0 元 |
 | S2 基线图 G1 | 装 `langgraph`（纯 Python，体积小，装之前先问）。`app/agent/graph.py` 按第 3 节建图，route 等于 `should_retry`；`opts.engine = "legacy" | "graph"` | mock 模型的单测覆盖 full / partial / none / 补查后变差 / 格式失败 / V3 各一条；快速集缓存回放 G1 和 legacy 逐题一致，缓存命中 100%（命中就说明请求逐字相同）；图本身的额外耗时 P95 < 50 毫秒 | 0 元 |
 | S3 工具 | `read_section`（按 `section_id` 取整节，访问级别过滤）；把 `lookup_versions`、`retrieve_more` 包成工具；参数校验 | 每个工具：正常、参数不合法、公开实例看不到非公开文档各一条测试；`version-dev` 公开 7 例、全量 10 例仍全部通过 | 0 元 |
 | S4 工具选择 G2 | 提示加 `need`；route、预算、停止条件；`trace` | mock 单测覆盖第 11 节三个例子、预算用完、工具报错、重复请求、`need` 不合法时退回；快速集用千问迭代，最多 5 次 | ≤ 0.3 元 |
-| S5 开发集对照 | B0、G2，DeepSeek，60 题全量；判定按第 9 节 | 结果写进决策 009 和实验记录（编号先和 Codex 核对，009 现在预留给重排） | 约 2 元，先问 |
+| S5 开发集对照 | ① 60 题回答对照：B0、G2，DeepSeek，全量索引；② 版本专项：`version-dev` 用例 B0、G2 各生成一次，代码核对引用；判定按第 9 节 | 结果写进决策 010 和实验记录 E25 | ① 约 2 元，② 另估；实施前按当时代码重新估算，确认后再跑 |
 | S6 接口与演示 | `/ask` 返回 `trace`；进度事件（SSE）交给 T07 的演示页 | 演示页能显示每一步；接口字段缺失时界面照常 | 0 元 |
 | S7 测试集 | 冻结后跑一次 | 按测试集方案报数 | 按估算，先问 |
+
+### S1 验证（12-13，0 元）
+
+只搬代码、不改行为。对照方法：旧入口是 f9bc110 的 `evals/run_answer.py` 和 `app/main.py`（从 git 读出来，在内存里加载，不动工作区），新入口是现在的代码。全程断网：`httpx.post` 换成确定性的模拟模型，按请求体哈希出回答，三档充分性、补检索、V3 重写都会走到。真实缓存只读一份拷贝。比较每题发出的全部请求体（哈希序列），以及去掉计时和用量后的整行结果。
+
+| 检索代码 | 范围 | 新旧入口不一致 | 生成缓存命中（新 / 旧） |
+|---|---|---|---|
+| f9bc110（翻译去重改动之前） | 开发集 60 题，全量索引 | 0 | 27 / 27：就是快速集 15 题的全部生成，其余题本来没有缓存 |
+| 当前工作区（含 Neon 的翻译去重） | 同上 | 0 | 23 / 23：快速集里 dev-001、dev-055 未命中，原因是首轮证据变了，与入口无关 |
+| 当前工作区，`/ask` | 5 个公开问题（含 as_of、补检索、不补检索） | 0 | —（`TestClient`，公开实例） |
+
+- 新入口在两种检索代码下都和旧入口逐题一致，所以 S1 本身没有改变行为。dev-001、dev-055 的缓存未命中来自 T06 的去重改动，两个入口一样。
+- 顺带发现：全量索引、千问改写下，去重改动让 60 题里 16 题的首轮前 6 条发生了变化（dev-001、009、012、017、018、027、032、034、037、040、042、044、053、054、055、v05）。只是列表变了，命中与否没有算。T06 的公开索引对照用的是旧改写，这个范围没有覆盖到，交给 Codex 判断要不要复核。
+- 没有发付费请求，没有覆盖历史结果，缓存文件的 md5 前后一致。全量测试 280 个通过（新增 `tests/test_agent_run.py` 3 个）。
+- 对照脚本放在仓库外的草稿目录（内存里加载旧版文件 + 模拟模型）。S2 做 G1 等价验证时，按同样的方法再比一次。
+
+### S2、S3 实现方案（未开工）
+
+**建议先做 S3，再做 S2**：工具不依赖 LangGraph，可以在装包之前完成，用现有流程先测。S2 等本人同意装包后再做。
+
+**依赖检查**（`uv pip compile` 只解析版本，没有安装）：
+- 当前锁定的依赖加上 `langgraph`，解析出 langgraph 1.3.3、langgraph-checkpoint 4.3.2、langgraph-prebuilt 1.1.3、langgraph-sdk 0.4.17、langchain-core 1.9.4、langsmith 0.16.12，以及 requests、tenacity、xxhash、zstandard、ormsgpack、jsonpatch 等约 20 个新包。
+- 现有包的版本**一个都不变**，包括 pydantic 2.14.4、fastapi 0.165.1、httpx 0.29.0、torch，Python 3.12 也满足。
+- 新增包都是纯 Python 或小的二进制轮子，预计几十 MB，装的时候实测。
+- 只加 `langgraph>=1.3,<2`，不装 `langgraph-checkpoint-postgres`：这一阶段不用持久化，会话记忆以后再说。
+- **LangSmith 必须保持关闭**：langchain-core 自带 langsmith，设了 `LANGSMITH_TRACING=true` 就会把每一步的状态（包括非公开原文）发到第三方，违反数据规则。`app/agent/graph.py` 导入时强制把 `LANGSMITH_TRACING` 设成 false，并加一条测试；`.env.example` 写明不要开。
+- 模型调用不换成 LangChain 的模型类：仍走 `app/llm.py`，这样白名单、缓存、预算、费用统计都照旧生效。
+
+**S3 工具**（`app/agent/tools.py`，纯函数，不是 LangChain Tool 对象：模型通过生成 JSON 里的 `need` 选工具，不用 function calling，所以不需要额外的调用）
+
+```python
+@dataclass
+class ToolResult:
+    hits: list[Hit]          # 新资料（已和上下文去重）；没有新资料时为空
+    note: str = ""           # 给模型看的附加说明（版本表等），不是出处
+    info: dict = ...         # 写进 trace：参数、耗时、新增几条、拒绝原因
+    error: str | None = None
+
+def search_more(ctx: ToolCtx, queries: list[str], limit: int) -> ToolResult       # 包 retrieve_more
+def read_section(ctx: ToolCtx, hit: Hit) -> ToolResult                           # 新增
+def versions_for(ctx: ToolCtx, hit: Hit, academic_year: str | None) -> ToolResult  # 包 lookup_versions
+def validate_need(need: list, context: list[Hit], used: set) -> tuple[list[Call], list[dict]]
+```
+
+- `ToolCtx` 装 conn、索引、向量模型、`include_private`、`versions`、`as_of`、原问题和改写，和 `AskOptions` 同源，三个工具共用。
+- `read_section`：取出处所在节（`chunk_ids` 对应的 `section_id`）的全部块，按 `seq` 排序。访问级别在 SQL 里按 `document_version.access` 过滤。用 `merge_sections` 合成一条，最长 `MAX_SECTION_CHARS`；如果出处已经包含整节，就返回空（算作"没有新资料"）。只读本节，不读上级章节。
+- `versions_for`：调 `lookup_versions(doc_id=hit.doc_id, as_of, academic_year, include_private)`，把版本表压成一段 `note`（各版本的学年、状态、适用版本）。如果适用版本的对应段落不在上下文里，就用现有的 `_nearest_chunk` 取出来，作为新出处，带版本说明。公开实例沿用 `lookup_versions` 的隔离规则。
+- `validate_need`：编号必须在上下文里；学年必须符合 `^\d{4}-\d{2}$` 并且是相邻两年；检索词不能为空、不超过 80 字、不重复；每轮最多 2 个，多余的丢弃并记下原因。
+- 工具内部报错时捕获，写进 `error`，不中断问答。
+
+**S2 基线图**（`app/agent/graph.py`；`AskOptions.engine = "legacy" | "graph"`，默认 legacy）
+- 节点和 `answer_verified` 的阶段一一对应：generate_1 → retrieve_more → generate_2 → check → rewrite → check_final → finish。每个节点直接调现有的 `generate`、`check`、`should_retry`、`_fix_note`、`_user_note`，不复制提示词。`verify` 的键和计时键保持不变。
+- `conn`、索引等不放进状态，通过 `config["configurable"]` 传。不接 checkpointer，所以状态里可以直接放 `Hit` 对象。图在第一次调用时编译一次，`recursion_limit` 设为 12。
+- 为了不让两份流程长期并存，G1 通过等价验证以后，`answer_verified` 改成调用图（保留函数名），legacy 分支只在对照实验里留一个版本。
+
+**测试设计**
+- S3（`tests/test_agent_tools.py`）
+  - 单元测试（模拟连接）：`validate_need` 的合法、越界编号、学年格式错、重复检索词、超过 2 个；工具报错时被捕获。
+  - 临时数据库（复用 `tests/test_versions.py` 的做法）：`read_section` 返回整节、已是整节时返回空、公开实例读不到非公开节；`versions_for` 在公开实例里查非公开文档和查不存在的文档结果一样，`note` 里不出现非公开文档。
+  - 回归：`evals/version_dev.py` 公开 7 例、全量 10 例仍全部通过。
+- S2（`tests/test_agent_graph.py`）
+  - 等价性：参数化的模拟模型序列覆盖 full、partial → 补查 → full、none → 补查 → 仍 none（保留第一次的回答）、补查没有新资料、生成报错、格式重试、V2 报警 → V3 重写，以及 V1 关、V23 关、`retry=none/key`。逐个比较 legacy 和 graph 的 `Answer`（去掉计时），并比较请求体序列。
+  - 其他：LangSmith 环境变量被强制关闭；图本身的额外耗时 P95 < 50 毫秒（模拟模型）。
+  - 离线对照：沿用 S1 的方法比 60 题的请求体，在 f9bc110 的检索代码下回放快速集，缓存 27/27 命中。
 
 **时间**（按总规划，12-17 至 1-4 不安排项目）：
 - S1 可以放在 12-14 至 12-16 做：0 元、不装依赖、不改行为，还能为 T07 定下接口。
@@ -251,7 +317,7 @@ class QAState(TypedDict):
 "In the 2025-26 academic year, how many research laboratories did Centrale Lille have?"（`version-dev` 的 vd-03，as_of = 2026-12-11，公开的 Fact Sheet 族）
 - prepare 识别出问题写明的学年 2025-26。
 - 检索命中现行的 2026-27 版。版本规则打开时，这条出处标 other_year，并补进 2025-26 学年最新版次的对应段落。
-- generate 判 partial：资料里有两个学年的数字，需要确认哪一版适用。`need` = `lookup_versions(source=该出处, academic_year="2025-26")`。规则关着时，代码在这里兜底：问题写明了学年，所以照样查一次。
+- generate 判 partial：资料里有两个学年的数字，需要确认哪一版适用。`need` = `lookup_versions(source=该出处, academic_year="2025-26")`。版本规则开着时，即使模型没提，代码也会因为问题写明了学年补查一次；规则关着时不兜底，只有模型给了这个请求才查（第 6 节）。
 - 工具返回：适用版本是 cl-152（Fact Sheet 2025-26 的 2025 年 9 月版，也就是那一学年最新的版次）。cl-151 是同一学年 2 月的旧版次，cl-153、cl-002 管的是 2026-27 学年。如果 cl-152 的对应段落已经在上下文里，就不再重复取。
 - 第二次 generate 判 full，回答引用 cl-152；如果现行版的数字不同，一并说明。
 - 共 3 次调用。B0 只有在版本规则打开时，才会把适用版本排到前面；它不会去查整族，也不会说明两个学年的差别。
@@ -270,7 +336,5 @@ class QAState(TypedDict):
 3. **样本少**：版本题 5 道、insufficient 5 道、应拒答 5 道，每类都在波动范围内。结论按题数写，不报小数点后两位。测试集里有 8 道版本题、9 道 insufficient，正式数字以测试集为准。
 4. **依赖**：`langgraph` 要新装（S2，先问）。不引入 LangChain 的其他组件，模型调用仍走 `app/llm.py`，这样缓存、预算、白名单、费用统计都照旧生效。
 5. **待本人确认**：
-   - (a) 两轮上限和 8 秒时间预算；
-   - (b) S1 是否放在 12-14 至 12-16 做；
-   - (c) S5 约 2 元的 DeepSeek 对照；
-   - (d) 决策编号：重排用 009，这份设计实现后用 010，还是反过来。
+   - 12-13 已定：(a) 两轮上限、8 秒；(b) S1 提前做，已完成；(d) 重排 009、本设计 010。
+   - 待定：S2 安装 `langgraph`；S5 的费用（实施前重新估算）。

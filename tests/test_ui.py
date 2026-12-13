@@ -23,3 +23,29 @@ def test_page_warns_when_private_docs_loaded():
     # 加载了非公开文档时页面要有醒目提示，防止截图、演示时泄露
     src = INDEX_HTML.read_text(encoding="utf-8")
     assert 'id="private-banner"' in src and "include_private" in src
+
+
+def test_page_supports_trilingual_ui_and_as_of_date():
+    src = INDEX_HTML.read_text(encoding="utf-8")
+    for lang_btn in ('data-lang="zh"', 'data-lang="en"', 'data-lang="fr"'):
+        assert lang_btn in src
+    assert 'id="as-of"' in src and 'params.set("as_of", asOf)' in src
+
+
+def test_page_renders_real_verify_trace_and_version_lookup():
+    src = INDEX_HTML.read_text(encoding="utf-8")
+    # 核查轨迹只依据后端返回的 verify 字段，不伪造流式步骤
+    for field in ("retrieval_retry", "retry_added", "sufficiency_after", "issues_first", "issues_left", "rewritten"):
+        assert field in src
+    # 支持从公开出处调用 /versions 查同族版本，并区分日期未知、历史版本与资料不足
+    assert '"/versions?"' in src
+    for st in ("current", "parallel", "superseded", "older_edition", "other_year", "unknown", "archived"):
+        assert f"{st}:" in src
+
+
+def test_page_handles_cancel_retry_and_safe_urls():
+    src = INDEX_HTML.read_text(encoding="utf-8")
+    assert "AbortController" in src
+    assert "retry-btn" in src
+    assert 'x.protocol === "http:" || x.protocol === "https:"' in src
+    assert 'rel = "noopener noreferrer"' in src

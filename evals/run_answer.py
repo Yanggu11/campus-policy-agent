@@ -34,13 +34,13 @@ import json
 import statistics
 import time
 
-from app.answer import MAX_SOURCE_CHARS, answer_verified, source_note
+from app.agent.run import AskOptions, answer_question
+from app.answer import MAX_SOURCE_CHARS, source_note
 from app.config import settings
 from app.db import connect
 from app.llm import LLMError, LLMFormatError, chat_json, collect, llm_summary, use_cache
 from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
-from app.retrieval.pipeline import retrieve, retrieve_more
 from app.retrieval.rewrite import Rewrite, llm_variants, rewrite
 from evals.common import (EVALS_DIR, has_evidence, item_as_of, item_matches, load, load_cache, refuse_kind,
                           results_dir, save_cache)
@@ -248,22 +248,12 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
                     rw = cached_rewrite(q, cache, False, private=q_private, fresh=live)
                 else:
                     rw = cached_rewrite(q, cache, False, private=q_private) if use_rewrite else Rewrite(q)
-            t0 = time.perf_counter()
-            as_of = item_as_of(it)
-            hits = retrieve(conn, idx, emb, settings.embedding_model, q, settings.answer_k, mode,
-                            use_rewrite, private, True, rw=rw, dedupe=dedupe, versions=versions, as_of=as_of).hits
-            t1 = time.perf_counter()
-
-            def more(queries, limit, q=q, rw=rw, hits=hits, as_of=as_of):
-                return retrieve_more(conn, idx, emb, settings.embedding_model, q, rw, queries, private, True,
-                                     exclude=hits, limit=limit, versions=versions, as_of=as_of)
-            with collect() as gen_calls:
-                a = answer_verified(q, hits, more,
-                                    v1=settings.verify_v1 if v1 is None else v1,
-                                    v23=settings.verify_v23 if v23 is None else v23,
-                                    retry=settings.verify_retry if retry is None else retry,
-                                    short_retry=settings.verify_short_retry if short_retry is None else short_retry)
-            t2 = time.perf_counter()
+            opts = AskOptions.from_settings(include_private=private, mode=mode, use_rewrite=use_rewrite,
+                                            dedupe=dedupe, versions=versions, as_of=item_as_of(it),
+                                            v1=v1, v23=v23, retry=retry, short_retry=short_retry)
+            with collect() as gen_calls:        # rw 已给定，检索和补检索不调模型：这里收到的都是生成
+                r = answer_question(conn, idx, emb, settings.embedding_model, q, opts, rw=rw)
+            a, hits = r.answer, r.hits
             rows[it["id"]] = {"question": q, "answer": a.text, "found": a.found, "warnings": a.warnings,
                               "error": a.error, "sources": a.sources,
                               "retrieved": [h.citation for h in hits], "as_of": it.get("as_of"),
@@ -277,9 +267,10 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
                                            + len(gen_calls),
                               "usage_rewrite": rw_calls, "usage_answer": gen_calls,
                               "latency": ({"rewrite": round(t_rw, 2)} if timing and use_rewrite else {})
-                                         | {"retrieve": round(t1 - t0, 2), "generate": round(t2 - t1, 2)}}
+                                         | {k: round(v, 2) for k, v in r.timing.items()}}
             tag = "（生成命中缓存）" if gen_calls and all(c.get("cached") for c in gen_calls) else ""
-            print(f"  生成 {it['id']}  found={a.found}  {t2 - tr:.1f}s  调用 {rows[it['id']]['llm_calls']} 次{tag}")
+            print(f"  生成 {it['id']}  found={a.found}  {time.perf_counter() - tr:.1f}s  "
+                  f"调用 {rows[it['id']]['llm_calls']} 次{tag}")
     if use_rewrite and common.REWRITE_PROFILE != common.LEGACY:
         save_cache(cache, private)
     return rows

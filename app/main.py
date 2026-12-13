@@ -3,7 +3,6 @@
 打开 http://localhost:8001/ 是问答网页；http://localhost:8001/docs 是接口文档，可以直接试每个接口。
 """
 import threading
-import time
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
@@ -12,13 +11,13 @@ import psycopg
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 
-from app.answer import answer_verified
+from app.agent.run import AskOptions, answer_question
 from app.config import settings
 from app.db import connect
 from app.llm import check_llm_config, has_key, llm_summary
 from app.retrieval.bm25 import BM25Index, build_index
 from app.retrieval.embed import get_embedder
-from app.retrieval.pipeline import Mode, retrieve, retrieve_more
+from app.retrieval.pipeline import Mode, retrieve
 from app.retrieval.tokenize import tokenize_query
 from app.retrieval.versioning import lookup_versions
 
@@ -133,21 +132,10 @@ def ask(q: str = Query(..., min_length=1, description="问题，中英法都可�
         k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6"),
         as_of: date | None = Query(None, description="按哪天判断版本状态（比如问去年的规定），默认今天")) -> dict:
     """检索 → 生成带引用的回答。回答里的 [n] 对应 sources 里同编号的出处。"""
-    k = k or settings.answer_k
-    t0 = time.perf_counter()
     with connect() as conn:
-        vectors = has_embeddings(conn)
-        res = retrieve(conn, get_index(), embedder, settings.embedding_model, q, k, "hybrid", True,
-                       settings.include_private, vectors, versions=settings.version_rules, as_of=as_of)
-        t1 = time.perf_counter()
-
-        def more(queries: list[str], limit: int):
-            return retrieve_more(conn, get_index(), embedder, settings.embedding_model, q, res.rewrite, queries,
-                                 settings.include_private, vectors, exclude=res.hits, limit=limit,
-                                 versions=settings.version_rules, as_of=as_of)
-        ans = answer_verified(q, res.hits, more, v1=settings.verify_v1, v23=settings.verify_v23,
-                              retry=settings.verify_retry, short_retry=settings.verify_short_retry)
-    t2 = time.perf_counter()
+        opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of)
+        r = answer_question(conn, get_index(), embedder, settings.embedding_model, q, opts)
+    ans = r.answer
     return {
         "query": q,
         "answer": ans.text,
@@ -156,8 +144,8 @@ def ask(q: str = Query(..., min_length=1, description="问题，中英法都可�
         "warnings": ans.warnings,
         "error": ans.error,
         "verify": ans.verify,                       # Verifier 走了哪些分支（充分性、补检索、规则检查、重写）
-        "rewrite": {"source": res.rewrite.source, "queries": res.rewrite.queries},
-        "timing_ms": {"retrieve": round((t1 - t0) * 1000), "generate": round((t2 - t1) * 1000)},
+        "rewrite": {"source": r.rewrite.source, "queries": r.rewrite.queries},
+        "timing_ms": {"retrieve": round(r.timing["retrieve"] * 1000), "generate": round(r.timing["generate"] * 1000)},
     }
 
 

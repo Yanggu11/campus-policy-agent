@@ -6,148 +6,1587 @@
 <title>Campus Policy Agent · 校园制度问答</title>
 <style>
   :root {
-    --bg: #f6f5f2; --panel: #ffffff; --ink: #1f2328; --muted: #6a6f76; --line: #e3e1dc;
-    --accent: #2f5bd3; --accent-soft: #e8eefc; --warn: #9a5b00; --warn-soft: #fdf3e1;
-    --bad: #b42318; --bad-soft: #fdecea; --ok: #1a7f37;
+    --bg: #f4f3ef;
+    --bg-subtle: #eceae3;
+    --panel: #ffffff;
+    --ink: #17202a;
+    --ink-soft: #3d4854;
+    --muted: #64707d;
+    --line: #e2dfd7;
+    --line-strong: #cfc9bc;
+    --brand: #1b365d;
+    --brand-soft: #eaf0f8;
+    --accent: #2554b0;
+    --accent-hover: #1d4491;
+    --accent-soft: #e9f0fd;
+    --ok: #157347;
+    --ok-soft: #e8f6ee;
+    --ok-line: #b7e1c8;
+    --info: #0b6b82;
+    --info-soft: #e6f4f7;
+    --info-line: #b2dce6;
+    --warn: #9a5700;
+    --warn-soft: #fef4e2;
+    --warn-line: #f3d299;
+    --bad: #b42318;
+    --bad-soft: #fdeceb;
+    --bad-line: #f5b9b4;
+    --neutral-soft: #f0f1f3;
+    --neutral-line: #d6dae0;
+    --shadow-sm: 0 1px 2px rgba(23, 32, 42, .05);
+    --shadow-md: 0 6px 22px rgba(23, 32, 42, .07);
+    --radius-lg: 14px;
+    --radius-md: 10px;
+    --radius-sm: 6px;
   }
+
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink);
-         font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }
-  main { max-width: 860px; margin: 0 auto; padding: 28px 20px 60px; }
-  header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  h1 { font-size: 22px; margin: 0; letter-spacing: .2px; }
-  h1 small { font-weight: 400; color: var(--muted); font-size: 14px; margin-left: 8px; }
-  #status { font-size: 12px; color: var(--muted); display: flex; gap: 10px; }
-  #status span::before { content: "●"; margin-right: 4px; color: var(--muted); }
-  #status span.ok::before { color: var(--ok); }
-  #status span.bad::before { color: var(--bad); }
-  .banner { margin-top: 14px; padding: 10px 14px; border-radius: 8px; font-size: 14px; }
-  .banner.private { background: var(--bad-soft); color: var(--bad); border: 1px solid #f3c1bb; }
-  .banner.warn { background: var(--warn-soft); color: var(--warn); }
-  form { margin-top: 20px; display: flex; gap: 8px; }
-  #q { flex: 1; padding: 12px 14px; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
-  #q:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
-  button { font: inherit; cursor: pointer; }
-  #go { padding: 0 22px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 600; }
-  #go:disabled { opacity: .55; cursor: default; }
-  .examples { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
-  .examples button { border: 1px solid var(--line); background: var(--panel); color: var(--muted);
-                     border-radius: 999px; padding: 3px 12px; font-size: 13px; }
-  .examples button:hover { color: var(--accent); border-color: var(--accent); }
-  .card { margin-top: 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
-  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 10px; }
-  #answer-text { white-space: pre-wrap; }
-  #answer-text.notfound { color: var(--muted); }
-  .tag-notfound { display: inline-block; margin-bottom: 8px; font-size: 12px; padding: 2px 10px; border-radius: 999px;
-                  background: var(--warn-soft); color: var(--warn); font-weight: 600; }
-  .cite { display: inline-block; min-width: 1.6em; margin: 0 1px; padding: 0 4px; font-size: 12px; line-height: 1.5;
-          vertical-align: 2px; border: 0; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-  .cite:hover { background: var(--accent); color: #fff; }
-  .note { margin-top: 10px; font-size: 13px; padding: 6px 10px; border-radius: 6px; }
-  .note.warn { background: var(--warn-soft); color: var(--warn); }
-  .note.error { background: var(--bad-soft); color: var(--bad); }
-  .meta { margin-top: 12px; font-size: 12px; color: var(--muted); }
-  .src { border-top: 1px solid var(--line); padding: 12px 0; scroll-margin-top: 16px; }
-  .src:first-of-type { border-top: 0; padding-top: 0; }
-  .src.flash { animation: flash 1.6s ease-out; }
-  @keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
-  .src-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-  .src-n { font-weight: 700; color: var(--accent); }
-  .src-cite { font-weight: 600; }
-  .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--bg); color: var(--muted); }
-  .badge.archived { background: var(--warn-soft); color: var(--warn); }
-  .badge.private { background: var(--bad-soft); color: var(--bad); }
-  .src-text { margin-top: 6px; font-size: 14px; color: #3b4048; white-space: pre-wrap; }
-  .src-actions { margin-top: 4px; font-size: 13px; display: flex; gap: 14px; }
-  .src-actions a, .src-actions button { color: var(--accent); background: none; border: 0; padding: 0; text-decoration: none; }
-  .also { font-size: 12px; color: var(--muted); margin-top: 4px; }
-  details { margin-top: 12px; font-size: 13px; color: var(--muted); }
-  details li { word-break: break-word; }
-  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent);
-             border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; margin-right: 8px; }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  a { color: var(--accent); }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
   [hidden] { display: none !important; }
-  footer { margin-top: 32px; font-size: 12px; color: var(--muted); }
+
+  /* Top navigation bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: rgba(255, 255, 255, .92);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+  }
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: var(--brand);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 13px;
+    letter-spacing: .5px;
+    flex: none;
+  }
+  .brand-text { min-width: 0; }
+  .brand-title {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.25;
+    margin: 0;
+    color: var(--brand);
+    letter-spacing: -.1px;
+  }
+  .brand-sub {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .top-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  #status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--neutral-soft);
+    color: var(--ink-soft);
+    border: 1px solid var(--line);
+    line-height: 1.3;
+  }
+  .status-pill::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex: none;
+  }
+  .status-pill.ok::before { background: var(--ok); }
+  .status-pill.bad { background: var(--bad-soft); color: var(--bad); border-color: var(--bad-line); }
+  .status-pill.bad::before { background: var(--bad); }
+  .status-pill.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+  .status-pill.warn::before { background: var(--warn); }
+
+  .lang-switch {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--line);
+  }
+  .lang-btn {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 9px;
+    border-radius: 6px;
+    transition: background .15s, color .15s;
+  }
+  .lang-btn[aria-pressed="true"] {
+    background: var(--panel);
+    color: var(--brand);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* Main container */
+  main {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 24px 20px 72px;
+  }
+
+  /* Safety & system banners */
+  .banner {
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border-radius: var(--radius-md);
+    font-size: 14px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    line-height: 1.5;
+  }
+  .banner.private {
+    background: var(--bad-soft);
+    color: var(--bad);
+    border: 1px solid var(--bad-line);
+    font-weight: 600;
+  }
+  .banner.warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+    border: 1px solid var(--warn-line);
+  }
+
+  /* Search / Ask hero panel */
+  .hero-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    padding: 22px 24px 20px;
+    box-shadow: var(--shadow-md);
+  }
+  .hero-lead {
+    margin: 0 0 14px;
+    font-size: 14px;
+    color: var(--ink-soft);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .hero-badges {
+    display: inline-flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .micro-tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--brand-soft);
+    color: var(--brand);
+  }
+
+  #ask-form {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+  }
+  .input-wrap {
+    flex: 1;
+    position: relative;
+    display: flex;
+  }
+  #q {
+    width: 100%;
+    padding: 13px 40px 13px 15px;
+    font-size: 16px;
+    border: 1.5px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    background: #fcfcfb;
+    transition: border-color .15s, background .15s, box-shadow .15s;
+  }
+  #q:focus {
+    outline: none;
+    background: #fff;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .clear-btn {
+    position: absolute;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    font-size: 16px;
+    display: grid;
+    place-items: center;
+  }
+  .clear-btn:hover { background: var(--bg-subtle); color: var(--ink); }
+
+  #go {
+    padding: 0 24px;
+    min-height: 48px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--brand);
+    color: #fff;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background .15s, transform .05s;
+  }
+  #go:hover:not(:disabled) { background: var(--accent-hover); }
+  #go:active:not(:disabled) { transform: translateY(1px); }
+  #go:disabled { opacity: .55; cursor: default; }
+
+  .query-options {
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .asof-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .asof-wrap label {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  #as-of {
+    padding: 4px 8px;
+    font-size: 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: #fff;
+    color: var(--ink);
+  }
+  .link-btn {
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font-size: 12px;
+    padding: 2px 4px;
+    text-decoration: none;
+  }
+  .link-btn:hover { text-decoration: underline; }
+
+  /* Example questions */
+  .examples-block {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .examples-label {
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 8px;
+    font-weight: 500;
+  }
+  .examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .example-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--line);
+    background: #faf9f6;
+    color: var(--ink-soft);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 13px;
+    text-align: left;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .example-chip:hover {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--brand);
+  }
+  .example-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: .3px;
+  }
+  .example-chip:hover .example-tag {
+    background: #fff;
+    color: var(--accent);
+  }
+
+  /* Session history bar */
+  .history-bar {
+    margin-top: 14px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .history-pill {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink-soft);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 12px;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .history-pill.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--brand);
+    font-weight: 600;
+  }
+
+  /* Generic card */
+  .card {
+    margin-top: 20px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    padding: 20px 24px;
+    box-shadow: var(--shadow-sm);
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .card h2 {
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: .7px;
+    color: var(--muted);
+    margin: 0;
+    font-weight: 700;
+  }
+
+  /* Loading state — only shows elapsed time until response returns */
+  .loading-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .loading-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .spinner {
+    width: 18px;
+    height: 18px;
+    border: 2.5px solid var(--line);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+    flex: none;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading-title { font-weight: 600; font-size: 15px; color: var(--ink); }
+  .loading-sub { font-size: 12px; color: var(--muted); }
+  .cancel-btn {
+    border: 1px solid var(--line-strong);
+    background: #fff;
+    color: var(--ink-soft);
+    border-radius: var(--radius-sm);
+    padding: 5px 12px;
+    font-size: 13px;
+  }
+  .cancel-btn:hover { background: var(--bg-subtle); }
+
+  /* Skeleton shimmer bars during wait */
+  .skeleton-lines {
+    width: 100%;
+    margin-top: 8px;
+    display: grid;
+    gap: 8px;
+  }
+  .skel {
+    height: 11px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--bg-subtle) 25%, #f6f5f1 50%, var(--bg-subtle) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.4s infinite;
+  }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+  /* Answer section */
+  .outcome-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    line-height: 1.4;
+  }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
+  .pill.info { background: var(--info-soft); color: var(--info); border-color: var(--info-line); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+  .pill.bad { background: var(--bad-soft); color: var(--bad); border-color: var(--bad-line); }
+  .pill.neutral { background: var(--neutral-soft); color: var(--ink-soft); border-color: var(--neutral-line); }
+
+  #answer-text {
+    font-size: 15.5px;
+    line-height: 1.75;
+    color: var(--ink);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  #answer-text.notfound {
+    color: var(--ink-soft);
+    background: #faf9f5;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+  }
+  .cite {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.7em;
+    height: 1.55em;
+    margin: 0 2px;
+    padding: 0 5px;
+    font-size: 12px;
+    line-height: 1;
+    vertical-align: 2px;
+    border: 1px solid #c9d9fa;
+    border-radius: 5px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 700;
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .cite:hover {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+
+  /* Missing items box (partial sufficiency) */
+  .missing-box {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-line);
+    color: var(--warn);
+    font-size: 13.5px;
+  }
+  .missing-box-title { font-weight: 700; margin-bottom: 4px; }
+  .missing-box ul { margin: 4px 0 0; padding-left: 18px; }
+  .missing-box li { margin: 2px 0; }
+
+  /* Warnings / Error notes */
+  .note {
+    margin-top: 12px;
+    font-size: 13.5px;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .note.warn { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn-line); }
+  .note.error { background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad-line); }
+  .retry-btn {
+    border: 1px solid var(--bad);
+    background: #fff;
+    color: var(--bad);
+    border-radius: var(--radius-sm);
+    padding: 4px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .retry-btn:hover { background: var(--bad); color: #fff; }
+
+  .refuse-hint {
+    margin-top: 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  /* Verification & pipeline trace panel */
+  .trace-panel {
+    margin-top: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: #faf9f6;
+    overflow: hidden;
+  }
+  .trace-panel > summary {
+    list-style: none;
+    padding: 11px 14px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-soft);
+    user-select: none;
+  }
+  .trace-panel > summary::-webkit-details-marker { display: none; }
+  .trace-summary-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .trace-chevron {
+    font-size: 11px;
+    color: var(--muted);
+    transition: transform .15s;
+  }
+  .trace-panel[open] .trace-chevron { transform: rotate(90deg); }
+  .trace-body {
+    border-top: 1px solid var(--line);
+    padding: 14px 16px;
+    background: #fff;
+    display: grid;
+    gap: 12px;
+  }
+
+  .step-list {
+    display: grid;
+    gap: 10px;
+  }
+  .step-item {
+    display: grid;
+    grid-template-columns: 24px 1fr;
+    gap: 10px;
+    align-items: start;
+  }
+  .step-dot {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    font-size: 11px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    margin-top: 1px;
+    background: var(--neutral-soft);
+    color: var(--ink-soft);
+    border: 1px solid var(--neutral-line);
+  }
+  .step-dot.ok { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
+  .step-dot.info { background: var(--info-soft); color: var(--info); border-color: var(--info-line); }
+  .step-dot.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+  .step-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .step-title { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+  .step-time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .step-detail {
+    margin-top: 3px;
+    font-size: 12.5px;
+    color: var(--ink-soft);
+    line-height: 1.5;
+  }
+  .chip-row {
+    margin-top: 5px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .query-chip {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    color: var(--ink-soft);
+    word-break: break-word;
+  }
+  .issue-list {
+    margin: 5px 0 0;
+    padding-left: 18px;
+    font-size: 12.5px;
+    color: var(--warn);
+  }
+  .issue-list li { margin: 2px 0; }
+
+  /* Sources section */
+  .src {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 14px 16px;
+    margin-top: 12px;
+    background: #fcfcfa;
+    scroll-margin-top: 76px;
+    transition: border-color .2s, box-shadow .2s;
+  }
+  .src:first-of-type { margin-top: 0; }
+  .src.flash {
+    animation: flash 1.8s ease-out;
+    border-color: var(--accent);
+  }
+  @keyframes flash {
+    0% { background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }
+    100% { background: #fcfcfa; box-shadow: none; }
+  }
+  .src-head {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .src-n {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: 6px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .src-cite {
+    font-weight: 600;
+    font-size: 14px;
+    color: var(--ink);
+    word-break: break-word;
+  }
+  .badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    line-height: 1.35;
+  }
+  .badge.current { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
+  .badge.parallel, .badge.upcoming { background: var(--info-soft); color: var(--info); border-color: var(--info-line); }
+  .badge.archived, .badge.outdated { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-line); }
+  .badge.unknown { background: var(--neutral-soft); color: var(--muted); border-color: var(--neutral-line); }
+  .badge.private { background: var(--bad-soft); color: var(--bad); border-color: var(--bad-line); }
+
+  .src-version-note {
+    margin-top: 6px;
+    font-size: 12.5px;
+    color: var(--warn);
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-sm);
+    padding: 5px 10px;
+  }
+  .src-version-note.neutral-note {
+    color: var(--info);
+    background: var(--info-soft);
+    border-color: var(--info-line);
+  }
+  .src-text {
+    margin-top: 10px;
+    font-size: 14px;
+    line-height: 1.65;
+    color: var(--ink-soft);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .src-actions {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 13px;
+  }
+  .src-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid var(--line-strong);
+    background: #fff;
+    color: var(--ink-soft);
+    border-radius: var(--radius-sm);
+    padding: 4px 10px;
+    font-size: 12.5px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: border-color .15s, color .15s, background .15s;
+  }
+  .src-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .src-btn.primary-link {
+    color: var(--accent);
+    border-color: #c9d9fa;
+    background: #f5f8fe;
+  }
+  .also {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+    word-break: break-word;
+  }
+
+  /* Inline / drawer version lineage panel inside source card */
+  .version-drawer {
+    margin-top: 12px;
+    padding: 14px;
+    border-radius: var(--radius-md);
+    background: #fff;
+    border: 1px solid var(--line-strong);
+  }
+  .v-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .v-title { font-size: 14px; font-weight: 700; color: var(--brand); }
+  .v-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .v-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .v-controls select {
+    padding: 3px 8px;
+    font-size: 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: #fff;
+  }
+  .v-alert {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    background: var(--info-soft);
+    color: var(--info);
+    border: 1px solid var(--info-line);
+  }
+  .v-alert.error {
+    background: var(--bad-soft);
+    color: var(--bad);
+    border-color: var(--bad-line);
+  }
+  .v-list {
+    margin-top: 10px;
+    display: grid;
+    gap: 8px;
+  }
+  .v-item {
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: #faf9f6;
+  }
+  .v-item.is-current-doc {
+    border-color: var(--accent);
+    background: #f5f8fe;
+  }
+  .v-item-top {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    font-size: 13px;
+  }
+  .v-doc-id { font-weight: 700; color: var(--ink); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+  .v-item-dates {
+    margin-top: 5px;
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--ink-soft);
+  }
+  .v-item-note {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  footer {
+    margin-top: 36px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    font-size: 12.5px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  /* Responsive mobile layout */
+  @media (max-width: 640px) {
+    .topbar { position: static; }
+    .topbar-inner { padding: 10px 14px; gap: 8px; }
+    .brand-sub { display: none; }
+    .top-right { width: 100%; justify-content: space-between; gap: 8px; }
+    #status { gap: 4px; }
+    .status-pill { padding: 2px 7px; font-size: 11px; }
+    main { padding: 14px 12px 56px; }
+    .hero-card, .card { padding: 16px 14px; border-radius: 12px; }
+    #ask-form { flex-direction: column; gap: 8px; }
+    #go { width: 100%; min-height: 44px; }
+    .example-chip { font-size: 12.5px; padding: 6px 11px; }
+    .src { padding: 12px; scroll-margin-top: 16px; }
+    .src-actions { gap: 8px; }
+    .src-btn { padding: 6px 10px; }
+    .v-head { flex-direction: column; }
+  }
 </style>
 </head>
 <body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">CL</div>
+      <div class="brand-text">
+        <h1 class="brand-title" id="brand-title">校园制度问答</h1>
+        <div class="brand-sub" id="brand-sub">Campus Policy Agent · Centrale Lille · 中 / EN / FR</div>
+      </div>
+    </div>
+    <div class="top-right">
+      <div id="status" aria-live="polite"></div>
+      <div class="lang-switch" role="group" aria-label="Interface language">
+        <button type="button" class="lang-btn" data-lang="zh" aria-pressed="true">中文</button>
+        <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        <button type="button" class="lang-btn" data-lang="fr" aria-pressed="false">FR</button>
+      </div>
+    </div>
+  </div>
+</header>
+
 <main>
-  <header>
-    <h1>校园制度问答<small>Campus Policy Agent · 中 / EN / FR</small></h1>
-    <div id="status" aria-live="polite"></div>
-  </header>
   <div id="private-banner" class="banner private" hidden>
     当前加载了非公开文档（INCLUDE_PRIVATE=true）：不要截图、录屏或对外演示。对外演示请设为 false 后重启。
   </div>
-  <div id="llm-banner" class="banner warn" hidden>没有配置大模型 key：只能看到检索到的原文，不会生成回答。</div>
+  <div id="llm-banner" class="banner warn" hidden>
+    没有配置大模型 key：只能看到检索到的原文，不会生成回答。
+  </div>
 
-  <form id="ask-form" autocomplete="off">
-    <input id="q" name="q" placeholder="用中文、English 或 Français 提问，例如：CVEC 要交多少钱？" required maxlength="500">
-    <button id="go" type="submit">提问</button>
-  </form>
-  <div class="examples" id="examples"></div>
+  <section class="hero-card" aria-label="Ask a campus policy question">
+    <div class="hero-lead">
+      <span id="hero-desc">基于 Centrale Lille 公开制度文档回答，每条结论附带可溯源引用与版本核查。</span>
+      <span class="hero-badges">
+        <span class="micro-tag" id="tag-trilingual">中 / EN / FR 跨语种检索</span>
+        <span class="micro-tag" id="tag-verified">引用与版本核查</span>
+      </span>
+    </div>
 
-  <section class="card" id="loading" hidden><span class="spinner"></span><span id="loading-text">正在检索和生成回答…</span></section>
+    <form id="ask-form" autocomplete="off">
+      <div class="input-wrap">
+        <input id="q" name="q" placeholder="用中文、English 或 Français 提问，例如：CVEC 要交多少钱？" required maxlength="500">
+        <button type="button" class="clear-btn" id="clear-q" aria-label="Clear input" hidden>×</button>
+      </div>
+      <button id="go" type="submit">提问</button>
+    </form>
+
+    <div class="query-options">
+      <div class="asof-wrap">
+        <label for="as-of" id="asof-label">按日期查看版本状态（可选）：</label>
+        <input type="date" id="as-of" name="as_of">
+        <button type="button" class="link-btn" id="asof-reset" hidden>恢复今天</button>
+      </div>
+      <span id="asof-hint">默认按今天判断文档适用性</span>
+    </div>
+
+    <div class="examples-block">
+      <div class="examples-label" id="examples-label">试试这些公开示例问题：</div>
+      <div class="examples" id="examples"></div>
+    </div>
+
+    <div class="history-bar" id="history-bar" hidden>
+      <span id="history-label">本会话记录：</span>
+      <div id="history-list" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+    </div>
+  </section>
+
+  <section class="card" id="loading" hidden aria-live="polite">
+    <div class="loading-card">
+      <div class="loading-left">
+        <span class="spinner" aria-hidden="true"></span>
+        <div>
+          <div class="loading-title" id="loading-text">正在检索并生成回答…</div>
+          <div class="loading-sub" id="loading-sub">响应返回后将展示完整的引用出处与核查轨迹</div>
+        </div>
+      </div>
+      <button type="button" class="cancel-btn" id="cancel-req">取消</button>
+    </div>
+    <div class="skeleton-lines" aria-hidden="true">
+      <div class="skel" style="width:92%"></div>
+      <div class="skel" style="width:76%"></div>
+      <div class="skel" style="width:58%"></div>
+    </div>
+  </section>
 
   <section class="card" id="answer" hidden>
-    <h2>回答</h2>
-    <div id="notfound-tag" class="tag-notfound" hidden>资料里没有找到直接依据</div>
+    <div class="card-head">
+      <h2 id="answer-heading">回答</h2>
+      <div id="answer-meta-right" style="font-size:12px;color:var(--muted);"></div>
+    </div>
+    <div class="outcome-row" id="outcome-row"></div>
+    <div id="notfound-tag" class="pill warn" style="margin-bottom:10px;" hidden>资料里没有找到直接依据</div>
     <div id="answer-text"></div>
+    <div id="missing-box" class="missing-box" hidden></div>
     <div id="notes"></div>
-    <details id="details">
-      <summary>检索细节</summary>
-      <div id="timing"></div>
-      <div>实际拿去检索的说法（<span id="rw-source"></span>）：</div>
-      <ul id="rw-list"></ul>
+    <div id="refuse-hint" class="refuse-hint" hidden></div>
+
+    <details class="trace-panel" id="details" hidden>
+      <summary>
+        <span class="trace-summary-left">
+          <span class="trace-chevron" aria-hidden="true">▶</span>
+          <span id="trace-title">核查与检索轨迹</span>
+          <span id="trace-badges" style="display:inline-flex;gap:6px;flex-wrap:wrap;"></span>
+        </span>
+        <span id="timing" style="font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;"></span>
+      </summary>
+      <div class="trace-body">
+        <div class="step-list" id="trace-steps"></div>
+      </div>
     </details>
   </section>
 
   <section class="card" id="sources" hidden>
-    <h2>出处</h2>
+    <div class="card-head">
+      <h2 id="sources-heading">出处与原文</h2>
+      <span id="sources-count" style="font-size:12px;color:var(--muted);"></span>
+    </div>
     <div id="source-list"></div>
   </section>
 
-  <footer>回答只依据学校公开的制度文件，每句话后面的编号可以点开看原文。重要事项请以原文和学校通知为准。</footer>
+  <footer>
+    <span id="footer-disclaimer">回答仅依据学校公开制度文件，编号可点击跳转原文。重要事项请以原始文件和学校官方通知为准。</span>
+    <span id="footer-note">Centrale Lille · Campus Policy Agent</span>
+  </footer>
 </main>
 
 <script>
-// 所有来自接口和文档的内容都用 textContent 写入，不拼 HTML（文档内容不可信）
+// 安全约束：所有来自接口和文档的文本只通过 textContent 写入，绝不拼接 HTML 字符串。
 const $ = (id) => document.getElementById(id);
-const EXAMPLES = ["CVEC 要交多少钱？", "学生卡丢了去哪里补办？", "Will someone pick me up when I arrive in Lille?",
-                  "Est-ce obligatoire de partir à l’étranger pendant la formation ?", "里尔哪家火锅最好吃？"];
-const PREVIEW = 280;   // 原文默认显示的字数，点"展开"看全文
+const PREVIEW = 300;
+const ACADEMIC_YEARS = ["2024-25", "2025-26", "2026-27", "2027-28"];
+
+const I18N = {
+  zh: {
+    brandTitle: "校园制度问答",
+    brandSub: "Campus Policy Agent · Centrale Lille · 中 / EN / FR",
+    heroDesc: "基于 Centrale Lille 公开制度文档回答，每条结论附带可溯源引用与版本核查。",
+    tagTrilingual: "中 / EN / FR 跨语种检索",
+    tagVerified: "引用与版本核查",
+    placeholder: "用中文、English 或 Français 提问，例如：CVEC 要交多少钱？",
+    askBtn: "提问",
+    asofLabel: "按日期查看版本状态（可选）：",
+    asofReset: "恢复今天",
+    asofHint: "默认按今天判断文档适用性",
+    asofActive: (d) => `当前按 ${d} 判断文档版本适用性`,
+    examplesLabel: "试试这些公开示例问题：",
+    historyLabel: "本会话记录：",
+    privateBanner: "当前加载了非公开文档（INCLUDE_PRIVATE=true）：不要截图、录屏或对外演示。对外演示请设为 false 后重启。",
+    llmBanner: "没有配置大模型 key：只能看到检索到的原文，不会生成回答。",
+    statusDb: "数据库",
+    statusLlm: "大模型",
+    statusPrivate: "含非公开文档",
+    statusPublic: "仅公开文档",
+    statusDown: "接口连不上",
+    loadingText: (sec) => sec > 0 ? `正在检索并生成回答… 已等待 ${sec} 秒` : "正在检索并生成回答…",
+    loadingSub: "响应返回后将展示实际发生的检索、补检索与规则核查过程",
+    cancelBtn: "取消",
+    cancelledMsg: "已取消本次请求。",
+    answerHeading: "回答",
+    sourcesHeading: "出处与原文",
+    sourcesCount: (n) => `共 ${n} 条引用出处`,
+    notFoundTag: "资料里没有找到直接依据",
+    refuseHint: "建议核对提问关键词、尝试用英文或法文术语提问，或直接咨询学校相关部门。",
+    noAnswerFallback: "（没有返回回答正文）",
+    retryBtn: "重试",
+    requestFailed: (msg) => `请求失败：${msg}。请确认后端接口与数据库正在运行。`,
+    partialTitle: "资料不足以覆盖全部问题，以下部分原文中未写明：",
+    pillFull: "证据充分",
+    pillPartial: "部分依据（资料不足）",
+    pillNone: "未找到直接依据",
+    pillRetried: (n) => `已补检索 (+${n} 条)`,
+    pillRetriedNoAdd: "已触发补检索（无新增条目）",
+    pillCheckPass: "数值与时效核查通过",
+    pillRewritten: "核查发现问题并已重写修正",
+    pillIssuesLeft: (n) => `仍有 ${n} 项核查提醒`,
+    traceTitle: "核查与检索轨迹",
+    timingSummary: (r, g) => `检索 ${r}s · 生成与核查 ${g}s`,
+    stepRetrieve: "查询改写与混合检索",
+    stepRetrieveDetail: (src) => `改写来源：${src}；实际检索说法：`,
+    stepGen1: "初轮生成与充分性判断（V1）",
+    stepGen1Detail: (s, core) => `充分性判定：${s}${core ? "（缺少核心事项）" : ""}`,
+    stepRetry: "自动补检索与二次生成",
+    stepRetryDetail: (n, after, used) => `新增 ${n} 条未见候选${after ? `；补检索后充分性：${after}` : ""}${used ? "；已采纳二次回答" : (n > 0 ? "；保留初轮回答" : "")}`,
+    stepCheck: "规则核查（V2：数值 / 日期 / 联系方式 / 旧版提醒）",
+    stepCheckClean: "未发现无出处数值或缺失的旧版时效说明。",
+    stepCheckIssues: (n) => `初检发现 ${n} 处问题：`,
+    stepRewrite: "定向重写与终检（V3）",
+    stepRewriteDone: (left) => left === 0 ? "已按核查反馈定向重写，终检全部通过。" : `已完成重写，终检仍遗留 ${left} 处提醒（已附在回答下方）。`,
+    stepRewriteSkipped: "重写未生效，已保留原回答并向用户提示遗留项。",
+    suffMap: { full: "充分（full）", partial: "部分充分（partial）", none: "不足（none）" },
+    rwSourceMap: { llm: "大模型跨语种改写", glossary: "术语表兜底", none: "原文直搜" },
+    issueKindMap: {
+      not_in_cited: "所引原文未找到",
+      uncited_exact: "精确值未标引用",
+      archived_no_notice: "缺少旧版时效说明",
+    },
+    expandText: "展开全文",
+    collapseText: "收起全文",
+    openUrl: "打开原始网页 / 文件 ↗",
+    backToAnswer: "返回回答 ↑",
+    alsoIn: "同样内容也见于：",
+    checkVersions: "查看同族版本",
+    hideVersions: "收起版本列表",
+    versionsLoading: "正在查询同族版本与适用学年…",
+    versionsNotFound: "资料不足：公开版本表中未收录该文档的同族版本记录。",
+    versionsError: (m) => `版本查询失败：${m}`,
+    versionsHeader: (title, asOf, ay) => `${title} · 基准日 ${asOf}（默认学年 ${ay}）`,
+    versionsYearFilter: "按学年查看：",
+    versionsYearAuto: "按基准日自动判断",
+    versionsParallelAlert: "该文档族存在多个并行适用版本，请结合自身所属学年或批次确认。",
+    vCurrentDoc: "当前引用",
+    vUnknownDate: "日期未知",
+    vAcademicYear: "适用学年",
+    vIssuedOn: "发布日期",
+    vEffective: "生效区间",
+    vCheckedAt: "核对日",
+    vSupersedes: "取代旧版",
+    vSupersededBy: "已被取代",
+    vBasis: "依据",
+    vStatusMap: {
+      current: { label: "现行适用", cls: "current" },
+      parallel: { label: "并行适用（需确认批次）", cls: "parallel" },
+      upcoming: { label: "后续学年版本", cls: "upcoming" },
+      other_year: { label: "其他学年版本", cls: "outdated" },
+      older_edition: { label: "旧版次", cls: "outdated" },
+      superseded: { label: "已被新版取代", cls: "outdated" },
+      expired: { label: "已过生效期", cls: "outdated" },
+      stale: { label: "早期版本（可能过时）", cls: "outdated" },
+      unpublished: { label: "基准日尚未发布", cls: "outdated" },
+      not_effective: { label: "基准日尚未生效", cls: "outdated" },
+      archived: { label: "已归档（可能过期）", cls: "archived" },
+      unknown: { label: "日期 / 状态未知", cls: "unknown" },
+    },
+    validityArchived: "旧版本，可能已过期",
+    validityUnknown: "日期未标明",
+    privateDoc: "非公开",
+    footerDisclaimer: "回答仅依据学校公开制度文件，编号可点击跳转原文。重要事项请以原始文件和学校官方通知为准。",
+    examples: [
+      { tag: "中文 · 事实", q: "CVEC 要交多少钱？" },
+      { tag: "中文 · 流程", q: "学生卡丢了去哪里补办？" },
+      { tag: "EN · Arrival", q: "Will someone pick me up when I arrive in Lille?" },
+      { tag: "FR · Règles", q: "Est-ce obligatoire de partir à l’étranger pendant la formation ?" },
+      { tag: "中文 · 版本", q: "2026-27 学年秋季学期什么时候开学？" },
+      { tag: "拒答示例", q: "里尔哪家火锅最好吃？" },
+    ],
+  },
+  en: {
+    brandTitle: "Campus Policy Agent",
+    brandSub: "Centrale Lille Policy Assistant · 中文 / EN / FR",
+    heroDesc: "Answers grounded in public Centrale Lille documents, with clickable citations, version checks, and verification trace.",
+    tagTrilingual: "ZH / EN / FR Retrieval",
+    tagVerified: "Citation & Version Check",
+    placeholder: "Ask in English, Français, or 中文 — e.g. How much is the CVEC fee?",
+    askBtn: "Ask",
+    asofLabel: "Check policy versions as of (optional):",
+    asofReset: "Reset to today",
+    asofHint: "Defaults to today's date for version validity",
+    asofActive: (d) => `Evaluating version applicability as of ${d}`,
+    examplesLabel: "Try a public example question:",
+    historyLabel: "Session history:",
+    privateBanner: "Private documents are loaded (INCLUDE_PRIVATE=true): do not capture screenshots, record video, or demo publicly.",
+    llmBanner: "LLM API key is not configured: retrieved source excerpts are shown without generated answers.",
+    statusDb: "Database",
+    statusLlm: "LLM",
+    statusPrivate: "Private Docs",
+    statusPublic: "Public Only",
+    statusDown: "API Offline",
+    loadingText: (sec) => sec > 0 ? `Retrieving & verifying answer… ${sec}s elapsed` : "Retrieving & verifying answer…",
+    loadingSub: "Full citations and actual verification steps will appear once ready",
+    cancelBtn: "Cancel",
+    cancelledMsg: "Request cancelled.",
+    answerHeading: "Answer",
+    sourcesHeading: "Sources & Excerpts",
+    sourcesCount: (n) => `${n} cited source${n > 1 ? "s" : ""}`,
+    notFoundTag: "No direct evidence found in indexed documents",
+    refuseHint: "Try rephrasing with English/French administrative terms, or contact the relevant Centrale Lille office.",
+    noAnswerFallback: "(No answer text returned)",
+    retryBtn: "Retry",
+    requestFailed: (msg) => `Request failed: ${msg}. Please verify that the API and database are running.`,
+    partialTitle: "Documents only partially cover this question; missing details:",
+    pillFull: "Evidence Sufficient",
+    pillPartial: "Partial Evidence",
+    pillNone: "Insufficient Evidence",
+    pillRetried: (n) => `Retry Retrieval (+${n})`,
+    pillRetriedNoAdd: "Retry Triggered (0 added)",
+    pillCheckPass: "Rule Check Passed",
+    pillRewritten: "Rewritten After Check",
+    pillIssuesLeft: (n) => `${n} check notice${n > 1 ? "s" : ""}`,
+    traceTitle: "Verification & Retrieval Trace",
+    timingSummary: (r, g) => `Retrieve ${r}s · Generate & Verify ${g}s`,
+    stepRetrieve: "Query Rewrite & Hybrid Retrieval",
+    stepRetrieveDetail: (src) => `Rewrite source: ${src}; queries executed:`,
+    stepGen1: "Initial Generation & Sufficiency Check (V1)",
+    stepGen1Detail: (s, core) => `Sufficiency: ${s}${core ? " (core detail missing)" : ""}`,
+    stepRetry: "Automatic Retry Retrieval & Second Pass",
+    stepRetryDetail: (n, after, used) => `Added ${n} new candidate${n === 1 ? "" : "s"}${after ? `; sufficiency after retry: ${after}` : ""}${used ? "; adopted retry answer" : (n > 0 ? "; kept initial answer" : "")}`,
+    stepCheck: "Rule Verification (V2: numbers / dates / contacts / archived notice)",
+    stepCheckClean: "No unsupported exact values or missing outdated-version notices found.",
+    stepCheckIssues: (n) => `${n} issue${n > 1 ? "s" : ""} flagged in first check:`,
+    stepRewrite: "Targeted Rewrite & Final Check (V3)",
+    stepRewriteDone: (left) => left === 0 ? "Rewritten from verifier feedback; final check passed." : `Rewritten; ${left} reminder${left > 1 ? "s" : ""} still shown below answer.`,
+    stepRewriteSkipped: "Rewrite not applied; original answer kept with user warnings.",
+    suffMap: { full: "full", partial: "partial", none: "none" },
+    rwSourceMap: { llm: "LLM multilingual rewrite", glossary: "Glossary fallback", none: "Direct query" },
+    issueKindMap: {
+      not_in_cited: "Not found in cited excerpt",
+      uncited_exact: "Exact value without citation",
+      archived_no_notice: "Missing outdated-version notice",
+    },
+    expandText: "Show full excerpt",
+    collapseText: "Collapse",
+    openUrl: "Open original page / file ↗",
+    backToAnswer: "Back to answer ↑",
+    alsoIn: "Also appears in: ",
+    checkVersions: "View versions",
+    hideVersions: "Hide versions",
+    versionsLoading: "Loading document family versions…",
+    versionsNotFound: "Insufficient metadata: no public version lineage recorded for this document.",
+    versionsError: (m) => `Version lookup failed: ${m}`,
+    versionsHeader: (title, asOf, ay) => `${title} · as of ${asOf} (year ${ay})`,
+    versionsYearFilter: "Academic year:",
+    versionsYearAuto: "Auto from date",
+    versionsParallelAlert: "Multiple versions apply in parallel. Confirm which cohort or academic year applies to you.",
+    vCurrentDoc: "Cited here",
+    vUnknownDate: "Date unknown",
+    vAcademicYear: "Academic year",
+    vIssuedOn: "Issued",
+    vEffective: "Effective",
+    vCheckedAt: "Checked",
+    vSupersedes: "Supersedes",
+    vSupersededBy: "Superseded by",
+    vBasis: "Basis",
+    vStatusMap: {
+      current: { label: "Current", cls: "current" },
+      parallel: { label: "Parallel (clarify cohort)", cls: "parallel" },
+      upcoming: { label: "Upcoming year", cls: "upcoming" },
+      other_year: { label: "Other academic year", cls: "outdated" },
+      older_edition: { label: "Older edition", cls: "outdated" },
+      superseded: { label: "Superseded", cls: "outdated" },
+      expired: { label: "Expired", cls: "outdated" },
+      stale: { label: "Stale / historical", cls: "outdated" },
+      unpublished: { label: "Not yet published", cls: "outdated" },
+      not_effective: { label: "Not yet effective", cls: "outdated" },
+      archived: { label: "Archived (may be outdated)", cls: "archived" },
+      unknown: { label: "Date / status unknown", cls: "unknown" },
+    },
+    validityArchived: "Archived (may be outdated)",
+    validityUnknown: "Date unspecified",
+    privateDoc: "Private",
+    footerDisclaimer: "Answers rely strictly on public school documents. Click any citation badge to inspect the original excerpt.",
+    examples: [
+      { tag: "EN · Arrival", q: "Will someone pick me up when I arrive in Lille?" },
+      { tag: "EN · Fees", q: "How much is the CVEC fee and how do I pay it?" },
+      { tag: "EN · Calendar", q: "When do classes start for the 2026-27 academic year?" },
+      { tag: "FR · Mobilité", q: "Est-ce obligatoire de partir à l’étranger pendant la formation ?" },
+      { tag: "中文 · 补办", q: "学生卡丢了去哪里补办？" },
+      { tag: "Refusal", q: "What is the best hotpot restaurant in Lille?" },
+    ],
+  },
+  fr: {
+    brandTitle: "Assistant Règlements Campus",
+    brandSub: "Campus Policy Agent · Centrale Lille · 中文 / EN / FR",
+    heroDesc: "Réponses fondées sur les documents publics de Centrale Lille, avec citations cliquables et vérification des versions.",
+    tagTrilingual: "Recherche ZH / EN / FR",
+    tagVerified: "Vérification & Versions",
+    placeholder: "Posez votre question en français, anglais ou chinois — ex. Quel est le montant de la CVEC ?",
+    askBtn: "Rechercher",
+    asofLabel: "Vérifier les versions à la date du (optionnel) :",
+    asofReset: "Aujourd'hui",
+    asofHint: "Par défaut, la validité est évaluée à la date du jour",
+    asofActive: (d) => `Validité des versions évaluée au ${d}`,
+    examplesLabel: "Exemples de questions publiques :",
+    historyLabel: "Historique de session :",
+    privateBanner: "Documents internes chargés (INCLUDE_PRIVATE=true) : ne pas faire de capture, vidéo ni démonstration publique.",
+    llmBanner: "Aucune clé LLM configurée : seuls les extraits retrouvés seront affichés sans réponse générée.",
+    statusDb: "Base de données",
+    statusLlm: "Modèle LLM",
+    statusPrivate: "Docs internes",
+    statusPublic: "Docs publics",
+    statusDown: "API indisponible",
+    loadingText: (sec) => sec > 0 ? `Recherche et vérification en cours… ${sec} s` : "Recherche et vérification en cours…",
+    loadingSub: "Les citations et les étapes réellement exécutées s'afficheront dès la réponse reçue",
+    cancelBtn: "Annuler",
+    cancelledMsg: "Requête annulée.",
+    answerHeading: "Réponse",
+    sourcesHeading: "Sources et extraits",
+    sourcesCount: (n) => `${n} source${n > 1 ? "s" : ""} citée${n > 1 ? "s" : ""}`,
+    notFoundTag: "Aucune source directe trouvée dans les documents indexés",
+    refuseHint: "Essayez d'autres mots-clés en français ou anglais, ou contactez directement le service concerné.",
+    noAnswerFallback: "(Aucune réponse retournée)",
+    retryBtn: "Réessayer",
+    requestFailed: (msg) => `Échec de la requête : ${msg}. Vérifiez que l'API et la base de données fonctionnent.`,
+    partialTitle: "Les documents ne couvrent qu'une partie de la question ; éléments absents :",
+    pillFull: "Preuves suffisantes",
+    pillPartial: "Couverture partielle",
+    pillNone: "Preuves insuffisantes",
+    pillRetried: (n) => `Recherche complémentaire (+${n})`,
+    pillRetriedNoAdd: "Relance effectuée (0 ajout)",
+    pillCheckPass: "Vérification réussie",
+    pillRewritten: "Réécrit après vérification",
+    pillIssuesLeft: (n) => `${n} alerte${n > 1 ? "s" : ""} restante${n > 1 ? "s" : ""}`,
+    traceTitle: "Trace de recherche et vérification",
+    timingSummary: (r, g) => `Recherche ${r}s · Génération & vérif. ${g}s`,
+    stepRetrieve: "Reformulation & recherche hybride",
+    stepRetrieveDetail: (src) => `Source de reformulation : ${src} ; requêtes exécutées :`,
+    stepGen1: "Génération initiale & suffisance (V1)",
+    stepGen1Detail: (s, core) => `Suffisance : ${s}${core ? " (élément clé manquant)" : ""}`,
+    stepRetry: "Recherche complémentaire & 2e génération",
+    stepRetryDetail: (n, after, used) => `${n} nouvel${n > 1 ? "s" : ""} extrait${n > 1 ? "s" : ""} ajouté${n > 1 ? "s" : ""}${after ? ` ; suffisance après relance : ${after}` : ""}${used ? " ; 2e réponse retenue" : (n > 0 ? " ; 1re réponse conservée" : "")}`,
+    stepCheck: "Vérification par règles (V2 : chiffres / dates / contacts / archives)",
+    stepCheckClean: "Aucune valeur non sourcée ni mention d'archive manquante.",
+    stepCheckIssues: (n) => `${n} point${n > 1 ? "s" : ""} relevé${n > 1 ? "s" : ""} :`,
+    stepRewrite: "Réécriture ciblée & contrôle final (V3)",
+    stepRewriteDone: (left) => left === 0 ? "Réponse corrigée et validée au contrôle final." : `Réponse réécrite ; ${left} alerte${left > 1 ? "s" : ""} signalée${left > 1 ? "s" : ""} ci-dessous.`,
+    stepRewriteSkipped: "Réécriture non appliquée ; réponse initiale conservée avec avertissements.",
+    suffMap: { full: "complète (full)", partial: "partielle (partial)", none: "insuffisante (none)" },
+    rwSourceMap: { llm: "Reformulation LLM multilingue", glossary: "Glossaire de secours", none: "Requête directe" },
+    issueKindMap: {
+      not_in_cited: "Absent de l'extrait cité",
+      uncited_exact: "Valeur exacte non citée",
+      archived_no_notice: "Mention de version archivée manquante",
+    },
+    expandText: "Afficher l'extrait complet",
+    collapseText: "Réduire",
+    openUrl: "Ouvrir la page / le fichier ↗",
+    backToAnswer: "Retour à la réponse ↑",
+    alsoIn: "Également présent dans : ",
+    checkVersions: "Voir les versions",
+    hideVersions: "Masquer les versions",
+    versionsLoading: "Chargement des versions de la famille documentaire…",
+    versionsNotFound: "Données insuffisantes : aucun historique public de versions pour ce document.",
+    versionsError: (m) => `Erreur de chargement des versions : ${m}`,
+    versionsHeader: (title, asOf, ay) => `${title} · au ${asOf} (année ${ay})`,
+    versionsYearFilter: "Année universitaire :",
+    versionsYearAuto: "Automatique selon la date",
+    versionsParallelAlert: "Plusieurs versions coexistent en parallèle. Vérifiez l'année ou la promotion qui vous concerne.",
+    vCurrentDoc: "Document cité",
+    vUnknownDate: "Date inconnue",
+    vAcademicYear: "Année",
+    vIssuedOn: "Publié le",
+    vEffective: "Validité",
+    vCheckedAt: "Vérifié le",
+    vSupersedes: "Remplace",
+    vSupersededBy: "Remplacé par",
+    vBasis: "Base",
+    vStatusMap: {
+      current: { label: "En vigueur", cls: "current" },
+      parallel: { label: "En parallèle", cls: "parallel" },
+      upcoming: { label: "Année suivante", cls: "upcoming" },
+      other_year: { label: "Autre année", cls: "outdated" },
+      older_edition: { label: "Édition antérieure", cls: "outdated" },
+      superseded: { label: "Remplacé", cls: "outdated" },
+      expired: { label: "Expiré", cls: "outdated" },
+      stale: { label: "Ancien / historique", cls: "outdated" },
+      unpublished: { label: "Non publié à cette date", cls: "outdated" },
+      not_effective: { label: "Pas encore en vigueur", cls: "outdated" },
+      archived: { label: "Archivé (peut être dépassé)", cls: "archived" },
+      unknown: { label: "Date / statut inconnu", cls: "unknown" },
+    },
+    validityArchived: "Ancienne version (archivée)",
+    validityUnknown: "Date non précisée",
+    privateDoc: "Interne",
+    footerDisclaimer: "Les réponses s'appuient uniquement sur les documents publics de l'école. Cliquez sur une citation pour lire l'extrait.",
+    examples: [
+      { tag: "FR · Règles", q: "Est-ce obligatoire de partir à l’étranger pendant la formation ?" },
+      { tag: "FR · CVEC", q: "Quel est le montant de la CVEC ?" },
+      { tag: "FR · Accueil", q: "Y a-t-il un accueil à la gare pour les étudiants internationaux ?" },
+      { tag: "EN · Campus", q: "Where do I get a replacement student card (CMS)?" },
+      { tag: "中文 · 住宿", q: "校内学生宿舍怎么申请？" },
+      { tag: "Hors sujet", q: "Quel est le meilleur restaurant de fondue à Lille ?" },
+    ],
+  },
+};
+
+const state = {
+  lang: "zh",
+  health: null,
+  lastQuery: "",
+  lastAsOf: "",
+  lastData: null,
+  lastError: null,
+  history: [],      // [{q, asOf, data}] kept in memory only
+  activeIdx: -1,
+  abortCtrl: null,
+  timer: null,
+  versionCache: new Map(),
+};
+
+function t() { return I18N[state.lang] || I18N.zh; }
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
+  if (text !== undefined && text !== null) e.textContent = String(text);
   return e;
 }
 
 function safeUrl(u) {
-  try { const x = new URL(u); return (x.protocol === "http:" || x.protocol === "https:") ? x.href : null; }
-  catch { return null; }
-}
-
-async function loadStatus() {
-  const box = $("status");
+  if (!u || typeof u !== "string") return null;
   try {
-    const h = await (await fetch("/health")).json();
-    const items = [["数据库", h.db === "ok"], ["大模型", h.llm], [h.include_private ? "含非公开文档" : "仅公开文档", !h.include_private]];
-    box.replaceChildren(...items.map(([t, ok]) => el("span", ok ? "ok" : "bad", t)));
-    $("private-banner").hidden = !h.include_private;
-    $("llm-banner").hidden = !!h.llm;
+    const x = new URL(u);
+    return (x.protocol === "http:" || x.protocol === "https:") ? x.href : null;
   } catch {
-    box.replaceChildren(el("span", "bad", "接口连不上"));
+    return null;
   }
 }
 
-function renderAnswer(text, found, nSources) {
-  // 把 [n] 变成可点的编号；编号由后端统一成 [1][3] 这种写法
+function fmtSec(msOrSec, isMs) {
+  if (typeof msOrSec !== "number" || !Number.isFinite(msOrSec)) return "—";
+  const sec = isMs ? msOrSec / 1000 : msOrSec;
+  return sec < 10 ? sec.toFixed(1) : sec.toFixed(1);
+}
+
+function applyLocale() {
+  const L = t();
+  document.documentElement.lang = state.lang === "zh" ? "zh-CN" : state.lang;
+  $("brand-title").textContent = L.brandTitle;
+  $("brand-sub").textContent = L.brandSub;
+  $("hero-desc").textContent = L.heroDesc;
+  $("tag-trilingual").textContent = L.tagTrilingual;
+  $("tag-verified").textContent = L.tagVerified;
+  $("q").placeholder = L.placeholder;
+  $("go").textContent = L.askBtn;
+  $("asof-label").textContent = L.asofLabel;
+  $("asof-reset").textContent = L.asofReset;
+  updateAsOfHint();
+  $("examples-label").textContent = L.examplesLabel;
+  $("history-label").textContent = L.historyLabel;
+  $("private-banner").textContent = L.privateBanner;
+  $("llm-banner").textContent = L.llmBanner;
+  $("loading-sub").textContent = L.loadingSub;
+  $("cancel-req").textContent = L.cancelBtn;
+  $("answer-heading").textContent = L.answerHeading;
+  $("sources-heading").textContent = L.sourcesHeading;
+  $("notfound-tag").textContent = L.notFoundTag;
+  $("trace-title").textContent = L.traceTitle;
+  $("footer-disclaimer").textContent = L.footerDisclaimer;
+
+  document.querySelectorAll(".lang-btn").forEach((btn) => {
+    btn.setAttribute("aria-pressed", btn.dataset.lang === state.lang ? "true" : "false");
+  });
+
+  renderExamples();
+  renderStatus();
+  if (state.lastData) {
+    renderResponse(state.lastData);
+  } else if (state.lastError) {
+    renderError(state.lastError);
+  }
+}
+
+function updateAsOfHint() {
+  const L = t();
+  const v = $("as-of").value;
+  $("asof-reset").hidden = !v;
+  $("asof-hint").textContent = v ? L.asofActive(v) : L.asofHint;
+}
+
+function renderExamples() {
+  const box = $("examples");
+  box.replaceChildren();
+  for (const item of t().examples) {
+    const b = el("button", "example-chip");
+    b.type = "button";
+    b.append(el("span", "example-tag", item.tag), el("span", "", item.q));
+    b.addEventListener("click", () => {
+      $("q").value = item.q;
+      $("clear-q").hidden = false;
+      $("ask-form").requestSubmit();
+    });
+    box.append(b);
+  }
+}
+
+function renderHistory() {
+  const bar = $("history-bar");
+  const list = $("history-list");
+  if (!state.history.length) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  list.replaceChildren();
+  state.history.forEach((item, idx) => {
+    const b = el("button", "history-pill" + (idx === state.activeIdx ? " active" : ""), item.q);
+    b.type = "button";
+    b.title = item.q + (item.asOf ? ` (${item.asOf})` : "");
+    b.addEventListener("click", () => {
+      state.activeIdx = idx;
+      state.lastQuery = item.q;
+      state.lastAsOf = item.asOf;
+      state.lastData = item.data;
+      state.lastError = null;
+      $("q").value = item.q;
+      $("as-of").value = item.asOf || "";
+      $("clear-q").hidden = !item.q;
+      updateAsOfHint();
+      renderResponse(item.data);
+      renderHistory();
+    });
+    list.append(b);
+  });
+}
+
+function renderStatus() {
+  const box = $("status");
+  const L = t();
+  const h = state.health;
+  if (!h) {
+    box.replaceChildren(el("span", "status-pill bad", L.statusDown));
+    return;
+  }
+  const pills = [];
+  pills.push(el("span", "status-pill " + (h.db === "ok" ? "ok" : "bad"), L.statusDb));
+  const llmPill = el("span", "status-pill " + (h.llm ? "ok" : "warn"), L.statusLlm);
+  if (h.llm_roles && typeof h.llm_roles === "object") {
+    const summary = Object.entries(h.llm_roles)
+      .map(([k, v]) => `${k}: ${typeof v === "string" ? v : (v && v.model) || ""}`)
+      .filter(Boolean)
+      .join(" | ");
+    if (summary) llmPill.title = summary;
+  }
+  pills.push(llmPill);
+  pills.push(el("span", "status-pill " + (h.include_private ? "bad" : "ok"),
+                h.include_private ? L.statusPrivate : L.statusPublic));
+  box.replaceChildren(...pills);
+  $("private-banner").hidden = !h.include_private;
+  $("llm-banner").hidden = !!h.llm;
+}
+
+async function loadStatus() {
+  try {
+    const resp = await fetch("/health");
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    state.health = await resp.json();
+  } catch {
+    state.health = null;
+  }
+  renderStatus();
+}
+
+function renderAnswerText(text, found, nSources) {
   const box = $("answer-text");
   box.replaceChildren();
   box.classList.toggle("notfound", !found);
-  $("notfound-tag").hidden = !!found;
   const re = /\[(\d+)\]/g;
   let last = 0, m;
   while ((m = re.exec(text)) !== null) {
@@ -156,7 +1595,8 @@ function renderAnswer(text, found, nSources) {
     if (n >= 1 && n <= nSources) {
       const b = el("button", "cite", String(n));
       b.type = "button";
-      b.title = "查看出处 " + n;
+      b.title = `[${n}]`;
+      b.setAttribute("aria-label", `Source ${n}`);
       b.addEventListener("click", () => showSource(n));
       box.append(b);
     } else {
@@ -173,107 +1613,575 @@ function showSource(n) {
   const more = card.querySelector("[data-more]");
   if (more && more.dataset.more === "collapsed") more.click();
   card.scrollIntoView({ behavior: "smooth", block: "start" });
-  card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash");
+  card.classList.remove("flash");
+  void card.offsetWidth;
+  card.classList.add("flash");
+}
+
+function sourceStatusBadge(s) {
+  const L = t();
+  const code = s.version || "";
+  if (code && L.vStatusMap[code]) {
+    return L.vStatusMap[code];
+  }
+  if (s.validity === "archived") {
+    return { label: L.validityArchived, cls: "archived" };
+  }
+  if (s.validity === "unknown" && !code) {
+    return { label: L.validityUnknown, cls: "unknown" };
+  }
+  return null;
 }
 
 function renderSources(sources) {
+  const L = t();
   const list = $("source-list");
   list.replaceChildren();
+  $("sources-count").textContent = sources.length ? L.sourcesCount(sources.length) : "";
+
   for (const s of sources) {
-    const card = el("div", "src");
+    const card = el("article", "src");
     card.id = "src-" + s.n;
+
     const head = el("div", "src-head");
-    head.append(el("span", "src-n", "[" + s.n + "]"), el("span", "src-cite", s.citation));
-    if (s.validity === "archived") head.append(el("span", "badge archived", "旧版本，可能已过期"));
-    if (s.access && s.access !== "public") head.append(el("span", "badge private", "非公开"));
+    head.append(el("span", "src-n", "[" + s.n + "]"), el("span", "src-cite", s.citation || s.doc_id || ""));
+
+    const badge = sourceStatusBadge(s);
+    if (badge) head.append(el("span", "badge " + badge.cls, badge.label));
+    if (s.access && s.access !== "public") {
+      head.append(el("span", "badge private", L.privateDoc));
+    }
     card.append(head);
 
+    if (s.version_note) {
+      const isNeutral = s.version === "parallel" || s.version === "upcoming" || s.version === "current";
+      card.append(el("div", "src-version-note" + (isNeutral ? " neutral-note" : ""), s.version_note));
+    }
+
     const full = s.text || "";
-    const body = el("div", "src-text", full.length > PREVIEW ? full.slice(0, PREVIEW) + "…" : full);
+    const isLong = full.length > PREVIEW;
+    const body = el("div", "src-text", isLong ? full.slice(0, PREVIEW) + "…" : full);
     card.append(body);
 
     const actions = el("div", "src-actions");
-    if (full.length > PREVIEW) {
-      const more = el("button", "", "展开原文");
+    if (isLong) {
+      const more = el("button", "src-btn", L.expandText);
       more.type = "button";
       more.dataset.more = "collapsed";
       more.addEventListener("click", () => {
         const open = more.dataset.more === "collapsed";
         body.textContent = open ? full : full.slice(0, PREVIEW) + "…";
-        more.textContent = open ? "收起" : "展开原文";
+        more.textContent = open ? L.collapseText : L.expandText;
         more.dataset.more = open ? "open" : "collapsed";
       });
       actions.append(more);
     }
+
+    // Version lineage lookup for public documents with doc_id
+    let drawer = null;
+    if (s.doc_id && (!s.access || s.access === "public")) {
+      const vBtn = el("button", "src-btn", L.checkVersions);
+      vBtn.type = "button";
+      vBtn.dataset.open = "false";
+      vBtn.addEventListener("click", () => toggleVersionDrawer(card, vBtn, s.doc_id));
+      actions.append(vBtn);
+    }
+
     const url = safeUrl(s.source_url);
     if (url) {
-      const a = el("a", "", "打开原始网页 / 文件 ↗");
-      a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      const a = el("a", "src-btn primary-link", L.openUrl);
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
       actions.append(a);
     }
-    if (actions.children.length) card.append(actions);
-    if (s.also_in && s.also_in.length) card.append(el("div", "also", "同样内容也见于：" + s.also_in.join("；")));
+
+    const backBtn = el("button", "src-btn", L.backToAnswer);
+    backBtn.type = "button";
+    backBtn.addEventListener("click", () => {
+      $("answer").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    actions.append(backBtn);
+
+    card.append(actions);
+
+    if (Array.isArray(s.also_in) && s.also_in.length) {
+      card.append(el("div", "also", L.alsoIn + s.also_in.join("；")));
+    }
+
+    drawer = el("div", "version-drawer");
+    drawer.hidden = true;
+    card.append(drawer);
     list.append(card);
   }
   $("sources").hidden = sources.length === 0;
 }
 
-function renderMeta(data) {
-  const notes = $("notes");
-  notes.replaceChildren();
-  for (const w of data.warnings || []) notes.append(el("div", "note warn", w));
-  if (data.error) notes.append(el("div", "note error", data.error));
-  const t = data.timing_ms || {};
-  $("timing").textContent = `耗时：检索 ${(t.retrieve / 1000).toFixed(1)} 秒，生成 ${(t.generate / 1000).toFixed(1)} 秒`;
-  $("rw-source").textContent = (data.rewrite && data.rewrite.source) || "无";
-  $("rw-list").replaceChildren(...((data.rewrite && data.rewrite.queries) || []).map((q) => el("li", "", q)));
+async function toggleVersionDrawer(card, btn, docId, academicYear = "") {
+  const L = t();
+  const drawer = card.querySelector(".version-drawer");
+  if (!drawer) return;
+
+  const isReload = academicYear !== "" || btn.dataset.open === "reload";
+  if (!isReload && btn.dataset.open === "true") {
+    drawer.hidden = true;
+    btn.dataset.open = "false";
+    btn.textContent = L.checkVersions;
+    return;
+  }
+
+  drawer.hidden = false;
+  btn.dataset.open = "true";
+  btn.textContent = L.hideVersions;
+  drawer.replaceChildren(el("div", "v-meta", L.versionsLoading));
+
+  const params = new URLSearchParams({ doc_id: docId });
+  if (state.lastAsOf) params.set("as_of", state.lastAsOf);
+  if (academicYear) params.set("academic_year", academicYear);
+  const cacheKey = params.toString();
+
+  try {
+    let data = state.versionCache.get(cacheKey);
+    if (!data) {
+      const resp = await fetch("/versions?" + cacheKey);
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      data = await resp.json();
+      state.versionCache.set(cacheKey, data);
+    }
+    renderVersionDrawerContent(card, drawer, btn, docId, data, academicYear);
+  } catch (e) {
+    drawer.replaceChildren(el("div", "v-alert error", L.versionsError(e.message || String(e))));
+  }
 }
 
-let timer = null;
-async function ask(q) {
-  $("go").disabled = true;
-  $("answer").hidden = true; $("sources").hidden = true; $("loading").hidden = false;
-  const t0 = Date.now();
-  timer = setInterval(() => {
-    $("loading-text").textContent = `正在检索和生成回答… ${Math.round((Date.now() - t0) / 1000)} 秒`;
-  }, 500);
-  try {
-    const resp = await fetch("/ask?" + new URLSearchParams({ q }));
-    if (!resp.ok) throw new Error("接口返回 " + resp.status);
-    const data = await resp.json();
-    const sources = data.sources || [];
-    renderAnswer(data.answer || (data.error ? "" : "（没有回答）"), data.found, sources.length);
-    renderMeta(data);
-    renderSources(sources);
-    $("answer").hidden = false;
-  } catch (e) {
+function renderVersionDrawerContent(card, drawer, btn, currentDocId, data, selectedYear) {
+  const L = t();
+  drawer.replaceChildren();
+
+  if (!data || !data.found || !Array.isArray(data.versions) || data.versions.length === 0) {
+    drawer.append(el("div", "v-alert", L.versionsNotFound));
+    return;
+  }
+
+  const head = el("div", "v-head");
+  const titleWrap = el("div");
+  titleWrap.append(
+    el("div", "v-title", data.family_title || data.family_id || currentDocId),
+    el("div", "v-meta", L.versionsHeader(data.family_id || currentDocId, data.as_of || "—", data.academic_year || "—"))
+  );
+
+  const controls = el("div", "v-controls");
+  const lbl = el("label", "", L.versionsYearFilter);
+  const sel = document.createElement("select");
+  sel.setAttribute("aria-label", L.versionsYearFilter);
+  const optAuto = el("option", "", L.versionsYearAuto);
+  optAuto.value = "";
+  sel.append(optAuto);
+
+  const years = new Set(ACADEMIC_YEARS);
+  for (const v of data.versions) {
+    if (v.academic_year) years.add(v.academic_year);
+  }
+  for (const y of Array.from(years).sort()) {
+    const opt = el("option", "", y);
+    opt.value = y;
+    if (y === selectedYear) opt.selected = true;
+    sel.append(opt);
+  }
+  sel.addEventListener("change", () => {
+    btn.dataset.open = "reload";
+    toggleVersionDrawer(card, btn, currentDocId, sel.value);
+  });
+  controls.append(lbl, sel);
+  head.append(titleWrap, controls);
+  drawer.append(head);
+
+  if (data.needs_clarification) {
+    drawer.append(el("div", "v-alert", L.versionsParallelAlert));
+  }
+
+  const vList = el("div", "v-list");
+  for (const v of data.versions) {
+    const item = el("div", "v-item" + (v.doc_id === currentDocId ? " is-current-doc" : ""));
+    const top = el("div", "v-item-top");
+    top.append(el("span", "v-doc-id", v.doc_id || "—"));
+    if (v.lang) top.append(el("span", "badge unknown", v.lang.toUpperCase()));
+    if (v.doc_id === currentDocId) top.append(el("span", "badge parallel", L.vCurrentDoc));
+
+    const st = L.vStatusMap[v.status] || L.vStatusMap[v.validity] || L.vStatusMap.unknown;
+    top.append(el("span", "badge " + st.cls, st.label));
+    if (v.version_status) {
+      top.append(el("span", "badge unknown", v.version_status));
+    }
+    item.append(top);
+
+    const dates = el("div", "v-item-dates");
+    dates.append(el("span", "", `${L.vAcademicYear}: ${v.academic_year || L.vUnknownDate}`));
+    dates.append(el("span", "", `${L.vIssuedOn}: ${v.issued_on || L.vUnknownDate}`));
+    if (v.effective_from || v.effective_to) {
+      dates.append(el("span", "", `${L.vEffective}: ${v.effective_from || "…"} → ${v.effective_to || "…"}`));
+    }
+    if (v.checked_at) {
+      dates.append(el("span", "", `${L.vCheckedAt}: ${v.checked_at}`));
+    }
+    item.append(dates);
+
+    if (Array.isArray(v.supersedes) && v.supersedes.length) {
+      const txt = v.supersedes.map((x) => `${x.doc_id} (${x.status})`).join(", ");
+      item.append(el("div", "v-item-note", `${L.vSupersedes}: ${txt}`));
+    }
+    if (Array.isArray(v.superseded_by) && v.superseded_by.length) {
+      const txt = v.superseded_by.map((x) => `${x.doc_id} (${x.status})`).join(", ");
+      item.append(el("div", "v-item-note", `${L.vSupersededBy}: ${txt}`));
+    }
+    if (v.note) item.append(el("div", "v-item-note", v.note));
+    if (v.basis) item.append(el("div", "v-item-note", `${L.vBasis}: ${v.basis}`));
+
+    vList.append(item);
+  }
+  drawer.append(vList);
+}
+
+function renderOutcomeAndTrace(data) {
+  const L = t();
+  const v = (data && typeof data.verify === "object" && data.verify) ? data.verify : null;
+  const timing = (data && typeof data.timing_ms === "object" && data.timing_ms) ? data.timing_ms : {};
+  const rw = (data && typeof data.rewrite === "object" && data.rewrite) ? data.rewrite : null;
+
+  // Outcome pills
+  const outcome = $("outcome-row");
+  outcome.replaceChildren();
+  const traceBadges = $("trace-badges");
+  traceBadges.replaceChildren();
+
+  const finalSuff = v ? (v.used_retry && v.sufficiency_after ? v.sufficiency_after : v.sufficiency) : null;
+  if (!data.error) {
+    if (finalSuff === "full") {
+      outcome.append(el("span", "pill ok", L.pillFull));
+    } else if (finalSuff === "partial") {
+      outcome.append(el("span", "pill warn", L.pillPartial));
+    } else if (finalSuff === "none" || data.found === false) {
+      outcome.append(el("span", "pill neutral", L.pillNone));
+    }
+  }
+
+  if (v && v.retrieval_retry) {
+    const label = v.retry_added > 0 ? L.pillRetried(v.retry_added) : L.pillRetriedNoAdd;
+    outcome.append(el("span", "pill info", label));
+    traceBadges.append(el("span", "pill info", label));
+  }
+
+  if (v && v.v23 && Array.isArray(v.issues_first)) {
+    const leftCount = Array.isArray(v.issues_left) ? v.issues_left.length : 0;
+    if (v.issues_first.length === 0 && leftCount === 0) {
+      outcome.append(el("span", "pill ok", L.pillCheckPass));
+      traceBadges.append(el("span", "pill ok", L.pillCheckPass));
+    } else if (v.rewritten && leftCount === 0) {
+      outcome.append(el("span", "pill info", L.pillRewritten));
+      traceBadges.append(el("span", "pill info", L.pillRewritten));
+    } else if (leftCount > 0) {
+      outcome.append(el("span", "pill warn", L.pillIssuesLeft(leftCount)));
+      traceBadges.append(el("span", "pill warn", L.pillIssuesLeft(leftCount)));
+    }
+  }
+
+  // Missing details box for partial answers
+  const missingBox = $("missing-box");
+  const missingList = (v && Array.isArray(v.missing)) ? v.missing.filter(Boolean) : [];
+  if (!data.error && finalSuff === "partial" && missingList.length) {
+    missingBox.replaceChildren(el("div", "missing-box-title", L.partialTitle));
+    const ul = el("ul");
+    for (const m of missingList) ul.append(el("li", "", m));
+    missingBox.append(ul);
+    missingBox.hidden = false;
+  } else {
+    missingBox.hidden = true;
+  }
+
+  // Timing header
+  const hasTiming = typeof timing.retrieve === "number" || typeof timing.generate === "number";
+  $("timing").textContent = hasTiming
+    ? L.timingSummary(fmtSec(timing.retrieve, true), fmtSec(timing.generate, true))
+    : "";
+  $("answer-meta-right").textContent = state.lastAsOf ? L.asofActive(state.lastAsOf) : "";
+
+  // Build actual trace steps from real data (gracefully handles missing verify/rewrite fields)
+  const steps = $("trace-steps");
+  steps.replaceChildren();
+  let stepNo = 0;
+
+  function addStep(dotCls, title, timeText, detailText, extraEl) {
+    stepNo += 1;
+    const item = el("div", "step-item");
+    item.append(el("div", "step-dot " + dotCls, String(stepNo)));
+    const content = el("div");
+    const head = el("div", "step-head");
+    head.append(el("span", "step-title", title));
+    if (timeText) head.append(el("span", "step-time", timeText));
+    content.append(head);
+    if (detailText) content.append(el("div", "step-detail", detailText));
+    if (extraEl) content.append(extraEl);
+    item.append(content);
+    steps.append(item);
+  }
+
+  // Step 1: Rewrite & Hybrid Retrieval
+  if (rw || typeof timing.retrieve === "number") {
+    const srcKey = (rw && rw.source) || "none";
+    const srcLabel = L.rwSourceMap[srcKey] || srcKey;
+    const queries = (rw && Array.isArray(rw.queries)) ? rw.queries : [];
+    let qChips = null;
+    if (queries.length) {
+      qChips = el("div", "chip-row");
+      for (const q of queries) qChips.append(el("span", "query-chip", q));
+    }
+    const tStr = typeof timing.retrieve === "number" ? `${fmtSec(timing.retrieve, true)}s` : "";
+    addStep("ok", L.stepRetrieve, tStr, L.stepRetrieveDetail(srcLabel), qChips);
+  }
+
+  // Step 2: V1 Initial Generation & Sufficiency
+  const vTiming = (v && typeof v.timing === "object" && v.timing) ? v.timing : {};
+  if (v && v.v1 && v.sufficiency) {
+    const suffLabel = L.suffMap[v.sufficiency] || v.sufficiency;
+    const dotCls = v.sufficiency === "full" ? "ok" : (v.sufficiency === "partial" ? "warn" : "neutral");
+    let extra = null;
+    if (Array.isArray(v.missing) && v.missing.length) {
+      extra = el("div", "chip-row");
+      for (const m of v.missing) extra.append(el("span", "query-chip", m));
+    }
+    const tStr = typeof vTiming.generate_1 === "number" ? `${fmtSec(vTiming.generate_1, false)}s` : "";
+    addStep(dotCls, L.stepGen1, tStr, L.stepGen1Detail(suffLabel, !!v.missing_core), extra);
+  }
+
+  // Step 3: Retry retrieval (only when actually triggered!)
+  if (v && v.retrieval_retry) {
+    const added = typeof v.retry_added === "number" ? v.retry_added : 0;
+    const afterLabel = v.sufficiency_after ? (L.suffMap[v.sufficiency_after] || v.sufficiency_after) : "";
+    let extra = null;
+    if (Array.isArray(v.retry_queries) && v.retry_queries.length) {
+      extra = el("div", "chip-row");
+      for (const rq of v.retry_queries) extra.append(el("span", "query-chip", rq));
+    }
+    const parts = [];
+    if (typeof vTiming.retrieve_more === "number") parts.push(`${fmtSec(vTiming.retrieve_more, false)}s`);
+    if (typeof vTiming.generate_2 === "number") parts.push(`+${fmtSec(vTiming.generate_2, false)}s`);
+    addStep("info", L.stepRetry, parts.join(" "), L.stepRetryDetail(added, afterLabel, !!v.used_retry), extra);
+  }
+
+  // Step 4: V2 Rule Check (only when actually executed)
+  if (v && v.v23 && Array.isArray(v.issues_first)) {
+    const first = v.issues_first;
+    const tStr = typeof vTiming.check === "number" ? `${fmtSec(vTiming.check, false)}s` : "";
+    if (first.length === 0) {
+      addStep("ok", L.stepCheck, tStr, L.stepCheckClean, null);
+    } else {
+      const ul = el("ul", "issue-list");
+      for (const iss of first) {
+        const kLabel = L.issueKindMap[iss.kind] || iss.kind || "";
+        const val = iss.value ? `「${iss.value}」` : "";
+        const det = iss.detail ? ` — ${iss.detail}` : "";
+        ul.append(el("li", "", `${kLabel} ${val}${det}`.trim()));
+      }
+      addStep("warn", L.stepCheck, tStr, L.stepCheckIssues(first.length), ul);
+    }
+
+    // Step 5: V3 Rewrite & Final Check (only when first check found issues)
+    if (first.length > 0 && ("rewritten" in v || Array.isArray(v.issues_left))) {
+      const left = Array.isArray(v.issues_left) ? v.issues_left.length : 0;
+      const tParts = [];
+      if (typeof vTiming.rewrite === "number") tParts.push(`${fmtSec(vTiming.rewrite, false)}s`);
+      if (typeof vTiming.check_final === "number") tParts.push(`+${fmtSec(vTiming.check_final, false)}s`);
+      const dotCls = (v.rewritten && left === 0) ? "ok" : "warn";
+      const msg = v.rewritten ? L.stepRewriteDone(left) : L.stepRewriteSkipped;
+      addStep(dotCls, L.stepRewrite, tParts.join(" "), msg, null);
+    }
+  }
+
+  const detailsEl = $("details");
+  detailsEl.hidden = stepNo === 0;
+  // Auto-open trace when retry retrieval or rewrite happened so demo viewers immediately see agentic behavior
+  detailsEl.open = Boolean(v && (v.retrieval_retry || (Array.isArray(v.issues_first) && v.issues_first.length > 0)));
+}
+
+function renderResponse(data) {
+  const L = t();
+  const sources = Array.isArray(data.sources) ? data.sources : [];
+  const found = data.found !== false && Boolean(data.answer);
+  const displayAnswer = data.answer || (data.error ? "" : L.noAnswerFallback);
+
+  $("notfound-tag").hidden = Boolean(data.found) || Boolean(data.error);
+  $("refuse-hint").hidden = Boolean(data.found) || Boolean(data.error);
+  $("refuse-hint").textContent = L.refuseHint;
+
+  if (displayAnswer) {
+    $("answer-text").hidden = false;
+    renderAnswerText(displayAnswer, found, sources.length);
+  } else {
+    $("answer-text").hidden = true;
     $("answer-text").replaceChildren();
-    $("notfound-tag").hidden = true;
-    $("sources").hidden = true;
-    $("notes").replaceChildren(el("div", "note error", "请求失败：" + e.message + "。确认接口和数据库都在运行。"));
-    $("answer").hidden = false;
+  }
+
+  const notes = $("notes");
+  notes.replaceChildren();
+  for (const w of (Array.isArray(data.warnings) ? data.warnings : [])) {
+    notes.append(el("div", "note warn", w));
+  }
+  if (data.error) {
+    const errBox = el("div", "note error");
+    errBox.append(el("span", "", data.error));
+    const retry = el("button", "retry-btn", L.retryBtn);
+    retry.type = "button";
+    retry.addEventListener("click", () => ask(state.lastQuery, state.lastAsOf));
+    errBox.append(retry);
+    notes.append(errBox);
+  }
+
+  renderOutcomeAndTrace(data);
+  renderSources(sources);
+  $("answer").hidden = false;
+}
+
+function renderError(msg) {
+  const L = t();
+  $("outcome-row").replaceChildren();
+  $("notfound-tag").hidden = true;
+  $("refuse-hint").hidden = true;
+  $("missing-box").hidden = true;
+  $("answer-text").hidden = true;
+  $("answer-text").replaceChildren();
+  $("details").hidden = true;
+  $("sources").hidden = true;
+  $("answer-meta-right").textContent = "";
+
+  const errBox = el("div", "note error");
+  errBox.append(el("span", "", msg));
+  if (state.lastQuery) {
+    const retry = el("button", "retry-btn", L.retryBtn);
+    retry.type = "button";
+    retry.addEventListener("click", () => ask(state.lastQuery, state.lastAsOf));
+    errBox.append(retry);
+  }
+  $("notes").replaceChildren(errBox);
+  $("answer").hidden = false;
+}
+
+function pushHistory(q, asOf, data) {
+  const idx = state.history.findIndex((x) => x.q === q && x.asOf === asOf);
+  if (idx >= 0) state.history.splice(idx, 1);
+  state.history.unshift({ q, asOf, data });
+  if (state.history.length > 6) state.history.pop();
+  state.activeIdx = 0;
+  renderHistory();
+}
+
+async function ask(q, asOf = "") {
+  if (state.abortCtrl) state.abortCtrl.abort();
+  state.abortCtrl = new AbortController();
+  state.lastQuery = q;
+  state.lastAsOf = asOf;
+  state.lastData = null;
+  state.lastError = null;
+
+  $("go").disabled = true;
+  $("answer").hidden = true;
+  $("sources").hidden = true;
+  $("loading").hidden = false;
+
+  const t0 = Date.now();
+  $("loading-text").textContent = t().loadingText(0);
+  clearInterval(state.timer);
+  state.timer = setInterval(() => {
+    const sec = Math.floor((Date.now() - t0) / 1000);
+    $("loading-text").textContent = t().loadingText(sec);
+  }, 500);
+
+  const params = new URLSearchParams({ q });
+  if (asOf) params.set("as_of", asOf);
+
+  try {
+    const resp = await fetch("/ask?" + params.toString(), { signal: state.abortCtrl.signal });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const data = await resp.json();
+    state.lastData = data;
+    pushHistory(q, asOf, data);
+    renderResponse(data);
+  } catch (e) {
+    if (e && e.name === "AbortError") {
+      state.lastError = t().cancelledMsg;
+      renderError(state.lastError);
+    } else {
+      state.lastError = t().requestFailed(e && e.message ? e.message : String(e));
+      renderError(state.lastError);
+    }
   } finally {
-    clearInterval(timer);
+    clearInterval(state.timer);
+    state.abortCtrl = null;
     $("loading").hidden = true;
     $("go").disabled = false;
   }
 }
 
+// Event bindings
 $("ask-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const q = $("q").value.trim();
-  if (q) { history.replaceState(null, "", "?q=" + encodeURIComponent(q)); ask(q); }
+  const asOf = $("as-of").value.trim();
+  if (!q) return;
+  const params = new URLSearchParams({ q });
+  if (asOf) params.set("as_of", asOf);
+  history.replaceState(null, "", "?" + params.toString());
+  ask(q, asOf);
 });
-$("examples").append(...EXAMPLES.map((t) => {
-  const b = el("button", "", t);
-  b.type = "button";
-  b.addEventListener("click", () => { $("q").value = t; $("ask-form").requestSubmit(); });
-  return b;
-}));
 
+$("q").addEventListener("input", () => {
+  $("clear-q").hidden = !$("q").value;
+});
+$("clear-q").addEventListener("click", () => {
+  $("q").value = "";
+  $("clear-q").hidden = true;
+  $("q").focus();
+});
+
+$("as-of").addEventListener("change", updateAsOfHint);
+$("asof-reset").addEventListener("click", () => {
+  $("as-of").value = "";
+  updateAsOfHint();
+});
+
+$("cancel-req").addEventListener("click", () => {
+  if (state.abortCtrl) state.abortCtrl.abort();
+});
+
+document.querySelectorAll(".lang-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const lang = btn.dataset.lang;
+    if (I18N[lang]) {
+      state.lang = lang;
+      applyLocale();
+    }
+  });
+});
+
+// Initialize
+applyLocale();
 loadStatus();
-const initial = new URLSearchParams(location.search).get("q");   // 支持 /?q=... 直接打开一个问题，方便分享和录演示
-if (initial) { $("q").value = initial; ask(initial); }
+const initParams = new URLSearchParams(location.search);
+const initLang = initParams.get("lang");
+if (initLang && I18N[initLang]) {
+  state.lang = initLang;
+  applyLocale();
+}
+const initAsOf = initParams.get("as_of") || "";
+if (initAsOf) {
+  $("as-of").value = initAsOf;
+  updateAsOfHint();
+}
+const initQ = initParams.get("q");
+if (initQ) {
+  $("q").value = initQ;
+  $("clear-q").hidden = false;
+  ask(initQ, initAsOf);
+}
 </script>
 </body>
 </html>

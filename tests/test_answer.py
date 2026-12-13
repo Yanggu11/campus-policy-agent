@@ -86,7 +86,8 @@ def test_ask_endpoint(monkeypatch):
     monkeypatch.setattr(main, "connect", lambda: FakeConn())
     monkeypatch.setattr(main, "get_index", lambda: None)
     monkeypatch.setattr(main, "has_embeddings", lambda conn: True)
-    monkeypatch.setattr(main, "retrieve", lambda *a, **kw: Result(HITS, "hybrid", Rewrite("q")))
+    import app.agent.run as run
+    monkeypatch.setattr(run, "retrieve", lambda *a, **kw: Result(HITS, "hybrid", Rewrite("q")))   # /ask 走共用入口
     monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": "Réponse [1]."}))
     r = TestClient(main.app).get("/ask", params={"q": "absence examen"}).json()
     assert r["answer"] == "Réponse [1]." and r["sources"][0]["citation"].startswith("[cl-001")

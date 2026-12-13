@@ -22,13 +22,13 @@
   新提示要求只留核心概念、按子问题拆开
 - 代价：每题多一次大模型调用（实测中位 1.4 秒，最慢 2.1 秒）
 """
+import hashlib
 import json
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from app.config import settings
-from app.llm import LLMError, chat_json
+from app.llm import LLMError, chat_json, has_key
 
 GLOSSARY = json.loads((Path(__file__).parent / "glossary.json").read_text(encoding="utf-8"))
 
@@ -45,6 +45,7 @@ PROMPT = """你是检索助手。把学生的问题改写成用于检索法国�
 问题：{query}"""
 
 MAX_SUBQUERIES = 3
+REWRITE_MAX_TOKENS = 600
 
 
 @dataclass
@@ -89,15 +90,45 @@ def glossary_hint(query: str) -> str:
     return "\n".join(f"- {e['concept']}：法语 {', '.join(e['fr'])}；英语 {', '.join(e['en'])}" for e in entries)
 
 
-@lru_cache(maxsize=512)
-def llm_variants(query: str) -> tuple[str, ...]:
-    """调大模型改写，返回每条子查询的法语、英语说法。同一个问题只调一次（缓存）。
-    失败时抛 LLMError，由调用方走退路。"""
-    data = chat_json(PROMPT.format(glossary=glossary_hint(query), query=query),
-                     max_tokens=600, timeout=settings.rewrite_timeout)
+def rewrite_prompt(query: str) -> str:
+    return PROMPT.format(glossary=glossary_hint(query), query=query)
+
+
+def rewrite_profile() -> tuple[str, dict]:
+    """改写结果取决于什么：环节配置（供应商、地址、模型、思考模式）、提示词模板、术语表、子查询上限、max_tokens。
+    评测的改写缓存按这个分开存（evals/common.py），换模型或改提示词时不会误用别的配置的改写。"""
+    from app.llm import role_config
+    meta = role_config("rewrite").public() | {
+        "prompt": hashlib.sha256(PROMPT.encode("utf-8")).hexdigest()[:10],
+        "glossary": hashlib.sha256(json.dumps(GLOSSARY, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:10],
+        "max_subqueries": MAX_SUBQUERIES, "max_tokens": REWRITE_MAX_TOKENS}
+    key = hashlib.sha256(json.dumps(meta, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    return f"{meta['provider']}-{meta['model']}-{meta['thinking']}-{key}", meta
+
+
+def check_rewrite(data: dict) -> str | None:
+    """改写的必要字段：queries 是列表，且至少一项有非空的法语或英语查询。{} 或 {"queries": []} 都算无效。"""
     items = data.get("queries")
     if not isinstance(items, list):
-        raise LLMError("改写结果里没有 queries 列表")
+        return "没有 queries 列表"
+    if not any(isinstance(it, dict) and any(isinstance(v, str) and v.strip() for v in (it.get("fr"), it.get("en")))
+               for it in items):
+        return "queries 里没有可用的查询"
+    return None
+
+
+@lru_cache(maxsize=512)
+def llm_variants(query: str, private: bool = False) -> tuple[str, ...]:
+    """调大模型改写，返回每条子查询的法语、英语说法。同一个问题只调一次（缓存；失败不缓存）。
+    private：问题本身来自非公开文档（评测里的非公开题），发送前检查供应商权限。
+    失败时抛 LLMError，由调用方走退路。"""
+    # 无效输出在 chat_json 里就抛 LLMFormatError：不进调用缓存，也不进这里的 lru_cache（异常不缓存），下次会重试
+    data = chat_json(rewrite_prompt(query), role="rewrite", max_tokens=REWRITE_MAX_TOKENS, private=private,
+                     check=check_rewrite)
+    reason = check_rewrite(data)
+    if reason:
+        raise LLMError(f"改写结果无效：{reason}")
+    items = data["queries"]
     out = []
     for it in items[:MAX_SUBQUERIES]:
         if isinstance(it, dict):
@@ -115,12 +146,13 @@ def _dedupe(items: list[str], exclude: str) -> list[str]:
     return out
 
 
-def rewrite(query: str, use_llm: bool = True) -> Rewrite:
-    """原句 + 大模型改写；大模型不可用或失败 → 原句 + 术语表关键词；都没有 → 只用原句。"""
+def rewrite(query: str, use_llm: bool = True, private: bool = False) -> Rewrite:
+    """原句 + 大模型改写；大模型不可用或失败 → 原句 + 术语表关键词；都没有 → 只用原句。
+    只有 source == "llm" 是大模型改写成功的结果；评测的改写缓存只存这一种（evals/run_retrieval.py）。"""
     failed = False
-    if use_llm and settings.deepseek_api_key:
+    if use_llm and has_key("rewrite"):
         try:
-            variants = _dedupe(list(llm_variants(query)), query)
+            variants = _dedupe(list(llm_variants(query, private)), query)
             if variants:
                 return Rewrite(query, variants, "llm")
         except LLMError:

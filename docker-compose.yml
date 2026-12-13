@@ -29,9 +29,17 @@ services:
       INCLUDE_PRIVATE: ${INCLUDE_PRIVATE:-false}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
       HF_HUB_OFFLINE: "1"          # 模型用本机已下载好的，容器里不联网下载
-      # 查询改写的大模型：只发送用户问题；不设置时自动退回"只用术语表"
+      # 大模型（docs/decisions/008-llm-cost.md）：查询改写只发送用户问题，回答生成会发送检索到的原文片段；
+      # 没有 key 时改写只用术语表，/ask 只返回原文。供应商和地址只能是白名单里的（app/llm.py），不合格时服务不启动。
+      # 预设分开：容器（/ask、演示）用 API_LLM_PRESET，默认 formal（DeepSeek）；
+      # .env 里的 LLM_PRESET 只给宿主机上的评测脚本用（日常是 dev），不传进容器。
+      # 单个环节的覆盖（REWRITE_PROVIDER 等）也不传进容器，容器只跟预设走。
+      LLM_PRESET: ${API_LLM_PRESET:-formal}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-v4-flash}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+      QWEN_API_KEY: ${QWEN_API_KEY:-}
+      QWEN_MODEL: ${QWEN_MODEL:-qwen3.7-flash}
+      QWEN_BASE_URL: ${QWEN_BASE_URL:-https://maas.qianwenaiapi.com/compatible-mode/v1}
     ports:
       - "8001:8000"
     volumes:

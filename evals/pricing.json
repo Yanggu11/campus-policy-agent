@@ -1,0 +1,78 @@
+{
+ "checked": "2026-12-13",
+ "unit": "元 / 百万 token",
+ "notes": [
+  "推理（思考）token 按输出计费：千问官方页写明；DeepSeek 页没写，按输出算。两家的 completion_tokens 都已包含推理 token",
+  "DeepSeek 高峰时段（北京时间工作日 9–12、14–18）是空闲时段的两倍；法定节假日也算空闲，代码里没处理，按工作日算（会多估）",
+  "千问按单次请求的输入长度分档；本项目每次请求都远小于 32K，实际只用到第一档",
+  "deepseek-v4-flash 已下线，旧名字由 DeepSeek-V4.1-Flash-1017 代答，按 Flash 价计费"
+ ],
+ "deepseek": {
+  "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+  "models": {
+   "deepseek-flash": {
+    "offpeak": {
+     "miss": 1.0,
+     "hit": 0.02,
+     "output": 4.0
+    },
+    "peak": {
+     "miss": 2.0,
+     "hit": 0.04,
+     "output": 8.0
+    }
+   },
+   "deepseek-v4-flash": {
+    "same_as": "deepseek-flash"
+   }
+  }
+ },
+ "qwen": {
+  "source": "https://platform.qianwenai.com/docs/models/qwen3-7-flash",
+  "models": {
+   "qwen3.7-flash": {
+    "tiers": [
+     {
+      "max_prompt": 32000,
+      "miss": 0.2,
+      "hit": 0.04,
+      "output": 0.8
+     },
+     {
+      "max_prompt": 256000,
+      "miss": 0.6,
+      "hit": 0.12,
+      "output": 2.4
+     },
+     {
+      "max_prompt": 1000000,
+      "miss": 1.2,
+      "hit": 0.24,
+      "output": 4.8
+     }
+    ]
+   }
+  }
+ },
+ "baseline_per_item": {
+  "note": "运行前估算用：calls 是每题调用次数，其余是每次调用的平均 token。12-13 用 DeepSeek 在快速回归集 15 题上实测（--timing）；生成的 calls 用 E21 G3 全开发集的 1.42（快速回归集难题多，实测 1.67）。千问 token 量和 DeepSeek 相近（生成关思考时输出少得多，估算偏高）",
+  "rewrite": {
+   "calls": 1.0,
+   "prompt": 533,
+   "cache_ratio": 0.59,
+   "completion": 197
+  },
+  "answer": {
+   "calls": 1.42,
+   "prompt": 2221,
+   "cache_ratio": 0.45,
+   "completion": 705
+  },
+  "judge": {
+   "calls": 1.0,
+   "prompt": 2305,
+   "cache_ratio": 0.12,
+   "completion": 3534
+  }
+ }
+}

@@ -37,7 +37,7 @@ def test_llm_gets_only_matched_glossary_entries():
 def test_llm_used_even_when_glossary_hits(monkeypatch):
     # 术语表命中也调大模型：只用表里的关键词会丢掉问题里的其他内容（除颤器、担保人）
     monkeypatch.setattr(settings, "deepseek_api_key", "x")
-    monkeypatch.setattr(rw, "llm_variants", lambda q: ("défibrillateur résidence Léonard de Vinci",
+    monkeypatch.setattr(rw, "llm_variants", lambda q, private=False: ("défibrillateur résidence Léonard de Vinci",
                                                        "defibrillator Léonard de Vinci residence"))
     r = rw.rewrite("Léonard de Vinci 宿舍有除颤器吗？")
     assert r.source == "llm" and "défibrillateur" in r.variants[0]
@@ -70,7 +70,7 @@ def test_llm_bad_shape_is_a_failure(monkeypatch):
 
 def test_llm_output_deduplicated(monkeypatch):
     monkeypatch.setattr(settings, "deepseek_api_key", "x")
-    monkeypatch.setattr(rw, "llm_variants", lambda q: ("examen de rattrapage", "examen de rattrapage", "make-up exam"))
+    monkeypatch.setattr(rw, "llm_variants", lambda q, private=False: ("examen de rattrapage", "examen de rattrapage", "make-up exam"))
     r = rw.rewrite("make-up exam")
     assert r.source == "llm"
     assert r.variants == ["examen de rattrapage"]          # 重复的、和原句相同的都去掉
@@ -79,7 +79,7 @@ def test_llm_output_deduplicated(monkeypatch):
 def test_llm_failure_falls_back_to_glossary_then_original(monkeypatch):
     monkeypatch.setattr(settings, "deepseek_api_key", "x")
 
-    def boom(q):
+    def boom(q, private=False):
         raise LLMError("timeout")
     monkeypatch.setattr(rw, "llm_variants", boom)
     r = rw.rewrite("挂科了怎么办")

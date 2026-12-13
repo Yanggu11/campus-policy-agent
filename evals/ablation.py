@@ -20,10 +20,12 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 
 from app.db import connect
+from app.llm import collect, llm_summary, use_cache
 from app.retrieval.bm25 import build_index
 from evals.common import EVALS_DIR, has_evidence, load, load_cache, refuse_kind, results_dir, save_cache
-from evals.run_answer import judge_and_score, run_generation
-from evals.run_retrieval import evaluate, summarize_groups, summarize_rows
+from evals import common, cost, runopts
+from evals.run_answer import judge_and_score, run_generation, usage_entries
+from evals.run_retrieval import evaluate, reusable, summarize_groups, summarize_rows
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,29 @@ ANSWER_COLS = [("false_refusal_rate", "误拒率", True), ("miss_refusal_rate", 
                ("llm_calls_mean", "平均调用次数", True)]          # 第三项：越小越好
 
 
+def answer_key(r: dict) -> tuple:
+    """回答层的一组配置。不开 V1 时补检索策略和短提示不起作用，这几组算同一组，只跑一次。"""
+    return (r["mode"], r["rewrite"], r["dedupe"], r["v1"], r["v23"], r["retry"] if r["v1"] else None,
+            r["short"] and r["v1"], r["versions"])
+
+
+def answer_val(a: dict, k: str):
+    """回答层汇总里的一项。用了生成缓存（latency_valid=false）时延迟没有意义，表里显示 —。"""
+    if "latency" in k and a.get("latency_valid") is False:
+        return None
+    return a.get(k)
+
+
+def latency_note(results: list[dict]) -> str:
+    """延迟口径：加 --timing 时含现场改写；不加时只含检索 + 生成；用了生成缓存时不报。"""
+    ans = [r["answer"] for r in results if r.get("answer")]
+    if any(a.get("latency_valid") is False for a in ans):
+        return "延迟：这次复用了生成缓存，延迟没有意义，表里不报（要测延迟加 --timing）。"
+    if ans and all(a.get("latency_with_rewrite", True) for a in ans):
+        return "端到端 = 查询改写（现场调用计时）+ 检索 + 生成（含补检索、重写）。"
+    return "端到端 = 检索 + 生成（含补检索、重写），不含查询改写（没加 --timing），和 P95（不含改写）同口径。"
+
+
 def fmt(v, digits=2) -> str:
     return "—" if v is None else f"{v:.{digits}f}"
 
@@ -110,7 +135,7 @@ def markdown_table(results: list[dict], with_answer: bool) -> str:
         cells.append("" if base is None else delta(rs["hit@6"], base["retrieval"]["全部"]["hit@6"]))
         if with_answer:
             a = r.get("answer") or {}
-            cells += [fmt(a.get(k), 1 if k in ("latency_p95", "llm_calls_mean") else 2) for k, _, _ in ANSWER_COLS]
+            cells += [fmt(answer_val(a, k), 1 if k in ("latency_p95", "llm_calls_mean") else 2) for k, _, _ in ANSWER_COLS]
         lines.append("| " + " | ".join(cells) + " |")
         if r["kind"] == "chain":
             prev = r
@@ -150,8 +175,8 @@ def extra_table(results: list[dict]) -> str:
     for r in rows:
         a = r["answer"]
         lines.append(f"| {r['label']} | " + " | ".join(
-            str(a.get(k)) if k.startswith("n_") else fmt(a.get(k), 1 if "latency" in k else 2) for k, _ in cols) + " |")
-    lines.append("\n端到端 = 查询改写（现场调用计时）+ 检索 + 生成（含补检索、重写）。无依据断言：在模型拿到的全部资料里"
+            str(a.get(k)) if k.startswith("n_") else fmt(answer_val(a, k), 1 if "latency" in k else 2) for k, _ in cols) + " |")
+    lines.append("\n" + latency_note(results) + "无依据断言：在模型拿到的全部资料里"
                  "都找不到依据的事实句，拒答时给的背景也算。")
     return "\n".join(lines)
 
@@ -266,19 +291,37 @@ def main() -> None:
     ap.add_argument("--reviewed-only", action="store_true", help="只算本人核对过的题（对外报告时用）")
     ap.add_argument("--only", help="逗号分隔的配置名，只跑这几组：" + ",".join(c.key for c in CONFIGS))
     ap.add_argument("--private", action="store_true", help="全量索引 + 非公开题；结果和改写缓存写到 evals/private/")
+    runopts.add_args(ap, answer=True)
     args = ap.parse_args()
+    runopts.apply(args)
 
     configs = [c for c in CONFIGS if not args.only or c.key in args.only.split(",")]
-    items = [i for i in load(args.split, args.private) if i["reviewed"] or not args.reviewed_only]
+    items = runopts.select([i for i in load(args.split, args.private) if i["reviewed"] or not args.reviewed_only],
+                           args, args.split)
     answerable = [i for i in items if has_evidence(i)]          # 有依据的题 + insufficient 题
     cache = load_cache(args.private)
-    missing = [i["id"] for i in answerable if i["question"] not in cache]
-    if missing and any(c.rewrite for c in configs):
+    use_rw = any(c.rewrite for c in configs)
+    missing = [i["id"] for i in answerable if not reusable(i["question"], cache)] if use_rw else []
+    if missing:
         print(f"注意：{len(missing)} 道题还没有存盘的改写结果，这次会调大模型补上（{missing[:5]}…）")
+
+    # 先估算整次运行的费用，超预算先确认；确认之前不发任何请求（检索阶段补改写也要花钱）
+    groups = {answer_key(asdict(c)): c.rewrite for c in configs if not c.reference}
+    n_ans = len(items) * len(groups) if args.answer else 0
+    if not use_rw:
+        n_rw = 0
+    elif args.answer and args.timing:      # 检索阶段补缺的有依据题，回答层每组每题现场计时一次（缺的题直接用计时那次）
+        n_rw = runopts.rewrite_misses(answerable, cache) + len(items) * sum(groups.values())
+    else:                                  # 只补缓存里缺的题；回答层还要补应拒答题的改写
+        n_rw = runopts.rewrite_misses(items if args.answer else answerable, cache)
+    est = cost.estimate({"rewrite": n_rw, "answer": n_ans, "judge": n_ans})
+    if est["total"]:
+        print((f"回答层 {len(groups)} 组 × {len(items)} 题。" if args.answer else "") + cost.format_estimate(est))
+        runopts.confirm_budget(est["total"], args)
 
     results = []
     ranks_now: dict[bool, dict[str, list]] = {}   # 当前系统第一轮检索每题各证据组的名次（按版本规则开关分）：量充分性判断准不准要用
-    with connect() as conn:
+    with connect() as conn, collect() as retrieval_calls:
         idx = build_index(conn, args.private)
         for c in configs:
             rows = evaluate(conn, idx, answerable, cache, c.mode, c.rewrite, dedupe=c.dedupe, private=args.private,
@@ -289,41 +332,52 @@ def main() -> None:
                             "groups": summarize_groups(rows),
                             "misses": [r["id"] for r in rows if r["hit@6"] < 1]})
             print(f"  检索 {c.key:<8} Hit@6 {results[-1]['retrieval']['全部']['hit@6']:.2f}")
-    if any(c.rewrite for c in configs):
+    if use_rw and common.REWRITE_PROFILE != common.LEGACY:
         save_cache(cache, args.private)
 
+    all_rows: list[dict] = []
     if args.answer:
         done: dict[tuple, dict] = {}       # 「当前系统 − 改写」和递进链的「+ 去重」是同一组配置，不重复跑
-        for r in results:
-            if r["reference"]:
-                continue
-            key = (r["mode"], r["rewrite"], r["dedupe"], r["v1"], r["v23"], r["retry"] if r["v1"] else None,
-                   r["short"] and r["v1"], r["versions"])
-            if key not in done:
-                print(f"\n回答层：{r['label']}")
-                gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4],
-                                     retry=r["retry"], short_retry=r["short"], versions=r["versions"])
-                scores, summary = judge_and_score(items, gen)
-                done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now.get(key[-1], {})) if (key[3] or key[4]) else None,
-                                       "stages": stage_report(gen)}
-                if r["kind"] == "verify" or r["key"] == "rewrite":
-                    out_dir = results_dir(args.private)
-                    out_dir.mkdir(parents=True, exist_ok=True)
-                    (out_dir / f"answer-{args.split}-{r['key']}.json").write_text(
-                        json.dumps({"summary": summary, "scores": scores, "rows": gen}, ensure_ascii=False, indent=1),
-                        encoding="utf-8")
-            r["answer"] = done[key]
+        with use_cache(runopts.LLM_CACHE_DIR, runopts.cache_roles(args)):
+            for r in results:
+                if r["reference"]:
+                    continue
+                key = answer_key(r)
+                if key not in done:
+                    print(f"\n回答层：{r['label']}")
+                    gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4],
+                                         retry=r["retry"], short_retry=r["short"], versions=r["versions"],
+                                         timing=args.timing)
+                    scores, summary = judge_and_score(items, gen)
+                    all_rows += gen.values()
+                    done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now.get(key[-1], {})) if (key[3] or key[4]) else None,
+                                           "stages": stage_report(gen)}
+                    if r["kind"] == "verify" or r["key"] == "rewrite":
+                        out_dir = results_dir(args.private)
+                        out_dir.mkdir(parents=True, exist_ok=True)
+                        # 文件名带快速集 / 模型配置后缀（runopts.suffix），不同配置的逐组结果不会互相覆盖
+                        (out_dir / f"answer-{args.split}-{r['key']}{runopts.suffix(args)}.json").write_text(
+                            json.dumps({"summary": summary, "scores": scores, "rows": gen}, ensure_ascii=False, indent=1),
+                            encoding="utf-8")
+                r["answer"] = done[key]
+    if retrieval_calls or all_rows:
+        total = cost.report(list(retrieval_calls) + usage_entries(all_rows))
+        print("\n整次消融的费用（含检索阶段补的改写）：\n" + cost.format_report(total))
+        print("  " + cost.format_estimate(est))
 
     n_ans, n_unans = sum(i["answerable"] for i in items), sum(not i["answerable"] for i in items)
     n_ins = sum(i.get("refuse_kind") == "insufficient" for i in items)
+    llm_line = "模型：" + "；".join(f"{cost.ROLE_NAMES[k]} {v.get('provider')}/{v.get('model')}（思考 {v.get('thinking')}）"
+                                    for k, v in llm_summary().items())
     title = (f"# 消融实验（{args.split}，{len(items)} 题：有依据 {n_ans}、应拒答 {n_unans}"
              f"{f'（其中只有部分依据 {n_ins}）' if n_ins else ''}"
              f"{'，全量索引' if args.private else '，只用公开文档'}"
              f"{'，只含本人核对过的题' if args.reviewed_only else ''}）")
     md = "\n\n".join([
         title,
+        llm_line,
         "递进行：每行比上一行多一个模块，Δ 相对上一行。「当前系统 − X」行：Δ 相对当前系统。"
-        "检索取前 6 条（和 /ask 一致），改写读存盘结果。",
+        "检索取前 6 条（和 /ask 一致），改写读存盘结果。" + (latency_note(results) if args.answer else ""),
         markdown_table(results, args.answer),
         "## 各题型 Hit@6",
         by_type_table(results),
@@ -339,7 +393,7 @@ def main() -> None:
         "\n".join(f"- {r['label']}：{', '.join(r['misses']) or '无'}" for r in results),
     ]) + "\n"
     print("\n" + md)
-    stem = f"ablation-{args.split}{'-answer' if args.answer else ''}"
+    stem = f"ablation-{args.split}{'-answer' if args.answer else ''}{runopts.suffix(args)}"
     out = results_dir(args.private)
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{stem}.md").write_text(md, encoding="utf-8")

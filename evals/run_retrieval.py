@@ -22,16 +22,38 @@ from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import retrieve
 from app.retrieval.rewrite import Rewrite, rewrite
-from evals.common import (EVALS_DIR, group_ranks, has_evidence, item_as_of, load, load_cache, results_dir,
+from evals import common
+from app.llm import collect
+from evals import cost, runopts
+from evals.common import (EVALS_DIR, current_profile, group_ranks, has_evidence, item_as_of, load, load_cache, results_dir,
                           retrieval_scores, save_cache)
 
 K = 6            # 和 /ask 给大模型看的条数一致
 DIAG_K = 20      # 没进前 6 时，再看看排在第几
 
 
-def cached_rewrite(q: str, cache: dict, refresh: bool) -> Rewrite:
-    if refresh or q not in cache:
-        r = rewrite(q)
+def reusable(q: str, cache: dict) -> bool:
+    """存盘的改写能不能直接用。当前配置的缓存只认大模型改写成功的结果（source == "llm"）；
+    12-13 以前误存进去的兜底结果（超时后退回术语表）当作没有，下次重新请求。LEGACY 是历史记录，原样用。"""
+    e = cache.get(q)
+    return e is not None and (common.REWRITE_PROFILE == common.LEGACY or e.get("source") == "llm")
+
+
+def cached_rewrite(q: str, cache: dict, refresh: bool, private: bool = False,
+                   fresh: Rewrite | None = None) -> Rewrite:
+    """读存盘的改写（当前改写配置那一份）；没有就现场调一次。旧缓存（LEGACY）缺的题不补。
+
+    只把成功的大模型改写存进缓存：失败时这一次用兜底（和 /ask 一样），但不存，下次还会重新请求。
+    private：这道题是非公开题（问题文本来自非公开文档）。fresh：调用方刚现场调过的改写（--timing 计时那次），
+    缓存里没有时直接用它，不再调第二次。"""
+    if refresh or not reusable(q, cache):
+        if common.REWRITE_PROFILE == common.LEGACY:
+            raise ValueError(f"旧改写缓存里没有这道题，不能用新模型补：{q}")
+        r = fresh if fresh is not None and not refresh else rewrite(q, private=private)
+        if r.source != "llm":
+            if not reusable(q, cache):
+                cache.pop(q, None)          # 以前误存的兜底结果不再写回；refresh 失败时保留原来成功的那条
+            return r
         cache[q] = {"variants": r.variants, "source": r.source}
     return Rewrite(q, cache[q]["variants"], cache[q]["source"])
 
@@ -54,7 +76,7 @@ def evaluate(conn, idx, items: list[dict], cache: dict, mode: str, use_rewrite: 
     rows = []
     for it in items:
         q = it["question"]
-        rw = cached_rewrite(q, cache, refresh) if use_rewrite else Rewrite(q)
+        rw = cached_rewrite(q, cache, refresh, private=it.get("private", False)) if use_rewrite else Rewrite(q)
         run = lambda k: retrieve(conn, idx, emb, settings.embedding_model, q, k, mode,
                                  use_rewrite, private, True, rw=rw, dedupe=dedupe,
                                  versions=versions, as_of=item_as_of(it)).hits
@@ -97,19 +119,27 @@ def main() -> None:
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--reviewed-only", action="store_true", help="只算本人核对过的题（对外报告时用）")
     ap.add_argument("--private", action="store_true", help="全量索引 + 非公开题；结果和改写缓存写到 evals/private/")
+    runopts.add_args(ap)
     args = ap.parse_args()
+    runopts.apply(args)
 
-    items = [i for i in load(args.split, args.private)
-             if has_evidence(i) and (i["reviewed"] or not args.reviewed_only)]
+    items = runopts.select([i for i in load(args.split, args.private)
+                            if has_evidence(i) and (i["reviewed"] or not args.reviewed_only)], args, args.split)
+    profile = current_profile()
+    print(f"改写配置：{profile[0]}（缓存里没有的题会现场调一次改写）")
     cache = load_cache(args.private)
-    with connect() as conn:
+    with connect() as conn, collect() as calls:
         idx = build_index(conn, args.private)
         rows = evaluate(conn, idx, items, cache, args.mode, not args.no_rewrite, refresh=args.refresh,
                         private=args.private)
-    if not args.no_rewrite:
+    if not args.no_rewrite and common.REWRITE_PROFILE != common.LEGACY:
         save_cache(cache, args.private)
+    if calls:
+        print("改写调用费用：\n" + cost.format_report(cost.report(calls)))
 
-    tag = f"{args.split}-{args.mode}{'-norewrite' if args.no_rewrite else ''}"
+    tag = (f"{args.split}-{args.mode}{'-norewrite' if args.no_rewrite else ''}{'-quick' if args.quick else ''}"
+           + ("" if args.no_rewrite else "-rw-" + ("legacy" if profile[0] == common.LEGACY
+                                                    else f"{profile[1]['provider']}-{profile[1]['thinking']}")))
     print(f"\n{tag}{'（全量索引）' if args.private else ''}：{len(rows)} 道有证据的题（名次 = 每个证据组在前 {K} 条里第一次出现的位置）\n")
     for r in rows:
         show = "/".join(str(x) if x else f">{K}" for x in r["ranks"])
@@ -122,7 +152,8 @@ def main() -> None:
         print(f"  {name:<14}{sm['n']:>4}" + "".join(f"{sm[m]:>10.2f}" for m in METRICS))
     out = results_dir(args.private) / f"{tag}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"summary": summary, "groups": groups, "rows": rows}, ensure_ascii=False, indent=1),
+    out.write_text(json.dumps({"summary": summary, "groups": groups, "rewrite_profile": {"name": profile[0], "meta": profile[1]},
+                               "rows": rows}, ensure_ascii=False, indent=1),
                    encoding="utf-8")
     print(f"\n结果已写入 {out.relative_to(EVALS_DIR.parent)}（rr 的平均就是 MRR）")
 

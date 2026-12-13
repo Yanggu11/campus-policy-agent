@@ -42,7 +42,7 @@ curl -G http://localhost:8001/ask --data-urlencode "q=考试缺席了怎么办"
 
 返回里 `found=false` 表示资料里没有依据（拒答）；`warnings` 提示没标出处、引用了不存在的编号、依据可能过期等情况。
 
-大模型：在 `.env` 里填 `DEEPSEEK_API_KEY`。
+大模型：在 `.env` 里填 `DEEPSEEK_API_KEY`（正式评测和 `/ask` 默认用它）；日常开发可以再填 `QWEN_API_KEY` 并设 `LLM_PRESET=dev`，三个环节都换成更便宜的千问（[决策 008](docs/decisions/008-llm-cost.md)）。`LLM_PRESET` 只影响宿主机上的评测脚本；容器里的 `/ask` 用 `API_LLM_PRESET`，默认 DeepSeek。
 - 查询改写：每个问题调一次大模型，问了几件事就拆成几条查询，术语表当提示（只发送问题和术语条目）。
 - 回答生成：会把检索到的原文片段发给大模型（见[决策 005](docs/decisions/005-cited-answer.md)）。
 - 不填 key 或大模型失败时：查询改写只用原句和术语表关键词，`/ask` 只返回检索到的原文。
@@ -57,6 +57,11 @@ uv run python -m evals.run_retrieval dev    # 检索指标 Hit@k / Recall@6 / MR
 uv run python -m evals.run_answer dev       # 回答指标：拒答 / 误拒、引用正确率、要点覆盖、延迟（大模型评判）
 uv run python -m evals.ablation dev          # 消融：从纯向量 RAG 起每次加一个模块，再从当前系统每次去掉一个；--answer 同时跑回答指标
 # 以上评测命令加 --private：用全部文档建索引、合并 evals/private/ 里的题，结果写到 evals/private/（不进仓库）
+
+# 日常回归（千问、15 题快速回归集、复用没变的生成和评判结果；运行前给预计费用，结束报实际费用）
+uv run python -m evals.run_answer dev --llm dev --quick
+# 正式评测（DeepSeek、测端到端延迟、不复用生成结果）
+uv run python -m evals.run_answer dev --llm formal --timing
 ```
 
 目前有 55 题公开开发集（全部已核对，含 12-11 补的 5 道 `insufficient` 题）和 5 道非公开版本题，开发集数字只用来调系统，不对外报告；测试集 100 题 1 月出题。

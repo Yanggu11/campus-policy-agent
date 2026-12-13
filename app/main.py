@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 from app.answer import answer_verified
 from app.config import settings
 from app.db import connect
+from app.llm import check_llm_config, has_key, llm_summary
 from app.retrieval.bm25 import BM25Index, build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import Mode, retrieve, retrieve_more
@@ -45,6 +46,7 @@ def warm_up() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    check_llm_config()          # 供应商不在白名单、或不允许接触非公开文档却开着 INCLUDE_PRIVATE：直接拒绝启动
     threading.Thread(target=warm_up, daemon=True).start()
     yield
 
@@ -78,7 +80,8 @@ def health() -> dict:
         "db": check_db(),
         "docs_dir_exists": settings.docs_dir.is_dir(),
         "include_private": settings.include_private,
-        "llm": bool(settings.deepseek_api_key),   # 查询改写和回答生成都用它
+        "llm": has_key("answer") and has_key("rewrite"),
+        "llm_roles": llm_summary(),               # 各环节用哪家、哪个模型（不含密钥）
     }
 
 

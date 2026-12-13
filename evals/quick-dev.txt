@@ -1,0 +1,15 @@
+# 快速回归集（日常开发用，12-13 选）：覆盖每种题型、中英法三种语言、两类拒答题和已知的问题题。
+# 非公开的版本题在 evals/private/quick-dev.txt（--private 时加进来）。改动这个列表后，以前的 -quick 结果不能直接比
+dev-001  # fact zh
+dev-005  # fact fr
+dev-008  # semantic zh，要点只覆盖一半
+dev-033  # semantic en，检索没进前 6
+dev-014  # cross_lingual zh，一问两事
+dev-039  # cross_lingual en，检索没进前 6、误拒
+dev-020  # conflict zh，检索没进前 6、误拒
+dev-021  # multi_hop zh，要点一半、有无依据断言
+dev-047  # multi_hop fr
+dev-024  # 应拒答 none zh
+dev-050  # 应拒答 none fr
+dev-052  # 部分依据 insufficient zh
+dev-055  # 部分依据 insufficient en

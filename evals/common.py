@@ -92,20 +92,48 @@ def cache_path(private: bool) -> Path:
     return (PRIVATE_DIR if private else EVALS_DIR) / "cache" / "rewrite.json"
 
 
-def load_cache(private: bool) -> dict:
-    """改写缓存。非公开模式先读公开缓存再叠上非公开缓存：公开题在两种索引上用同一份改写结果。"""
+# 改写缓存按"改写配置"分开存（12-13 起）：供应商、模型、思考模式、提示词、术语表任何一项变了都是另一份，
+# 对比模型时不会误用另一个模型的改写。12-13 以前存的（deepseek-v4-flash，提示词版本有新有旧）归到 LEGACY，
+# 只在 --rewrite-cache legacy 时用，用来和以前的检索数字对比；LEGACY 缺的题不补（那个模型已经下线）。
+LEGACY = "legacy-deepseek-v4-flash"
+LEGACY_META = {"provider": "deepseek", "model": "deepseek-v4-flash", "thinking": "default",
+               "note": "12-13 以前的改写缓存，按问题存，没记提示词版本；模型已下线"}
+REWRITE_PROFILE: str | None = None       # 命令行 --rewrite-cache legacy 时设成 LEGACY；None = 按当前配置
+
+
+def current_profile() -> tuple[str, dict]:
+    if REWRITE_PROFILE == LEGACY:
+        return LEGACY, LEGACY_META
+    from app.retrieval.rewrite import rewrite_profile
+    return rewrite_profile()
+
+
+def _read_profiles(p: Path) -> dict:
+    if not p.exists():
+        return {}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if data.get("format") != 2:                       # 旧格式：问题 → 改写，全部算 LEGACY
+        return {LEGACY: {"meta": LEGACY_META, "items": data}}
+    return data["profiles"]
+
+
+def load_cache(private: bool, profile: str | None = None) -> dict:
+    """某个改写配置的缓存（问题 → 改写）。非公开模式先读公开缓存再叠上非公开缓存：公开题在两种索引上用同一份改写结果。"""
+    name = profile or current_profile()[0]
     cache = {}
     for p in [cache_path(False)] + ([cache_path(True)] if private else []):
-        if p.exists():
-            cache |= json.loads(p.read_text(encoding="utf-8"))
+        cache |= _read_profiles(p).get(name, {}).get("items", {})
     return cache
 
 
-def save_cache(cache: dict, private: bool) -> None:
-    """非公开模式只写非公开缓存：里面有非公开题的问题原文。"""
+def save_cache(cache: dict, private: bool, profile: str | None = None) -> None:
+    """非公开模式只写非公开缓存：里面有非公开题的问题原文。别的配置的缓存原样保留。"""
+    name, meta = (profile, LEGACY_META if profile == LEGACY else {}) if profile else current_profile()
     p = cache_path(private)
+    profiles = _read_profiles(p)
+    profiles[name] = {"meta": meta or profiles.get(name, {}).get("meta", {}), "items": cache}
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+    p.write_text(json.dumps({"format": 2, "profiles": profiles}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def item_matches(ev: dict, doc_id: str, text: str) -> bool:

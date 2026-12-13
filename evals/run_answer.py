@@ -11,17 +11,23 @@
 - 要点覆盖率（大模型评判）：answer_points 被覆盖的比例；误拒的题算 0
 - 无依据断言率（大模型评判）：所有回答（含拒答时给的背景、应拒答题的回答）里，在模型拿到的全部资料中都找不到依据的
   事实句占比。和漏拒率分开：漏拒率看拒答判断（found），这一项看正文有没有编造（12-12 加）
-- 延迟（端到端）：查询改写 + 检索 + 生成（含补检索、重写）的 P50 / P95。改写现场调一次计时，检索仍用存盘的改写结果，
-  保证各组检索一致。latency_no_rewrite_p95 是不含改写的旧口径（12-12 以前的数字都是这个）
-- 平均模型调用次数：每题改写 + 生成 + 补检索后再生成 + 重写 + 格式重试，不含评判
+- 延迟（端到端）：查询改写 + 检索 + 生成（含补检索、重写）的 P50 / P95。只在 --timing 时测：改写现场调一次计时，
+  检索仍用存盘的改写结果，保证各组检索一致。不加 --timing（12-13 起的默认）时不调这次改写，延迟只含检索 + 生成，
+  和 latency_no_rewrite_p95（12-12 以前的口径）一致；用了生成缓存时延迟没有意义（latency_valid=false）
+- 平均模型调用次数：每题改写 + 生成 + 补检索后再生成 + 重写 + 格式重试，不含评判；命中缓存的也算
+- 费用（12-13 加）：改写、生成、评判分开报 token 和费用（evals/cost.py，价格表 evals/pricing.json），运行前先给预计费用
 
 用法：
+  uv run python -m evals.run_answer dev --llm dev --quick        # 日常回归：千问、15 题、复用缓存（约几分钱）
+  uv run python -m evals.run_answer dev --llm formal --timing    # 正式评测：DeepSeek、测延迟、不复用生成结果
   uv run python -m evals.run_answer dev                # 生成 + 评判
   uv run python -m evals.run_answer dev --judge-only   # 不重新生成，只对上次存下的回答重新评判（调评判提示词时用）
   uv run python -m evals.run_answer dev --tag run2     # 结果另存一份，同一配置跑几次看波动
   uv run python -m evals.run_answer dev --private      # 全量索引 + 非公开题，结果写到 evals/private/results/
 
-评判模型和生成模型都是 DeepSeek，可能偏向给自己高分：每句的判断和理由都存进结果文件，要人工抽查。
+评判模型和生成模型通常是同一家，可能偏向给自己高分：每句的判断和理由都存进结果文件，要人工抽查。
+结果的 summary.llm 写明三个环节各用的哪家、哪个模型、是否思考；summary.cost 是用量和费用。
+其余省钱选项（--quick、--no-cache、--budget、--rewrite-cache）见 evals/runopts.py。
 """
 import argparse
 import json
@@ -31,14 +37,14 @@ import time
 from app.answer import MAX_SOURCE_CHARS, answer_verified, source_note
 from app.config import settings
 from app.db import connect
-from app import llm
-from app.llm import LLMError, LLMFormatError, chat_json, collect
+from app.llm import LLMError, LLMFormatError, chat_json, collect, llm_summary, use_cache
 from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import retrieve, retrieve_more
 from app.retrieval.rewrite import Rewrite, llm_variants, rewrite
 from evals.common import (EVALS_DIR, has_evidence, item_as_of, item_matches, load, load_cache, refuse_kind,
                           results_dir, save_cache)
+from evals import common, cost, runopts
 from evals.run_retrieval import cached_rewrite
 
 JUDGE_SYSTEM = """你是严格的评审，检查一个校园制度问答系统的回答。只依据给出的原文判断，不用你自己的知识。
@@ -82,16 +88,36 @@ def judge_prompt(question: str, answer: str, sources: list[dict], points: list[s
     return text
 
 
+def judge_checker(points: list[str], missing: list[str] | None):
+    """评判的必要字段：claims 是列表；给了参考要点时 points 要逐条判（条数和要点数一致，covered 是布尔值）；
+    insufficient 题要有 missing 列表。
+    {} 或缺 points 以前会被当成"一点都没覆盖"记零分并存进缓存；多返回的条目会让覆盖率超过 100%
+    （1 个要点收到两个 true 记 2.0）。现在都算格式错误，重试，不缓存。"""
+    def check(data: dict) -> str | None:
+        if not isinstance(data.get("claims"), list):
+            return "没有 claims 列表"
+        pts = data.get("points")
+        if points:
+            if not isinstance(pts, list) or len(pts) != len(points):
+                return f"参考要点没有逐条判（{len(points)} 个要点，返回 {len(pts) if isinstance(pts, list) else '无'}）"
+            if not all(isinstance(p, dict) and isinstance(p.get("covered"), bool) for p in pts):
+                return "参考要点的 covered 不是布尔值"
+        if missing and not isinstance(data.get("missing"), list):
+            return "没有 missing 列表"
+        return None
+    return check
+
+
 def judge(question: str, answer: str, sources: list[dict], points: list[str], tries: int = 2,
-          missing: list[str] | None = None, uncited: list[dict] | None = None) -> dict:
+          missing: list[str] | None = None, uncited: list[dict] | None = None, private: bool = False) -> dict:
     # 评判要逐句核对，推理很长：3000 token 时 8/22 题推理用完、正文为空，所以给到 8000，失败再试一次。
     # 12-12 加了"没引用的资料"以后，60 题里有 1–2 题 8000 也被截断：截断时第二次给 12000
     max_tokens = 8000
     for t in range(tries):
         try:
             data = chat_json(judge_prompt(question, answer, sources, points, missing, uncited),
-                             system=JUDGE_SYSTEM_MISSING if missing else JUDGE_SYSTEM,
-                             max_tokens=max_tokens, timeout=240)
+                             role="judge", system=JUDGE_SYSTEM_MISSING if missing else JUDGE_SYSTEM,
+                             max_tokens=max_tokens, private=private, check=judge_checker(points, missing))
             break
         except LLMError as e:
             if t == tries - 1:
@@ -193,11 +219,14 @@ def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float]
 def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = True,
                    dedupe: bool = True, private: bool = False,
                    v1: bool | None = None, v23: bool | None = None, retry: str | None = None,
-                   short_retry: bool | None = None, versions: bool | None = None) -> dict[str, dict]:
+                   short_retry: bool | None = None, versions: bool | None = None,
+                   timing: bool = False) -> dict[str, dict]:
     """默认就是 /ask 的配置；消融脚本传入别的检索配置。private：检索包括非公开文档。
     v1 / v23 / retry：Verifier 的开关和补检索策略（docs/verifier-design.md），不传时和 /ask 一样读配置。
 
-    端到端延迟：改写现场调一次（清掉进程内缓存）只为计时，检索用存盘的改写结果，各组检索才一致。
+    timing：正式测端到端延迟时才开。改写现场调一次（清掉进程内缓存）只为计时，检索用存盘的改写结果，各组检索才一致；
+    存盘里没有这道题时直接用计时那次的结果（成功才存），不再多调一次。
+    不开时不调这次改写（省一次调用），延迟里没有改写这一项；存盘里缺的题仍会现场补一次。
 
     versions：版本规则，不传时读配置。开着时把题目的 as_of（没写就是 EVAL_AS_OF）当"今天"传给检索。"""
     versions = settings.version_rules if versions is None else versions
@@ -209,13 +238,16 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
         emb().encode(["warmup"])
         for it in items:
             q = it["question"]
-            rw = cached_rewrite(q, cache, False) if use_rewrite else Rewrite(q)
-            c0 = llm.call_count()
-            tr = time.perf_counter()
+            q_private = it.get("private", False)          # 非公开题：问题文本也来自非公开文档
             with collect() as rw_calls:
-                if use_rewrite:
+                tr = time.perf_counter()
+                if use_rewrite and timing:
                     llm_variants.cache_clear()
-                    rewrite(q)                     # 只计时；/ask 里这一步在检索前现场调
+                    live = rewrite(q, private=q_private)   # 计时；/ask 里这一步在检索前现场调
+                    t_rw = time.perf_counter() - tr
+                    rw = cached_rewrite(q, cache, False, private=q_private, fresh=live)
+                else:
+                    rw = cached_rewrite(q, cache, False, private=q_private) if use_rewrite else Rewrite(q)
             t0 = time.perf_counter()
             as_of = item_as_of(it)
             hits = retrieve(conn, idx, emb, settings.embedding_model, q, settings.answer_k, mode,
@@ -225,31 +257,39 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
             def more(queries, limit, q=q, rw=rw, hits=hits, as_of=as_of):
                 return retrieve_more(conn, idx, emb, settings.embedding_model, q, rw, queries, private, True,
                                      exclude=hits, limit=limit, versions=versions, as_of=as_of)
-            a = answer_verified(q, hits, more,
-                                v1=settings.verify_v1 if v1 is None else v1,
-                                v23=settings.verify_v23 if v23 is None else v23,
-                                retry=settings.verify_retry if retry is None else retry,
-                                short_retry=settings.verify_short_retry if short_retry is None else short_retry)
+            with collect() as gen_calls:
+                a = answer_verified(q, hits, more,
+                                    v1=settings.verify_v1 if v1 is None else v1,
+                                    v23=settings.verify_v23 if v23 is None else v23,
+                                    retry=settings.verify_retry if retry is None else retry,
+                                    short_retry=settings.verify_short_retry if short_retry is None else short_retry)
             t2 = time.perf_counter()
             rows[it["id"]] = {"question": q, "answer": a.text, "found": a.found, "warnings": a.warnings,
                               "error": a.error, "sources": a.sources,
                               "retrieved": [h.citation for h in hits], "as_of": it.get("as_of"),
                               "verify": a.verify,
                               # 模型看到但没引用的资料：评判"无依据断言"要用
-                              "uncited_context": [{k: c.get(k) for k in ("citation", "doc_id", "validity",
+                              "uncited_context": [{k: c.get(k) for k in ("citation", "doc_id", "validity", "access",
                                                                          "version", "version_note", "text")}
                                                   for c in a.context if c["n"] not in a.cited],
-                              "llm_calls": llm.call_count() - c0,
-                              "usage_rewrite": rw_calls,
-                              "latency": {"rewrite": round(t0 - tr, 2), "retrieve": round(t1 - t0, 2),
-                                          "generate": round(t2 - t1, 2)}}
-            print(f"  生成 {it['id']}  found={a.found}  {t2 - tr:.1f}s  调用 {rows[it['id']]['llm_calls']} 次")
-    save_cache(cache, private)
+                              # 每题的模型调用：/ask 里的改写（测延迟时是现场那次，否则按存盘改写是否来自大模型算 1 次）+ 生成
+                              "llm_calls": (len(rw_calls) if timing else int(use_rewrite and rw.source == "llm"))
+                                           + len(gen_calls),
+                              "usage_rewrite": rw_calls, "usage_answer": gen_calls,
+                              "latency": ({"rewrite": round(t_rw, 2)} if timing and use_rewrite else {})
+                                         | {"retrieve": round(t1 - t0, 2), "generate": round(t2 - t1, 2)}}
+            tag = "（生成命中缓存）" if gen_calls and all(c.get("cached") for c in gen_calls) else ""
+            print(f"  生成 {it['id']}  found={a.found}  {t2 - tr:.1f}s  调用 {rows[it['id']]['llm_calls']} 次{tag}")
+    if use_rewrite and common.REWRITE_PROFILE != common.LEGACY:
+        save_cache(cache, private)
     return rows
 
 
-def judge_and_score(items: list[dict], rows: dict[str, dict]) -> tuple[dict, dict]:
+def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool = False) -> tuple[dict, dict]:
     """请评判，再算每题分数和汇总。会把评判结果写回 rows。
+
+    judge_only：回答是以前存下的（--judge-only）。这时 summary.cost 只算这次的评判调用；
+    原来生成和改写的用量另放在 summary.cost_generation，标明是历史记录，不是这次花的。
 
     作答了的有证据题：引用、要点（insufficient 题加判缺的那几点）。12-12 起拒答和 none 题的回答也评判，
     只用来算无依据断言率（拒答时也可能给背景信息）；生成出错、没有正文的不评。"""
@@ -257,21 +297,49 @@ def judge_and_score(items: list[dict], rows: dict[str, dict]) -> tuple[dict, dic
         row = rows[it["id"]]
         row.pop("judge", None)
         row.pop("judge_error", None)
+        row["usage_judge"] = []
         if not row.get("error") and row["answer"].strip():
             answered = has_evidence(it) and row["found"]
-            try:
-                row["judge"] = judge(it["question"], row["answer"], row["sources"],
-                                     it["answer_points"] if answered else [],
-                                     missing=it.get("missing_point") if refuse_kind(it) == "insufficient" else None,
-                                     uncited=row.get("uncited_context"))
-            except LLMError as e:
-                row["judge_error"] = str(e)
-            print(f"  评判 {it['id']}")
+            # 非公开题、引用或没引用的资料里有非公开片段，都算带非公开内容（旧结果的未引用片段没记 access，按非公开算）
+            private = it.get("private", False) or any(s.get("access") != "public"
+                                                      for s in row["sources"] + (row.get("uncited_context") or []))
+            with collect() as calls:
+                try:
+                    row["judge"] = judge(it["question"], row["answer"], row["sources"],
+                                         it["answer_points"] if answered else [],
+                                         missing=it.get("missing_point") if refuse_kind(it) == "insufficient" else None,
+                                         uncited=row.get("uncited_context"), private=private)
+                except LLMError as e:
+                    row["judge_error"] = str(e)
+            row["usage_judge"] = calls
+            print(f"  评判 {it['id']}{'（命中缓存）' if calls and all(c.get('cached') for c in calls) else ''}")
     scores = {it["id"]: score_item(it, rows[it["id"]]) for it in items}
     lat0 = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
     lat = [x + rows[it["id"]]["latency"].get("rewrite", 0.0) for x, it in zip(lat0, items)]
     calls = [rows[it["id"]]["llm_calls"] for it in items if "llm_calls" in rows[it["id"]]]
-    return scores, summarize(items, scores, lat, lat0, calls)
+    summary = summarize(items, scores, lat, lat0, calls)
+    entries = usage_entries([rows[it["id"]] for it in items])
+    summary["latency_with_rewrite"] = all("rewrite" in rows[it["id"]]["latency"] for it in items)
+    summary["latency_valid"] = not any(e.get("cached") for e in entries if e.get("role") != "judge")
+    summary["llm"] = llm_summary()
+    if judge_only:
+        summary["cost"] = cost.report([e for e in entries if e.get("role") == "judge"])
+        summary["cost_generation"] = cost.report([e for e in entries if e.get("role") != "judge"]) | {
+            "note": "以前存下的回答的生成用量，不是这次花的"}
+    else:
+        summary["cost"] = cost.report(entries)
+    return scores, summary
+
+
+def usage_entries(rows: list[dict]) -> list[dict]:
+    """每题的全部调用记录：改写、生成（usage_answer；12-13 以前在 verify.usage 里）、评判。"""
+    out = []
+    for r in rows:
+        gen = r.get("usage_answer")
+        if gen is None:
+            gen = [c for calls in ((r.get("verify") or {}).get("usage") or {}).values() for c in calls]
+        out += r.get("usage_rewrite", []) + gen + r.get("usage_judge", [])
+    return out
 
 
 def main() -> None:
@@ -281,16 +349,35 @@ def main() -> None:
     ap.add_argument("--reviewed-only", action="store_true")
     ap.add_argument("--tag", default="", help="结果另存为 answer-<split>-<tag>.json：同一配置跑几次看生成波动时用")
     ap.add_argument("--private", action="store_true", help="全量索引 + 非公开题；结果和改写缓存写到 evals/private/")
+    runopts.add_args(ap, answer=True)
     args = ap.parse_args()
+    runopts.apply(args)
 
-    items = [i for i in load(args.split, args.private) if i["reviewed"] or not args.reviewed_only]
-    out = results_dir(args.private) / f"answer-{args.split}{'-' + args.tag if args.tag else ''}.json"
-    if args.judge_only:
-        rows = json.loads(out.read_text(encoding="utf-8"))["rows"]
-    else:
-        rows = run_generation(items, private=args.private)
+    items = runopts.select([i for i in load(args.split, args.private) if i["reviewed"] or not args.reviewed_only],
+                           args, args.split)
+    out = results_dir(args.private) / f"answer-{args.split}{runopts.suffix(args)}{'-' + args.tag if args.tag else ''}.json"
+    roles = runopts.cache_roles(args)
+    n_rw = 0 if args.judge_only else (len(items) if args.timing else runopts.rewrite_misses(items, load_cache(args.private)))
+    est = cost.estimate({"rewrite": n_rw, "answer": 0 if args.judge_only else len(items), "judge": len(items)})
+    print(f"{len(items)} 题；模型：" + "；".join(f"{cost.ROLE_NAMES[r]} {v.get('provider')}/{v.get('model')}"
+                                              f"（思考 {v.get('thinking')}）" for r, v in llm_summary().items()))
+    print(f"复用缓存的环节：{', '.join(cost.ROLE_NAMES[r] for r in sorted(roles)) or '无'}")
+    print(cost.format_estimate(est))
+    runopts.confirm_budget(est["total"], args)
 
-    scores, summary = judge_and_score(items, rows)
+    with use_cache(runopts.LLM_CACHE_DIR, roles) as cc:
+        if args.judge_only:
+            old = json.loads(out.read_text(encoding="utf-8"))
+            rows = old["rows"]
+        else:
+            rows = run_generation(items, private=args.private, timing=args.timing)
+        scores, summary = judge_and_score(items, rows, judge_only=args.judge_only)
+        if args.judge_only:      # 改写和生成的配置沿用原文件的记录，评判是这次的配置
+            summary["llm"] = (old["summary"].get("llm") or {}) | {"judge": summary["llm"]["judge"]}
+            summary["generation_reused"] = True
+        if cc:
+            summary["cache_hits"] = {r: {"hit": cc.hits[r], "miss": cc.misses[r]} for r in sorted(cc.roles)}
+    summary["estimate"] = est
 
     print(f"\n{'题':<9}{'类型':<14}{'作答':>4}{'证据':>6}{'引用对/有引用':>12}{'无引用':>6}{'要点':>6}{'秒':>6}")
     for it in items:
@@ -308,7 +395,14 @@ def main() -> None:
                   f"{s['supported']:>7}/{s['claims']:<4}{s['uncited']:>6}{s['points']:>6.2f}{sec:>6.1f}{flag}")
     print()
     for k, v in summary.items():
-        print(f"  {k:<20}{v if not isinstance(v, float) else round(v, 3)}")
+        if not isinstance(v, dict):
+            print(f"  {k:<20}{v if not isinstance(v, float) else round(v, 3)}")
+    if not summary["latency_valid"]:
+        print("  注意：用了生成缓存，延迟没有意义")
+    print("\n费用（实际调用；价格见 evals/pricing.json）：\n" + cost.format_report(summary["cost"]))
+    for r, v in (summary.get("cache_hits") or {}).items():
+        n = v["hit"] + v["miss"]
+        print(f"  {cost.ROLE_NAMES[r]}缓存命中 {v['hit']}/{n}" + (f"（{v['hit'] / n:.0%}）" if n else ""))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"summary": summary, "scores": scores, "rows": rows}, ensure_ascii=False, indent=1),
                    encoding="utf-8")

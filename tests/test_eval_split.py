@@ -251,3 +251,40 @@ def test_non_version_item_must_not_list_outdated_edition():
     asked = it | {"question": "2025-26 学年的规定", "evidence": [[ev("old", "x")]]}
     assert check_applicable(asked, meta) == []                                  # 问的就是那一学年：旧版就是适用版本
     assert "new" in check_applicable(asked | {"evidence": [[ev("new", "x")]]}, meta)[0]
+
+
+def test_rewrite_cache_is_split_by_rewrite_config(evals_tmp, monkeypatch):
+    """换模型、思考模式、提示词后读不到别的配置的改写；旧格式文件整体归到 LEGACY。"""
+    import json as _json
+    from app.config import settings
+    from app.retrieval import rewrite as rw
+    from evals import common
+    from evals.common import LEGACY, cache_path
+    cache_path(False).parent.mkdir(parents=True, exist_ok=True)
+    cache_path(False).write_text(_json.dumps({"旧问题": {"variants": ["x"], "source": "llm"}}), encoding="utf-8")
+    assert load_cache(False) == {}                          # 当前配置（deepseek-flash）读不到旧缓存
+    assert set(load_cache(False, LEGACY)) == {"旧问题"}
+    save_cache({"新问题": {"variants": ["y"], "source": "llm"}}, private=False)
+    ds = rw.rewrite_profile()[0]
+    monkeypatch.setattr(settings, "llm_preset", "dev")
+    assert rw.rewrite_profile()[0] != ds and load_cache(False) == {}      # 千问读不到 DeepSeek 的改写
+    monkeypatch.setattr(settings, "llm_preset", "formal")
+    monkeypatch.setattr(settings, "rewrite_thinking", "off")
+    assert rw.rewrite_profile()[0] != ds
+    monkeypatch.setattr(settings, "rewrite_thinking", "")
+    old = rw.PROMPT
+    monkeypatch.setattr(rw, "PROMPT", old + "。")
+    assert rw.rewrite_profile()[0] != ds
+    monkeypatch.setattr(rw, "PROMPT", old)
+    monkeypatch.setattr(common, "REWRITE_PROFILE", LEGACY)
+    assert set(load_cache(False)) == {"旧问题"}             # --rewrite-cache legacy
+    data = _json.loads(cache_path(False).read_text(encoding="utf-8"))
+    assert data["format"] == 2 and LEGACY in data["profiles"] and ds in data["profiles"]
+
+
+def test_legacy_rewrite_cache_is_never_filled_by_new_model(monkeypatch):
+    from evals import common
+    from evals.run_retrieval import cached_rewrite
+    monkeypatch.setattr(common, "REWRITE_PROFILE", common.LEGACY)
+    with pytest.raises(ValueError, match="旧改写缓存"):
+        cached_rewrite("没有的问题", {}, False)

@@ -14,7 +14,7 @@ from app.config import settings
 from app.ingest.chunker import detect_lang
 import time
 
-from app.llm import LLMError, LLMFormatError, chat_json, collect
+from app.llm import LLMError, LLMFormatError, chat_json, collect, has_key
 from app.retrieval.diversify import MAX_SECTION_CHARS
 from app.retrieval.hits import Hit
 from app.verify import Issue, check
@@ -144,7 +144,24 @@ def source_entry(n: int, h: Hit) -> dict:
 RETRY_TEMPERATURE = 0.2       # 温度 0 时同样的提示很可能原样再坏一次
 
 
-def call_with_format_retry(prompt: str, system: str = SYSTEM) -> tuple[dict, str | None]:
+def answer_checker(sufficiency: bool):
+    """生成的必要字段：found 是布尔值，answer 是字符串，found=true 时正文不能为空；V1 提示还要有合法的 sufficiency。
+    {} 以前会被当成拒答存进缓存，现在算格式错误，重试一次，也不缓存。正常拒答（found=false）照样有效。"""
+    def check(data: dict) -> str | None:
+        if not isinstance(data.get("found"), bool):
+            return "found 不是布尔值"
+        if not isinstance(data.get("answer"), str):
+            return "answer 不是字符串"
+        if data["found"] and not data["answer"].strip():
+            return "found=true 但正文为空"
+        if sufficiency and data.get("sufficiency") not in SUFFICIENCY:
+            return "sufficiency 不合法"
+        return None
+    return check
+
+
+def call_with_format_retry(prompt: str, system: str = SYSTEM, private: bool = False,
+                           check=None) -> tuple[dict, str | None]:
     """V0：模型输出格式不对（坏 JSON、截断）时重试一次；超时、HTTP 错误不重试，直接抛出。
 
     重试温度放到 0.2；截断引起的，max_tokens 加大一半。第二次仍失败就抛出，由调用方走 error 分支。
@@ -152,13 +169,14 @@ def call_with_format_retry(prompt: str, system: str = SYSTEM) -> tuple[dict, str
     """
     max_tokens = settings.answer_max_tokens
     try:
-        return chat_json(prompt, system=system, max_tokens=max_tokens, timeout=settings.answer_timeout), None
+        return chat_json(prompt, role="answer", system=system, max_tokens=max_tokens, private=private,
+                         check=check), None
     except LLMFormatError as e:
         first = str(e)
         if e.truncated:
             max_tokens = int(max_tokens * 1.5)
-    data = chat_json(prompt, system=system, max_tokens=max_tokens, timeout=settings.answer_timeout,
-                     temperature=RETRY_TEMPERATURE)
+    data = chat_json(prompt, role="answer", system=system, max_tokens=max_tokens,
+                     temperature=RETRY_TEMPERATURE, private=private, check=check)
     return data, first
 
 
@@ -173,8 +191,8 @@ def generate(q: str, hits: list[Hit], sufficiency: bool = False,
     lang = question_lang(q)
     if not hits:
         return Answer(NOT_FOUND[lang], False, warnings=["检索没有返回任何结果"])
-    if not settings.deepseek_api_key:
-        return Answer("", False, error="没有配置 DEEPSEEK_API_KEY，无法生成回答；下面是检索到的原文",
+    if not has_key("answer"):
+        return Answer("", False, error="回答生成环节没有配置密钥（DEEPSEEK_API_KEY / QWEN_API_KEY），无法生成回答；下面是检索到的原文",
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])
 
     prompt = f"【资料】\n{build_context(hits)}\n\n【问题】\n{q}"
@@ -184,7 +202,8 @@ def generate(q: str, hits: list[Hit], sufficiency: bool = False,
                    + "\n只改上面列出的地方，其余内容和引用编号保持不变；仍按同样的 JSON 格式输出。")
     try:
         system = (SYSTEM_V1_SHORT if short else SYSTEM_V1) if sufficiency else SYSTEM
-        data, retried = call_with_format_retry(prompt, system)
+        data, retried = call_with_format_retry(prompt, system, private=any(h.access != "public" for h in hits),
+                                               check=answer_checker(sufficiency))
     except LLMError as e:
         return Answer("", False, error=f"大模型调用失败（{e}）；下面是检索到的原文",
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])

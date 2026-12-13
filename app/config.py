@@ -20,12 +20,33 @@ class Settings(BaseSettings):
     # 多语种向量模型（本地运行，内网文档不发给外部 API）。维度要和 db/init.sql 里 vector(1024) 一致
     embedding_model: str = "BAAI/bge-m3"
 
-    # 大模型（OpenAI 兼容接口），查询改写和回答生成共用。
-    # 查询改写只发送用户问题和术语表；回答生成会发送检索到的原文片段（含非公开文档，见 docs/decisions/005）。
+    # 大模型（OpenAI 兼容接口）。查询改写、回答生成、评判三个环节分开配置，见 docs/decisions/008-llm-cost.md。
+    # 只允许 app/llm.py 白名单里的供应商（DeepSeek、千问），两家都可以接触非公开文档（12-13 确认），其他一律拒绝。
+    # 查询改写只发送用户问题和术语表；回答生成和评判会发送检索到的原文片段（含非公开文档，见 docs/decisions/005）。
     # 没有 key 时：查询改写只用术语表，回答生成只返回检索到的原文
     deepseek_api_key: str = ""
-    deepseek_model: str = "deepseek-v4-flash"
+    qwen_api_key: str = ""
+    # 12-13 起默认模型名是 deepseek-flash。之前的实验用的是 deepseek-v4-flash：官方已下线，
+    # 旧名字现在由 V4.1-Flash-1017 代答，历史结果无法逐字复现（配置记录见 docs/llm-config-history.md）
+    deepseek_model: str = "deepseek-flash"
     deepseek_base_url: str = "https://api.deepseek.com"
+    qwen_model: str = "qwen3.7-flash"
+    qwen_base_url: str = "https://maas.qianwenaiapi.com/compatible-mode/v1"
+
+    # 环节的默认供应商：formal = 三个环节都用 DeepSeek（正式评测；/ask 也默认用它），dev = 都用千问（日常开发）
+    llm_preset: str = "formal"
+    # 单独改某个环节（空着就跟 llm_preset 走）。provider：deepseek / qwen；model：空着用该供应商的默认模型；
+    # thinking：空着跟 llm_preset 走（dev 的改写关思考，其余不传参数）；default（不传参数，两家默认都开思考）/ on / off
+    rewrite_provider: str = ""
+    answer_provider: str = ""
+    judge_provider: str = ""
+    rewrite_model: str = ""
+    answer_model: str = ""
+    judge_model: str = ""
+    rewrite_thinking: str = ""
+    answer_thinking: str = ""
+    judge_thinking: str = ""
+    judge_timeout: float = 240.0
     rewrite_timeout: float = 8.0
     answer_timeout: float = 40.0
     answer_max_tokens: int = 3000      # 含模型推理占用的 token，太小时回答会是空的（要看适用范围后推理变长，1500 不够）

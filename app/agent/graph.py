@@ -373,6 +373,15 @@ def _chunk_set(h: Hit) -> set[str]:
     return {h.chunk_id} if h.chunk_id else set()
 
 
+def _hit_evidence_ref(h: Hit, *, new_chunk_ids: list[str] | None = None) -> dict[str, Any]:
+    """记录不带原文的稳定证据标识（doc_id / section_id / chunk_ids），供评测精确归因工具贡献。"""
+    cids = list(h.chunk_ids) if h.chunk_ids else ([h.chunk_id] if h.chunk_id else [])
+    out: dict[str, Any] = {"doc_id": h.doc_id, "section_id": h.section_id, "chunk_ids": cids}
+    if new_chunk_ids is not None:
+        out["new_chunk_ids"] = list(new_chunk_ids)
+    return out
+
+
 def _covering_expanded(
     h: Hit,
     by_orig_id: dict[int, Hit],
@@ -582,9 +591,38 @@ def _g2_route(state: _G2State, config: RunnableConfig) -> dict:
         return stop("full")
     if rounds >= max_rounds:
         return stop("max_rounds")
-    # 8 秒时间预算只决定是否进入第 2 轮（不拦第 1 轮）
+    # 8 秒时间预算只决定是否进入第 2 轮（不拦第 1 轮）；同时仅做纯本地校验记录"超时前是否有可执行工具"
+    # 与"调用预算是否仍有余量"，不调模型、不改路由决策、不修改 used（供 S5 区分仅受时间拦截 vs 调用预算已耗尽）。
     if rounds >= 1 and (clock() - state["started"]) > time_budget:
-        return stop("time", {"elapsed_s": round(clock() - state["started"], 2)})
+        probe_calls, probe_rejected = validate_need(
+            draft.need,
+            context,
+            used,
+            fallback_queries=draft.missing_queries or draft.missing,
+            max_calls=G2_MAX_TOOLS_PER_ROUND,
+        )
+        blocked_stop = bool(probe_calls and probe_calls[0].is_stop)
+        blocked_valid: list[str] = []
+        if not blocked_stop:
+            for idx, c in enumerate(probe_calls):
+                if c.tool in used_tool_types:
+                    probe_rejected.append({
+                        "index": idx, "tool": c.tool, "status": "duplicate",
+                        "reason": "tool_type_used_in_prev_round",
+                    })
+                else:
+                    blocked_valid.append(c.tool)
+        has_call_budget = llm_calls < max_llm_calls
+        return stop("time", {
+            "elapsed_s": round(clock() - state["started"], 2),
+            "has_valid_round2_tools": bool(blocked_valid),
+            "has_call_budget": has_call_budget,
+            "remaining_llm_calls": max(0, max_llm_calls - llm_calls),
+            "would_have_run_round2": bool(blocked_valid) and has_call_budget,
+            "blocked_tools": blocked_valid,
+            "blocked_stop_tool": blocked_stop,
+            "blocked_rejected": probe_rejected,
+        })
     if llm_calls >= max_llm_calls:
         return stop("budget", {"llm_calls": llm_calls})
 
@@ -719,6 +757,7 @@ def _g2_run_tools(state: _G2State, config: RunnableConfig) -> dict:
                 "status": "ok" if new else "no_new",
                 "accepted": bool(new),
                 "added": len(new),
+                "added_evidence": [_hit_evidence_ref(h) for h in new],
                 "ms": ms,
                 "error": None,
             })
@@ -767,6 +806,7 @@ def _g2_run_tools(state: _G2State, config: RunnableConfig) -> dict:
                 "status": res.status,
                 "accepted": res.status == "ok",
                 "added": len(res.hits),
+                "added_evidence": [_hit_evidence_ref(h) for h in res.hits],
                 "from_base": res.info.get("from_base", 0),
                 "from_query": res.info.get("from_query", 0),
                 "ms": res.info.get("ms", 0),
@@ -790,6 +830,13 @@ def _g2_run_tools(state: _G2State, config: RunnableConfig) -> dict:
             exec_count += 1
             if c.tool == "read_section" and c.hit is not None:
                 res = read_section(tool_ctx, c.hit)
+                rs_ev: list[dict[str, Any]] = []
+                if res.status == "ok" and res.hits:
+                    exp = res.hits[0]
+                    orig_chunks = _chunk_set(c.hit)
+                    exp_cids = list(exp.chunk_ids) if exp.chunk_ids else ([exp.chunk_id] if exp.chunk_id else [])
+                    new_cids = [cid for cid in exp_cids if cid not in orig_chunks]
+                    rs_ev.append(_hit_evidence_ref(exp, new_chunk_ids=new_cids))
                 tool_calls.append({
                     "round": rounds + 1,
                     "tool": "read_section",
@@ -798,6 +845,7 @@ def _g2_run_tools(state: _G2State, config: RunnableConfig) -> dict:
                     "accepted": res.status == "ok",
                     "added": len(res.hits),
                     "added_chunks": res.info.get("added_chunks", 0),
+                    "added_evidence": rs_ev,
                     "ms": res.info.get("ms", 0),
                     "error": res.error,
                 })
@@ -817,6 +865,7 @@ def _g2_run_tools(state: _G2State, config: RunnableConfig) -> dict:
                     "status": res.status,
                     "accepted": res.status == "ok",
                     "added": len(res.hits),
+                    "added_evidence": [_hit_evidence_ref(h) for h in res.hits],
                     "has_note": bool(res.note),
                     "needs_clarification": res.needs_clarification,
                     "ms": res.info.get("ms", 0),

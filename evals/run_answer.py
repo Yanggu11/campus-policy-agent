@@ -30,6 +30,7 @@
 其余省钱选项（--quick、--no-cache、--budget、--rewrite-cache）见 evals/runopts.py。
 """
 import argparse
+import hashlib
 import json
 import statistics
 import time
@@ -149,7 +150,9 @@ def missing_status(it: dict, j: dict) -> tuple[bool, bool]:
 
 
 def score_item(it: dict, row: dict) -> dict:
-    """单题分数。row 里有 found / sources / judge。"""
+    """单题分数。row 里有 found / sources / judge。生成接口报错单列 generation_error，不计入正确拒答或误拒。"""
+    if row.get("error"):
+        return {"refused": False, "generation_error": True}
     rk = refuse_kind(it)
     out = {"refused": not row["found"]}
     j = row.get("judge")
@@ -181,9 +184,10 @@ def score_item(it: dict, row: dict) -> dict:
 
 def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float],
               latencies_no_rewrite: list[float] | None = None, calls: list[int] | None = None) -> dict:
-    ans = [scores[i["id"]] for i in items if has_evidence(i)]            # 有依据的题 + insufficient 题
-    none = [scores[i["id"]] for i in items if refuse_kind(i) == "none"]
-    insuf = [scores[i["id"]] for i in items if refuse_kind(i) == "insufficient"]
+    gen_ok = lambda xs: [s for s in xs if not s.get("generation_error")]
+    ans = gen_ok([scores[i["id"]] for i in items if has_evidence(i)])            # 有依据的题 + insufficient 题
+    none = gen_ok([scores[i["id"]] for i in items if refuse_kind(i) == "none"])
+    insuf = gen_ok([scores[i["id"]] for i in items if refuse_kind(i) == "insufficient"])
     leak_pool = none + [s for s in insuf if not s.get("judge_failed")]   # 评判失败的不知道编没编，不计入
     answered = [s for s in ans if not s["refused"] and not s.get("judge_failed")]
     judged = [s for s in ans if not s.get("judge_failed")]
@@ -195,7 +199,8 @@ def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float]
     ung = lambda ss: (sum(s["ungrounded"] for s in ss) / n if (n := sum(s["ground_claims"] for s in ss)) else None)
     return {
         "n_answerable": sum(i["answerable"] for i in items), "n_unanswerable": sum(not i["answerable"] for i in items),
-        "n_insufficient": len(insuf),
+        "n_insufficient": sum(refuse_kind(i) == "insufficient" for i in items),
+        "n_generation_errors": sum(bool(scores[i["id"]].get("generation_error")) for i in items),
         "refusal_rate": sum(s["refused"] for s in none) / len(none) if none else None,
         "miss_refusal_rate": sum(s["leaked"] for s in leak_pool) / len(leak_pool) if leak_pool else None,
         "n_unstated_missing": sum(bool(s.get("unstated")) for s in insuf),
@@ -257,9 +262,25 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
                 r = answer_question(conn, idx, emb, settings.embedding_model, q, opts, rw=rw,
                                     prior_llm_calls=rw_budget, started=tr)
             a, hits = r.answer, r.hits
+            first_hits_meta = [
+                {"doc_id": h.doc_id, "section_id": h.section_id,
+                 "chunk_ids": list(h.chunk_ids) if h.chunk_ids else ([h.chunk_id] if h.chunk_id else [])}
+                for h in hits
+            ]
+            first_hits_sha = hashlib.sha256(
+                json.dumps(first_hits_meta, ensure_ascii=False, sort_keys=True).encode("utf-8")
+            ).hexdigest()[:16]
+            rw_sha = hashlib.sha256(
+                json.dumps(r.rewrite.queries, ensure_ascii=False).encode("utf-8")
+            ).hexdigest()[:16]
             rows[it["id"]] = {"question": q, "answer": a.text, "found": a.found, "warnings": a.warnings,
                               "error": a.error, "sources": a.sources,
-                              "retrieved": [h.citation for h in hits], "as_of": it.get("as_of"),
+                              "retrieved": [h.citation for h in hits],
+                              "first_hits_meta": first_hits_meta,
+                              "first_hits_sha256": first_hits_sha,
+                              "rewrite_digest": {"source": r.rewrite.source, "n_queries": len(r.rewrite.queries),
+                                                 "queries_sha256": rw_sha},
+                              "as_of": it.get("as_of"),
                               "verify": a.verify,
                               # 模型看到但没引用的资料：评判"无依据断言"要用
                               "uncited_context": [{k: c.get(k) for k in ("citation", "doc_id", "validity", "access",
@@ -368,6 +389,12 @@ def main() -> None:
         if args.judge_only:      # 改写和生成的配置沿用原文件的记录，评判是这次的配置
             summary["llm"] = (old["summary"].get("llm") or {}) | {"judge": summary["llm"]["judge"]}
             summary["generation_reused"] = True
+            for k in ("engine", "version_rules"):
+                if k in old["summary"]:
+                    summary[k] = old["summary"][k]
+        else:
+            summary["engine"] = settings.agent_engine
+            summary["version_rules"] = settings.version_rules
         if cc:
             summary["cache_hits"] = {r: {"hit": cc.hits[r], "miss": cc.misses[r]} for r in sorted(cc.roles)}
     summary["estimate"] = est

@@ -149,7 +149,9 @@ def renumber(text: str, n_sources: int) -> tuple[str, list[int], list[int]]:
 
 
 def source_entry(n: int, h: Hit) -> dict:
-    return {"n": n, "citation": h.citation, "doc_id": h.doc_id, "source_url": h.source_url,
+    cids = list(h.chunk_ids) if h.chunk_ids else ([h.chunk_id] if h.chunk_id else [])
+    return {"n": n, "citation": h.citation, "doc_id": h.doc_id, "section_id": h.section_id,
+            "chunk_ids": cids, "source_url": h.source_url,
             "validity": h.validity, "access": h.access, "also_in": h.also_in, "text": h.text,
             "version": h.version_code, "version_note": h.version_note.lstrip("｜")}
 

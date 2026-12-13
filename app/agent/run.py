@@ -7,17 +7,21 @@
 import time
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Callable
+from typing import Callable, Literal
 
 import psycopg
 
 from app.answer import Answer, answer_verified
 from app.config import settings
+from app.llm import collect
 from app.retrieval.bm25 import BM25Index
 from app.retrieval.embed import Embedder
 from app.retrieval.hits import Hit
 from app.retrieval.pipeline import Mode, retrieve, retrieve_more
 from app.retrieval.rewrite import Rewrite
+
+Engine = Literal["legacy", "graph", "agent"]
+ENGINES = ("legacy", "graph", "agent")
 
 
 @dataclass
@@ -35,6 +39,7 @@ class AskOptions:
     v23: bool = True
     retry: str = "all"
     short_retry: bool = True
+    engine: Engine = "legacy"                # legacy（默认）/ graph（S2 基线图 G1）/ agent（S4 工具选择图 G2）
 
     @classmethod
     def from_settings(cls, *, include_private: bool | None = None, has_vectors: bool = True,
@@ -44,7 +49,7 @@ class AskOptions:
                     include_private=settings.include_private if include_private is None else include_private,
                     has_vectors=has_vectors, versions=settings.version_rules,
                     v1=settings.verify_v1, v23=settings.verify_v23, retry=settings.verify_retry,
-                    short_retry=settings.verify_short_retry)
+                    short_retry=settings.verify_short_retry, engine=settings.agent_engine)
         base.update({key: v for key, v in overrides.items() if v is not None})
         return cls(**base)
 
@@ -58,18 +63,58 @@ class AskResult:
     timing: dict[str, float] = field(default_factory=dict)   # 秒，未取整：retrieve（rw 没传时含改写）、generate
 
 
+def rewrite_budget_calls(rw_calls: list[dict], use_rewrite: bool, rw: Rewrite) -> int:
+    """统一折算改写阶段计入每题调用预算的次数（/ask 与评测共用）。
+
+    - 现场实际发起过改写调用（成功、失败回退或命中本地 CallCache）：按 collect 记录数计，绝不重复叠加；
+    - 未发起现场调用（命中盘缓存或进程内 lru_cache）：开启改写且来自大模型（或失败标记）折算 1 次模拟预算，
+      使离线缓存评测与线上 /ask 预算口径一致；未开改写或无密钥记 0。
+    - 真实付费统计仍看 usage_rewrite 中非 cached 条目，不受模拟折算影响。
+    """
+    if rw_calls:
+        return len(rw_calls)
+    return 1 if (use_rewrite and rw.source in ("llm", "none(llm 失败)")) else 0
+
+
 def answer_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
-                    q: str, opts: AskOptions, rw: Rewrite | None = None) -> AskResult:
-    """rw：评测传入存盘的改写结果，保证各组检索一致；/ask 不传，检索时现场改写（计入 retrieve 耗时）。"""
-    t0 = time.perf_counter()
-    res = retrieve(conn, index, get_embedder, model, q, opts.k, opts.mode, opts.use_rewrite, opts.include_private,
-                   opts.has_vectors, rw=rw, dedupe=opts.dedupe, versions=opts.versions, as_of=opts.as_of)
-    t1 = time.perf_counter()
+                    q: str, opts: AskOptions, rw: Rewrite | None = None, *,
+                    prior_llm_calls: int | None = None, started: float | None = None,
+                    clock: Callable[[], float] | None = None) -> AskResult:
+    """rw：评测传入存盘的改写结果，保证各组检索一致；/ask 不传，检索时现场改写（计入 retrieve 耗时）。
+    prior_llm_calls / started：由评测等外层入口传入已消耗的改写调用数和起点时刻，避免漏算或重复扣费。"""
+    if opts.engine not in ENGINES:
+        raise ValueError(f"未知的编排引擎：{opts.engine}")
+    _clock = time.perf_counter if clock is None else clock
+    t0 = _clock()
+    budget_started = t0 if started is None else started
+    with collect() as rw_calls:
+        res = retrieve(conn, index, get_embedder, model, q, opts.k, opts.mode, opts.use_rewrite, opts.include_private,
+                       opts.has_vectors, rw=rw, dedupe=opts.dedupe, versions=opts.versions, as_of=opts.as_of)
+    t1 = _clock()
 
     def more(queries: list[str], limit: int) -> list[Hit]:
         return retrieve_more(conn, index, get_embedder, model, q, res.rewrite, queries, opts.include_private,
                              opts.has_vectors, exclude=res.hits, limit=limit, versions=opts.versions, as_of=opts.as_of)
 
-    ans = answer_verified(q, res.hits, more, v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry)
-    t2 = time.perf_counter()
+    if opts.engine == "graph":
+        from app.agent.graph import answer_graph
+        ans = answer_graph(q, res.hits, more, v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry)
+    elif opts.engine == "agent":
+        from app.agent.graph import answer_agent
+        from app.agent.tools import ToolCtx
+        # 外层已传入改写调用数时只累加本函数内新增调用（避免重复扣费）；否则统一按 rewrite_budget_calls 折算
+        init_calls = (
+            max(0, prior_llm_calls) + len(rw_calls)
+            if prior_llm_calls is not None
+            else rewrite_budget_calls(rw_calls, opts.use_rewrite, res.rewrite)
+        )
+        tool_ctx = ToolCtx.from_options(conn, index, get_embedder, model, q, res.rewrite, res.hits, opts)
+        ans = answer_agent(
+            q, res.hits, tool_ctx, more,
+            v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
+            initial_llm_calls=init_calls, started=budget_started, clock=_clock,
+        )
+    else:
+        ans = answer_verified(q, res.hits, more, v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry)
+    t2 = _clock()
     return AskResult(ans, res.rewrite, res.hits, res.mode, {"retrieve": t1 - t0, "generate": t2 - t1})

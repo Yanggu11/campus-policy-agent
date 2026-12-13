@@ -34,7 +34,7 @@ import json
 import statistics
 import time
 
-from app.agent.run import AskOptions, answer_question
+from app.agent.run import AskOptions, answer_question, rewrite_budget_calls
 from app.answer import MAX_SOURCE_CHARS, source_note
 from app.config import settings
 from app.db import connect
@@ -220,7 +220,7 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
                    dedupe: bool = True, private: bool = False,
                    v1: bool | None = None, v23: bool | None = None, retry: str | None = None,
                    short_retry: bool | None = None, versions: bool | None = None,
-                   timing: bool = False) -> dict[str, dict]:
+                   timing: bool = False, engine: str | None = None) -> dict[str, dict]:
     """默认就是 /ask 的配置；消融脚本传入别的检索配置。private：检索包括非公开文档。
     v1 / v23 / retry：Verifier 的开关和补检索策略（docs/verifier-design.md），不传时和 /ask 一样读配置。
 
@@ -239,8 +239,9 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
         for it in items:
             q = it["question"]
             q_private = it.get("private", False)          # 非公开题：问题文本也来自非公开文档
+            tr = time.perf_counter()
+            t_rw = 0.0
             with collect() as rw_calls:
-                tr = time.perf_counter()
                 if use_rewrite and timing:
                     llm_variants.cache_clear()
                     live = rewrite(q, private=q_private)   # 计时；/ask 里这一步在检索前现场调
@@ -248,11 +249,13 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
                     rw = cached_rewrite(q, cache, False, private=q_private, fresh=live)
                 else:
                     rw = cached_rewrite(q, cache, False, private=q_private) if use_rewrite else Rewrite(q)
+            rw_budget = rewrite_budget_calls(rw_calls, use_rewrite, rw)
             opts = AskOptions.from_settings(include_private=private, mode=mode, use_rewrite=use_rewrite,
                                             dedupe=dedupe, versions=versions, as_of=item_as_of(it),
-                                            v1=v1, v23=v23, retry=retry, short_retry=short_retry)
+                                            v1=v1, v23=v23, retry=retry, short_retry=short_retry, engine=engine)
             with collect() as gen_calls:        # rw 已给定，检索和补检索不调模型：这里收到的都是生成
-                r = answer_question(conn, idx, emb, settings.embedding_model, q, opts, rw=rw)
+                r = answer_question(conn, idx, emb, settings.embedding_model, q, opts, rw=rw,
+                                    prior_llm_calls=rw_budget, started=tr)
             a, hits = r.answer, r.hits
             rows[it["id"]] = {"question": q, "answer": a.text, "found": a.found, "warnings": a.warnings,
                               "error": a.error, "sources": a.sources,
@@ -262,9 +265,8 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
                               "uncited_context": [{k: c.get(k) for k in ("citation", "doc_id", "validity", "access",
                                                                          "version", "version_note", "text")}
                                                   for c in a.context if c["n"] not in a.cited],
-                              # 每题的模型调用：/ask 里的改写（测延迟时是现场那次，否则按存盘改写是否来自大模型算 1 次）+ 生成
-                              "llm_calls": (len(rw_calls) if timing else int(use_rewrite and rw.source == "llm"))
-                                           + len(gen_calls),
+                              # 每题的模型调用（与 G2 预算口径统一）：现场改写取真实 collect 次数，否则按盘缓存折算 1 次 + 生成
+                              "llm_calls": rw_budget + len(gen_calls),
                               "usage_rewrite": rw_calls, "usage_answer": gen_calls,
                               "latency": ({"rewrite": round(t_rw, 2)} if timing and use_rewrite else {})
                                          | {k: round(v, 2) for k, v in r.timing.items()}}

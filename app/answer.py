@@ -47,6 +47,16 @@ SYSTEM_V1_SHORT = SYSTEM.rsplit("\n只输出 JSON", 1)[0] + """
 8. 写回答之前，先判断资料够不够回答用户明确问到的核心事项（问题里每个独立的小问，以及回答必须用到的关键条件）。sufficiency：full（每个核心事项都有依据）；partial（至少一个有依据，但有的没有）；none（一个都回答不了，只有相关背景也是 none）。none 时 found 为 false，answer 先说明资料里没有能回答这个问题的依据，可以再补充有出处的相关背景（同样标编号），但不要把背景说成答案；partial 时 found 为 true，answer 先答有依据的部分，再说明哪几点资料里没写，不要猜。
 只输出 JSON，字段按这个顺序：{"sufficiency": "full 或 partial 或 none", "found": true 或 false, "answer": "回答正文"}"""
 
+# S4 工具选择提示（docs/agent-workflow.md 第 4 节）：仅在 G2 模式使用，不在原 V1 中开启
+SYSTEM_G2 = SYSTEM_V1.rsplit("\n只输出 JSON", 1)[0] + """
+9. 如果 sufficiency 为 partial 或 none，在 need 字段里提出下一步最多 2 个只读工具请求（full 时填 []）：
+- {"tool": "search_more", "query": "3-8 个法语或英语检索词"}：缺另一件事或另一个条件；
+- {"tool": "read_section", "source": N}：编号 N 的出处只是该节的一部分（如条件或例外不全），需要补读同节相邻内容；
+- {"tool": "lookup_versions", "source": N, "academic_year": "2025-26"}：问题涉及特定学年、历史变更或版本适用性（没问具体学年时省略 academic_year）；
+- {"tool": "stop", "reason": "out_of_scope" 或 "not_in_documents"}：问题明显不在校园制度范围内，或缺的细节按常理不会写在文档里，直接停止不再补查。
+注意：source 只能填写上面【资料】中实际存在的编号；【补充说明】里的版本表仅供核对，不是可引用出处，不要为它编引用编号。
+只输出 JSON，字段按这个顺序：{"sufficiency": "full 或 partial 或 none", "missing": ["…"], "missing_core": true 或 false, "missing_queries": ["…"], "need": [], "found": true 或 false, "answer": "回答正文"}"""
+
 SUFFICIENCY = ("full", "partial", "none")
 RETRY_POLICIES = ("all", "none", "key")    # 补检索策略，见 answer_verified
 MAX_RETRY_CONTEXT = 10        # 补检索后最多几条进上下文（设计第 4 节：8 条放不下第 11 名的证据）
@@ -75,6 +85,7 @@ class Answer:
     missing_core: bool | None = None                     # V1：缺的是不是所问的独立事项或关键条件
     context: list[dict] = field(default_factory=list)    # 最终回答所用的全部资料（原编号）；评测判"无依据断言"用，接口不返回
     verify: dict = field(default_factory=dict)           # Verifier 走了哪些分支，接口和评测结果里都存
+    need: object = field(default_factory=list)           # S4 G2：模型提出的原始 need 字段，交由 validate_need 校验
 
 
 def question_lang(q: str) -> str:
@@ -93,11 +104,13 @@ VERSION_GUIDE = ("（出处后面的「版本」说明是系统按日期和问�
                  "标了几个批次都有效的，分别说明并请用户确认属于哪一批。）")
 
 
-def build_context(hits: list[Hit]) -> str:
+def build_context(hits: list[Hit], extra_note: str = "") -> str:
     blocks = [VERSION_GUIDE] if any(h.version_note for h in hits) else []
     for i, h in enumerate(hits, 1):
         text = h.text if len(h.text) <= MAX_SOURCE_CHARS else h.text[:MAX_SOURCE_CHARS] + "……"
         blocks.append(f"[{i}] 出处：{h.citation}{source_note(h.validity, h.version_note, h.version_code)}\n{text}")
+    if extra_note and extra_note.strip():
+        blocks.append("【补充说明（仅供核对版本与适用范围，不是可引用出处，不要为其编引用编号）】\n" + extra_note.strip())
     return "\n\n".join(blocks)
 
 
@@ -161,10 +174,11 @@ def answer_checker(sufficiency: bool):
 
 
 def call_with_format_retry(prompt: str, system: str = SYSTEM, private: bool = False,
-                           check=None) -> tuple[dict, str | None]:
+                           check=None, max_retries: int = 1) -> tuple[dict, str | None]:
     """V0：模型输出格式不对（坏 JSON、截断）时重试一次；超时、HTTP 错误不重试，直接抛出。
 
     重试温度放到 0.2；截断引起的，max_tokens 加大一半。第二次仍失败就抛出，由调用方走 error 分支。
+    max_retries=0 用于 G2 调用预算仅剩 1 次时禁止格式重试超支。
     返回 (结果, 第一次的格式错误；没重试时是 None)。
     """
     max_tokens = settings.answer_max_tokens
@@ -172,6 +186,8 @@ def call_with_format_retry(prompt: str, system: str = SYSTEM, private: bool = Fa
         return chat_json(prompt, role="answer", system=system, max_tokens=max_tokens, private=private,
                          check=check), None
     except LLMFormatError as e:
+        if max_retries <= 0:
+            raise
         first = str(e)
         if e.truncated:
             max_tokens = int(max_tokens * 1.5)
@@ -185,9 +201,12 @@ def _str_list(v) -> list[str]:
 
 
 def generate(q: str, hits: list[Hit], sufficiency: bool = False,
-             feedback: tuple[str, list[str]] | None = None, short: bool = False) -> Answer:
+             feedback: tuple[str, list[str]] | None = None, short: bool = False,
+             extra_note: str = "", system_override: str | None = None,
+             max_format_retries: int = 1) -> Answer:
     """sufficiency：用 V1 的提示（先判断资料够不够）。feedback：(上一次的原文, 要改的地方)，V3 定向重写用。
-    short：和 sufficiency 一起用，换成不要缺口字段的短提示（补检索后的第二次生成）。"""
+    short：和 sufficiency 一起用，换成不要缺口字段的短提示（补检索后的第二次生成）。
+    extra_note：单独传递给模型的版本对照等补充说明，不进入编号出处。"""
     lang = question_lang(q)
     if not hits:
         return Answer(NOT_FOUND[lang], False, warnings=["检索没有返回任何结果"])
@@ -195,15 +214,15 @@ def generate(q: str, hits: list[Hit], sufficiency: bool = False,
         return Answer("", False, error="回答生成环节没有配置密钥（DEEPSEEK_API_KEY / QWEN_API_KEY），无法生成回答；下面是检索到的原文",
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])
 
-    prompt = f"【资料】\n{build_context(hits)}\n\n【问题】\n{q}"
+    prompt = f"【资料】\n{build_context(hits, extra_note=extra_note)}\n\n【问题】\n{q}"
     if feedback:
         prev, fixes = feedback
         prompt += ("\n\n【你上一次的回答】\n" + prev + "\n\n【需要修改的地方】\n" + "\n".join(f"- {x}" for x in fixes)
                    + "\n只改上面列出的地方，其余内容和引用编号保持不变；仍按同样的 JSON 格式输出。")
     try:
-        system = (SYSTEM_V1_SHORT if short else SYSTEM_V1) if sufficiency else SYSTEM
+        system = system_override if system_override is not None else ((SYSTEM_V1_SHORT if short else SYSTEM_V1) if sufficiency else SYSTEM)
         data, retried = call_with_format_retry(prompt, system, private=any(h.access != "public" for h in hits),
-                                               check=answer_checker(sufficiency))
+                                               check=answer_checker(sufficiency), max_retries=max_format_retries)
     except LLMError as e:
         return Answer("", False, error=f"大模型调用失败（{e}）；下面是检索到的原文",
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])
@@ -229,7 +248,8 @@ def generate(q: str, hits: list[Hit], sufficiency: bool = False,
                   missing=_str_list(data.get("missing")) if suff else [],
                   missing_queries=_str_list(data.get("missing_queries")) if suff else [],
                   missing_core=(data.get("missing_core") is True) if suff else None,
-                  context=[source_entry(i, h) for i, h in enumerate(hits, 1)])
+                  context=[source_entry(i, h) for i, h in enumerate(hits, 1)],
+                  need=data.get("need", []) if suff else [])
 
 
 # ---------- Verifier：V1 补检索、V2 规则检查、V3 定向重写（docs/verifier-design.md 第 3 节） ----------

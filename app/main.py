@@ -2,16 +2,20 @@
 
 打开 http://localhost:8001/ 是问答网页；http://localhost:8001/docs 是接口文档，可以直接试每个接口。
 """
+import json
+import queue
 import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
-from app.agent.run import AskOptions, answer_question
+from app.agent.run import AskOptions, AskResult, Engine, answer_question
+from app.answer import _SAFE_FORMAT_REASONS, _TRUSTED_ERROR_CODES
 from app.config import settings
 from app.db import connect
 from app.llm import check_llm_config, has_key, llm_summary
@@ -40,7 +44,7 @@ def warm_up() -> None:
         embedder().encode(["warmup"])
         get_index()
     except Exception as e:  # noqa: BLE001  预热只是优化，任何错误都不该让服务起不来
-        print(f"预热失败，第一次请求时再加载：{type(e).__name__}: {e}")
+        print(f"预热失败，第一次请求时再加载：{type(e).__name__}")
 
 
 @asynccontextmanager
@@ -81,6 +85,7 @@ def health() -> dict:
         "include_private": settings.include_private,
         "llm": has_key("answer") and has_key("rewrite"),
         "llm_roles": llm_summary(),               # 各环节用哪家、哪个模型（不含密钥）
+        "agent_engine": settings.agent_engine,
     }
 
 
@@ -127,26 +132,157 @@ def search(q: str = Query(..., min_length=1, description="问题或关键词，�
     }
 
 
-@app.get("/ask")
-def ask(q: str = Query(..., min_length=1, description="问题，中英法都可以；用提问的语言回答"),
-        k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6"),
-        as_of: date | None = Query(None, description="按哪天判断版本状态（比如问去年的规定），默认今天")) -> dict:
-    """检索 → 生成带引用的回答。回答里的 [n] 对应 sources 里同编号的出处。"""
-    with connect() as conn:
-        opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of)
-        r = answer_question(conn, get_index(), embedder, settings.embedding_model, q, opts)
+_SAFE_STREAM_ERROR_CODES = frozenset({
+    "RuntimeError",
+    "ValueError",
+    "TypeError",
+    "KeyError",
+    "TimeoutError",
+    "ConnectionError",
+    "OSError",
+    "OperationalError",
+    "DatabaseError",
+    "InterfaceError",
+    "DataError",
+    "ProgrammingError",
+    "LLMError",
+    "LLMFormatError",
+    "HTTPStatusError",
+    "RequestError",
+})
+_SAFE_STATIC_ERRORS = (
+    "回答生成环节没有配置密钥（DEEPSEEK_API_KEY / QWEN_API_KEY），无法生成回答；下面是检索到的原文",
+    "已达到模型调用预算上限，无法继续生成回答",
+)
+_FORMAT_WARN_PREFIX = "第一次输出格式有误，已重试一次（"
+
+
+def _sanitize_api_error(err: str | None) -> str | None:
+    """对外接口与 SSE 错误脱敏：仅允许白名单内的可信错误码或固定安全提示，绝不回传原始异常文本。"""
+    if not err:
+        return None
+    if err in _SAFE_STATIC_ERRORS:
+        return err
+    if err.startswith("大模型调用失败（") and "）；下面是检索到的原文" in err:
+        inner = err[len("大模型调用失败（"):err.rfind("）；下面是检索到的原文")]
+        head = inner.split(":", 1)[0].strip()
+        if head in _TRUSTED_ERROR_CODES:
+            return f"大模型调用失败（{head}）；下面是检索到的原文"
+        if inner in _SAFE_FORMAT_REASONS:
+            return f"大模型调用失败（{inner}）；下面是检索到的原文"
+        return "大模型调用失败；下面是检索到的原文"
+    return "请求处理异常，请稍后重试"
+
+
+def _sanitize_warnings(warnings: list[str] | None) -> list[str]:
+    """兜底脱敏 warnings 中的格式重试原因，确保即便来自旧对象也不会透传异常原文。"""
+    out: list[str] = []
+    for w in warnings or []:
+        if isinstance(w, str) and w.startswith(_FORMAT_WARN_PREFIX) and w.endswith("）"):
+            inner = w[len(_FORMAT_WARN_PREFIX):-1]
+            if inner in _SAFE_FORMAT_REASONS:
+                out.append(w)
+            else:
+                out.append("第一次输出格式有误，已重试一次")
+        else:
+            out.append(w)
+    return out
+
+
+def _safe_stream_error(exc: Exception) -> dict:
+    """未捕获异常的脱敏错误载荷（仅保留白名单内的异常类型名，绝不暴露 str(exc)）。"""
+    code = type(exc).__name__
+    if code not in _SAFE_STREAM_ERROR_CODES:
+        code = "InternalError"
+    return {"code": code, "error": f"服务端处理请求失败（{code}），请稍后重试"}
+
+
+def _build_ask_payload(q: str, r: AskResult, engine: Engine) -> dict:
+    """/ask 与 /ask/stream 共用的最终响应结构，确保同步和流式返回一致。"""
     ans = r.answer
     return {
         "query": q,
+        "engine": engine,
         "answer": ans.text,
         "found": ans.found,
         "sources": ans.sources,
-        "warnings": ans.warnings,
-        "error": ans.error,
-        "verify": ans.verify,                       # Verifier 走了哪些分支（充分性、补检索、规则检查、重写）
+        "warnings": _sanitize_warnings(ans.warnings),
+        "error": _sanitize_api_error(ans.error),
+        "verify": ans.verify,                       # Verifier / Agent 走了哪些分支（充分性、补查、工具、规则检查、重写）
         "rewrite": {"source": r.rewrite.source, "queries": r.rewrite.queries},
         "timing_ms": {"retrieve": round(r.timing["retrieve"] * 1000), "generate": round(r.timing["generate"] * 1000)},
     }
+
+
+def _sse_frame(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.get("/ask")
+def ask(q: str = Query(..., min_length=1, description="问题，中英法都可以；用提问的语言回答"),
+        k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6"),
+        as_of: date | None = Query(None, description="按哪天判断版本状态（比如问去年的规定），默认今天"),
+        engine: Engine | None = Query(None, description="可选覆盖编排引擎：legacy / graph / agent，默认沿用 AGENT_ENGINE")) -> dict:
+    """检索 → 生成带引用的回答。回答里的 [n] 对应 sources 里同编号的出处。"""
+    with connect() as conn:
+        opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of, engine=engine)
+        r = answer_question(conn, get_index(), embedder, settings.embedding_model, q, opts)
+    return _build_ask_payload(q, r, opts.engine)
+
+
+@app.get("/ask/stream")
+def ask_stream(q: str = Query(..., min_length=1, description="问题，中英法都可以；用提问的语言回答"),
+               k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6"),
+               as_of: date | None = Query(None, description="按哪天判断版本状态，默认今天"),
+               engine: Engine | None = Query(None, description="可选覆盖编排引擎：legacy / graph / agent，默认沿用 AGENT_ENGINE")) -> StreamingResponse:
+    """SSE 进度流版问答：按真实执行阶段推送 stage 事件，结束时推送与 /ask 结构一致的 done 事件（异常时推送脱敏 error 事件）。"""
+    ev_queue: queue.Queue[tuple[str, dict] | None] = queue.Queue()
+    cancelled = threading.Event()
+
+    def push(event: str, payload: dict) -> None:
+        if not cancelled.is_set():
+            ev_queue.put((event, payload))
+
+    def worker() -> None:
+        try:
+            with connect() as conn:
+                opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of, engine=engine)
+                r = answer_question(
+                    conn, get_index(), embedder, settings.embedding_model, q, opts,
+                    on_event=lambda ev: push("stage", ev),
+                )
+            push("done", _build_ask_payload(q, r, opts.engine))
+        except Exception as exc:  # noqa: BLE001  SSE 流内不能裸抛栈或原文，统一转脱敏 error 事件
+            push("error", _safe_stream_error(exc))
+        finally:
+            ev_queue.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def event_gen():
+        last_sent = time.monotonic()
+        try:
+            while True:
+                try:
+                    item = ev_queue.get(timeout=0.5)
+                except queue.Empty:
+                    if time.monotonic() - last_sent >= 15.0:
+                        last_sent = time.monotonic()
+                        yield ": keepalive\n\n"
+                    continue
+                if item is None:
+                    break
+                ev_name, payload = item
+                last_sent = time.monotonic()
+                yield _sse_frame(ev_name, payload)
+        finally:
+            cancelled.set()
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream; charset=utf-8",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/versions")

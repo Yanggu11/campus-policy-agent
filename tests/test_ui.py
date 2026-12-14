@@ -49,3 +49,17 @@ def test_page_handles_cancel_retry_and_safe_urls():
     assert "retry-btn" in src
     assert 'x.protocol === "http:" || x.protocol === "https:"' in src
     assert 'rel = "noopener noreferrer"' in src
+
+
+def test_page_supports_sse_progress_fallback_and_agent_trace():
+    src = INDEX_HTML.read_text(encoding="utf-8")
+    # 消费真实后端 SSE 进度流，并保留 /ask 同步回退与重复请求防抖
+    assert '"/ask/stream?"' in src
+    assert '"/ask?"' in src
+    assert 'id="live-steps"' in src
+    assert 'id="engine-select"' in src
+    assert "state.inFlight" in src
+    # 可展开执行轨迹支持工具调用、停止原因与并行批次提示，且不展示原始思维链
+    for key in ("tool_calls", "stop_reason", "needs_clarification", "trace-meta"):
+        assert key in src
+    assert "reasoning_content" not in src

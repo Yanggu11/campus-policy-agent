@@ -92,24 +92,36 @@ class _G1State(TypedDict, total=False):
     usage: dict[str, list[dict]]
 
 
-def _run_stage(state: _G1State, name: str, fn: Callable[[], Any]) -> tuple[Any, dict[str, float], dict[str, list[dict]]]:
+def _emit(config: RunnableConfig | None, event: dict[str, Any]) -> None:
+    if config is None:
+        return
+    cb = (config.get("configurable") or {}).get("on_event")
+    if cb is not None:
+        cb(event)
+
+
+def _run_stage(state: _G1State, name: str, fn: Callable[[], Any]) -> tuple[Any, dict[str, float], dict[str, list[dict]], int]:
     t0 = time.perf_counter()
     with collect() as calls:
         out = fn()
+    elapsed = time.perf_counter() - t0
     timing = dict(state.get("timing") or {})
-    timing[name] = round(time.perf_counter() - t0, 2)
+    timing[name] = round(elapsed, 2)
     usage = dict(state.get("usage") or {})
     if calls:
         usage[name] = calls
-    return out, timing, usage
+    return out, timing, usage, round(elapsed * 1000)
 
 
 def _g1_generate_1(state: _G1State, config: RunnableConfig) -> dict:
     cfg = config["configurable"]
     v1: bool = cfg["v1"]
-    a, timing, usage = _run_stage(
+    _emit(config, {"stage": "generate", "status": "start", "round": 1})
+    a, timing, usage, ms = _run_stage(
         state, "generate_1", lambda: generate(state["question"], state["hits"], sufficiency=v1)
     )
+    _emit(config, {"stage": "generate", "status": "done", "round": 1, "sufficiency": a.sufficiency,
+                   "found": a.found, "error": bool(a.error), "ms": ms})
     info = dict(state["info"])
     if not a.error and v1:
         info.update(sufficiency=a.sufficiency, missing=a.missing, missing_core=a.missing_core, retrieval_retry=False)
@@ -135,9 +147,12 @@ def _g1_retrieve_more(state: _G1State, config: RunnableConfig) -> dict:
     keep = [hits[i - 1] for i in a.cited] if a.sufficiency == "partial" else []
     queries = a.missing_queries or a.missing
     more = cfg["more"]
-    new, timing, usage = _run_stage(
+    _emit(config, {"stage": "tools", "status": "start", "round": 1, "tools": ["search_more"]})
+    new, timing, usage, ms = _run_stage(
         state, "retrieve_more", lambda: more(queries, MAX_RETRY_CONTEXT - len(keep))
     )
+    _emit(config, {"stage": "tools", "status": "done", "round": 1, "tools": ["search_more"],
+                   "added": len(new), "ms": ms})
     info = dict(state["info"])
     info.update(retrieval_retry=True, retry_queries=queries, retry_added=len(new))
     return {"keep": keep, "new_hits": new, "info": info, "timing": timing, "usage": usage}
@@ -158,15 +173,19 @@ def _g1_generate_2(state: _G1State, config: RunnableConfig) -> dict:
     a: Answer = state["answer"]  # type: ignore[assignment]
     ctx = state["ctx"]
     merged = list(state.get("keep") or []) + list(state.get("new_hits") or [])
-    b, timing, usage = _run_stage(
+    _emit(config, {"stage": "generate", "status": "start", "round": 2})
+    b, timing, usage, ms = _run_stage(
         state, "generate_2", lambda: generate(state["question"], merged, sufficiency=True, short=cfg["short_retry"])
     )
     info = dict(state["info"])
     info["sufficiency_after"] = b.sufficiency
     # 补检索后反而拒答、而第一次有部分回答时，保留第一次的
-    if not b.error and (b.found or not a.found):
+    used_retry = bool(not b.error and (b.found or not a.found))
+    if used_retry:
         a, ctx = b, merged
         info["used_retry"] = True
+    _emit(config, {"stage": "generate", "status": "done", "round": 2, "sufficiency": b.sufficiency,
+                   "found": b.found, "error": bool(b.error), "used_retry": used_retry, "ms": ms})
     return {"answer": a, "ctx": ctx, "info": info, "timing": timing, "usage": usage}
 
 
@@ -178,12 +197,14 @@ def _g1_after_generate_2(state: _G1State, config: RunnableConfig) -> str:
     return "finish"
 
 
-def _g1_check(state: _G1State) -> dict:
+def _g1_check(state: _G1State, config: RunnableConfig) -> dict:
     a: Answer = state["answer"]  # type: ignore[assignment]
     ctx = state["ctx"]
-    issues, timing, usage = _run_stage(
+    _emit(config, {"stage": "check", "status": "start"})
+    issues, timing, usage, ms = _run_stage(
         state, "check", lambda: check(a.raw, [source_entry(i, h) for i, h in enumerate(ctx, 1)])
     )
+    _emit(config, {"stage": "check", "status": "done", "issues": len(issues), "ms": ms})
     info = dict(state["info"])
     info["issues_first"] = [asdict(i) for i in issues]
     return {"issues": issues, "info": info, "timing": timing, "usage": usage}
@@ -197,7 +218,8 @@ def _g1_rewrite(state: _G1State, config: RunnableConfig) -> dict:
     cfg = config["configurable"]
     a: Answer = state["answer"]  # type: ignore[assignment]
     issues = state.get("issues") or []
-    c, timing, usage = _run_stage(
+    _emit(config, {"stage": "rewrite", "status": "start"})
+    c, timing, usage, ms = _run_stage(
         state,
         "rewrite",
         lambda: generate(
@@ -209,15 +231,17 @@ def _g1_rewrite(state: _G1State, config: RunnableConfig) -> dict:
     info["rewritten"] = bool(not c.error and c.found)
     if info["rewritten"]:
         a = c
+    _emit(config, {"stage": "rewrite", "status": "done", "rewritten": info["rewritten"], "ms": ms})
     return {"answer": a, "info": info, "timing": timing, "usage": usage}
 
 
-def _g1_check_final(state: _G1State) -> dict:
+def _g1_check_final(state: _G1State, config: RunnableConfig) -> dict:
     a: Answer = state["answer"]  # type: ignore[assignment]
-    left, timing, usage = _run_stage(state, "check_final", lambda: check(a.text, a.sources))
+    left, timing, usage, ms = _run_stage(state, "check_final", lambda: check(a.text, a.sources))
     info = dict(state["info"])
     info["issues_left"] = [asdict(i) for i in left]
     a.warnings = list(a.warnings) + [_user_note(i) for i in left]
+    _emit(config, {"stage": "check_final", "status": "done", "issues_left": len(left), "ms": ms})
     return {"answer": a, "info": info, "timing": timing, "usage": usage}
 
 
@@ -278,6 +302,7 @@ def answer_graph(
     v23: bool = True,
     retry: str = "all",
     short_retry: bool = False,
+    on_event: Callable[[dict], None] | None = None,
 ) -> Answer:
     """S2 基线图 G1 入口：签名和返回值与 app/answer.py 的 answer_verified 一致。"""
     if retry not in RETRY_POLICIES:
@@ -309,6 +334,7 @@ def answer_graph(
             "v23": v23,
             "retry": retry,
             "short_retry": short_retry,
+            "on_event": on_event,
         },
     }
     out = get_g1_graph().invoke(init, config=config)
@@ -459,6 +485,7 @@ def _g2_generate(state: _G2State, config: RunnableConfig) -> dict:
     if remaining <= 0:
         trace = list(state.get("trace") or [])
         trace.append({"node": f"generate_{rounds + 1}", "round": rounds, "skipped": True, "reason": "budget"})
+        _emit(config, {"stage": "generate", "status": "skipped", "round": rounds + 1, "reason": "budget"})
         out: dict[str, Any] = {"stop_reason": "budget", "trace": trace}
         if state.get("best") is None:
             fallback = Answer(
@@ -480,6 +507,7 @@ def _g2_generate(state: _G2State, config: RunnableConfig) -> dict:
     max_fmt_retries = 1 if remaining >= 2 else 0
 
     stage_name = f"generate_{rounds + 1}"
+    _emit(config, {"stage": "generate", "status": "start", "round": rounds + 1})
     t0 = clock()
     with collect() as calls:
         ans = generate(
@@ -525,6 +553,18 @@ def _g2_generate(state: _G2State, config: RunnableConfig) -> dict:
             else:
                 degraded = True
 
+    ms = round(elapsed * 1000)
+    _emit(config, {
+        "stage": "generate",
+        "status": "done",
+        "round": rounds + 1,
+        "sufficiency": ans.sufficiency,
+        "found": ans.found,
+        "error": bool(ans.error),
+        "degraded": degraded,
+        "ms": ms,
+    })
+
     trace = list(state.get("trace") or [])
     trace.append({
         "node": stage_name,
@@ -532,7 +572,7 @@ def _g2_generate(state: _G2State, config: RunnableConfig) -> dict:
         "sufficiency": ans.sufficiency,
         "found": ans.found,
         "llm_calls": used_now,
-        "ms": round(elapsed * 1000),
+        "ms": ms,
         "error": bool(ans.error),
         "degraded": degraded,
     })
@@ -574,6 +614,7 @@ def _g2_route(state: _G2State, config: RunnableConfig) -> dict:
         if detail:
             entry.update(detail)
         trace.append(entry)
+        _emit(config, {"stage": "route", "status": "done", "round": rounds, "decision": "stop", "stop_reason": reason})
         return {"planned_calls": [], "fallback_legacy": False, "stop_reason": reason, "trace": trace}
 
     if state.get("stop_reason") == "budget":
@@ -737,6 +778,18 @@ def _g2_run_tools(state: _G2State, config: RunnableConfig) -> dict:
     exec_count = 0
 
     t_round = clock()
+    prev_tc_len = len(tool_calls)
+    if state.get("fallback_legacy"):
+        planned_names = ["search_more"]
+    else:
+        planned_names = list(dict.fromkeys(c.tool for c in (state.get("planned_calls") or [])))
+    _emit(config, {
+        "stage": "tools",
+        "status": "start",
+        "round": rounds + 1,
+        "tools": planned_names,
+        "fallback": bool(state.get("fallback_legacy")),
+    })
 
     if state.get("fallback_legacy"):
         queries = draft.missing_queries or draft.missing
@@ -882,7 +935,23 @@ def _g2_run_tools(state: _G2State, config: RunnableConfig) -> dict:
                     if res.needs_clarification and not state.get("needs_clarification"):
                         clarification_added = True
 
+    round_ms = round((clock() - t_round) * 1000)
     timing[f"tools_{rounds + 1}"] = round(clock() - t_round, 2)
+    round_tools = [
+        {"tool": tc["tool"], "status": tc["status"], "added": tc["added"], "ms": tc["ms"], "error": tc["error"]}
+        for tc in tool_calls[prev_tc_len:]
+    ]
+    _emit(config, {
+        "stage": "tools",
+        "status": "done",
+        "round": rounds + 1,
+        "tools": [tc["tool"] for tc in round_tools],
+        "tool_calls": round_tools,
+        "added": len(added_hits) + len(section_replacements),
+        "added_notes": len(added_notes),
+        "errors": error_count,
+        "ms": round_ms,
+    })
     trace.append({
         "node": f"tools_{rounds + 1}",
         "round": rounds + 1,
@@ -892,7 +961,7 @@ def _g2_run_tools(state: _G2State, config: RunnableConfig) -> dict:
         "replaced_sections": len(section_replacements),
         "added_notes": len(added_notes),
         "clarification_added": clarification_added,
-        "ms": round((clock() - t_round) * 1000),
+        "ms": round_ms,
     })
 
     return {
@@ -910,7 +979,7 @@ def _g2_run_tools(state: _G2State, config: RunnableConfig) -> dict:
     }
 
 
-def _g2_merge(state: _G2State) -> dict:
+def _g2_merge(state: _G2State, config: RunnableConfig) -> dict:
     draft: Answer = state["draft"]  # type: ignore[assignment]
     old_ctx = state["context"]
     replacements = state.get("section_replacements") or []
@@ -924,6 +993,7 @@ def _g2_merge(state: _G2State) -> dict:
     if not has_new_info:
         reason = "error" if state.get("round_all_errors") else "no_new"
         trace.append({"node": "merge", "round": rounds + 1, "has_new": False, "stop_reason": reason})
+        _emit(config, {"stage": "route", "status": "done", "round": rounds + 1, "decision": "stop", "stop_reason": reason})
         return {"stop_reason": reason, "trace": trace}
 
     # 1. 按 call.hit 原位替换扩读后的段落，仅移除 chunk_ids 已被扩读完整覆盖的同节旧片段
@@ -999,15 +1069,18 @@ def _g2_check(state: _G2State, config: RunnableConfig) -> dict:
     clock = config["configurable"]["clock"]
     best: Answer = state["best"]  # type: ignore[assignment]
     best_ctx = state["best_ctx"]
+    _emit(config, {"stage": "check", "status": "start"})
     t0 = clock()
     issues = check(best.raw, [source_entry(i, h) for i, h in enumerate(best_ctx, 1)])
     elapsed = clock() - t0
+    ms = round(elapsed * 1000)
+    _emit(config, {"stage": "check", "status": "done", "issues": len(issues), "ms": ms})
     timing = dict(state.get("timing") or {})
     timing["check"] = round(elapsed, 2)
     info = dict(state["info"])
     info["issues_first"] = [asdict(i) for i in issues]
     trace = list(state.get("trace") or [])
-    trace.append({"node": "check", "issues": len(issues), "ms": round(elapsed * 1000)})
+    trace.append({"node": "check", "issues": len(issues), "ms": ms})
     return {"issues": issues, "info": info, "timing": timing, "trace": trace}
 
 
@@ -1020,9 +1093,10 @@ def _g2_after_check(state: _G2State, config: RunnableConfig) -> str:
     return "rewrite"
 
 
-def _g2_budget_skip_rewrite(state: _G2State) -> dict:
+def _g2_budget_skip_rewrite(state: _G2State, config: RunnableConfig) -> dict:
     trace = list(state.get("trace") or [])
     trace.append({"node": "rewrite", "skipped": True, "reason": "budget"})
+    _emit(config, {"stage": "rewrite", "status": "skipped", "reason": "budget"})
     return {"stop_reason": "budget", "trace": trace}
 
 
@@ -1040,6 +1114,7 @@ def _g2_rewrite(state: _G2State, config: RunnableConfig) -> dict:
     issues = state.get("issues") or []
     extra_note = "\n\n".join(state.get("version_notes") or [])
 
+    _emit(config, {"stage": "rewrite", "status": "start"})
     t0 = clock()
     with collect() as calls:
         c = generate(
@@ -1062,8 +1137,10 @@ def _g2_rewrite(state: _G2State, config: RunnableConfig) -> dict:
     info["rewritten"] = bool(not c.error and c.found)
     if info["rewritten"]:
         best = c
+    ms = round(elapsed * 1000)
+    _emit(config, {"stage": "rewrite", "status": "done", "rewritten": info["rewritten"], "ms": ms})
     trace = list(state.get("trace") or [])
-    trace.append({"node": "rewrite", "rewritten": info["rewritten"], "llm_calls": used_now, "ms": round(elapsed * 1000)})
+    trace.append({"node": "rewrite", "rewritten": info["rewritten"], "llm_calls": used_now, "ms": ms})
     return {
         "best": best,
         "llm_calls": llm_calls + used_now,
@@ -1080,13 +1157,15 @@ def _g2_check_final(state: _G2State, config: RunnableConfig) -> dict:
     t0 = clock()
     left = check(best.text, best.sources)
     elapsed = clock() - t0
+    ms = round(elapsed * 1000)
+    _emit(config, {"stage": "check_final", "status": "done", "issues_left": len(left), "ms": ms})
     timing = dict(state.get("timing") or {})
     timing["check_final"] = round(elapsed, 2)
     info = dict(state["info"])
     info["issues_left"] = [asdict(i) for i in left]
     best.warnings = list(best.warnings) + [_user_note(i) for i in left]
     trace = list(state.get("trace") or [])
-    trace.append({"node": "check_final", "issues_left": len(left), "ms": round(elapsed * 1000)})
+    trace.append({"node": "check_final", "issues_left": len(left), "ms": ms})
     return {"best": best, "info": info, "timing": timing, "trace": trace}
 
 
@@ -1166,6 +1245,7 @@ def answer_agent(
     max_llm_calls: int = G2_MAX_LLM_CALLS,
     time_budget: float = G2_ROUND2_TIME_BUDGET,
     clock: Callable[[], float] | None = None,
+    on_event: Callable[[dict], None] | None = None,
 ) -> Answer:
     """S4 工具自主选择图 G2 入口：仅在 engine='agent' 时启用，预算规则仅对 G2 生效。"""
     if retry not in RETRY_POLICIES:
@@ -1220,6 +1300,7 @@ def answer_agent(
             "max_llm_calls": max_llm_calls,
             "time_budget": time_budget,
             "clock": _clock,
+            "on_event": on_event,
         },
     }
     out = get_g2_graph().invoke(init, config=config)

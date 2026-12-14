@@ -175,13 +175,68 @@ def answer_checker(sufficiency: bool):
     return check
 
 
+_TRUSTED_ERROR_CODES = frozenset({
+    "LLMError",
+    "LLMFormatError",
+    "HTTPStatusError",
+    "ReadTimeout",
+    "ConnectTimeout",
+    "WriteTimeout",
+    "PoolTimeout",
+    "TimeoutException",
+    "ConnectError",
+    "RemoteProtocolError",
+    "RequestError",
+    "NetworkError",
+    "JSONDecodeError",
+    "ValueError",
+    "KeyError",
+    "IndexError",
+    "TypeError",
+})
+_SAFE_FORMAT_REASONS = ("输出被截断", "JSON 格式有误", "返回的 JSON 不是对象", "输出缺必要字段", "格式异常")
+
+
+def safe_format_reason(exc: LLMFormatError) -> str:
+    """将格式异常映射为固定安全说明，绝不把原始异常文本或原文片段写入 warnings/error。"""
+    if getattr(exc, "truncated", False):
+        return "输出被截断"
+    if isinstance(exc.__cause__, ValueError):
+        return "JSON 格式有误"
+    msg = str(exc)
+    if msg.startswith("输出被截断"):
+        return "输出被截断"
+    if msg.startswith("返回的 JSON 不是对象"):
+        return "返回的 JSON 不是对象"
+    if msg.startswith("输出缺必要字段"):
+        return "输出缺必要字段"
+    if msg.startswith("JSONDecodeError"):
+        return "JSON 格式有误"
+    return "格式异常"
+
+
+def safe_llm_error_code(exc: LLMError) -> str:
+    """将大模型调用异常映射为可信错误码或固定安全说明，绝不透传未受控异常消息。"""
+    if isinstance(exc, LLMFormatError):
+        return safe_format_reason(exc)
+    cause = exc.__cause__
+    if cause is not None:
+        cname = type(cause).__name__
+        if cname in _TRUSTED_ERROR_CODES:
+            return cname
+    head = str(exc).split(":", 1)[0].strip()
+    if head in _TRUSTED_ERROR_CODES:
+        return head
+    return "LLMError"
+
+
 def call_with_format_retry(prompt: str, system: str = SYSTEM, private: bool = False,
                            check=None, max_retries: int = 1) -> tuple[dict, str | None]:
     """V0：模型输出格式不对（坏 JSON、截断）时重试一次；超时、HTTP 错误不重试，直接抛出。
 
     重试温度放到 0.2；截断引起的，max_tokens 加大一半。第二次仍失败就抛出，由调用方走 error 分支。
     max_retries=0 用于 G2 调用预算仅剩 1 次时禁止格式重试超支。
-    返回 (结果, 第一次的格式错误；没重试时是 None)。
+    返回 (结果, 第一次的脱敏格式原因；没重试时是 None)。
     """
     max_tokens = settings.answer_max_tokens
     try:
@@ -190,7 +245,7 @@ def call_with_format_retry(prompt: str, system: str = SYSTEM, private: bool = Fa
     except LLMFormatError as e:
         if max_retries <= 0:
             raise
-        first = str(e)
+        first = safe_format_reason(e)
         if e.truncated:
             max_tokens = int(max_tokens * 1.5)
     data = chat_json(prompt, role="answer", system=system, max_tokens=max_tokens,
@@ -226,7 +281,7 @@ def generate(q: str, hits: list[Hit], sufficiency: bool = False,
         data, retried = call_with_format_retry(prompt, system, private=any(h.access != "public" for h in hits),
                                                check=answer_checker(sufficiency), max_retries=max_format_retries)
     except LLMError as e:
-        return Answer("", False, error=f"大模型调用失败（{e}）；下面是检索到的原文",
+        return Answer("", False, error=f"大模型调用失败（{safe_llm_error_code(e)}）；下面是检索到的原文",
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])
 
     raw = data.get("answer") if isinstance(data.get("answer"), str) else ""
@@ -289,24 +344,29 @@ class _Stages:
     def __init__(self):
         self.timing: dict[str, float] = {}
         self.usage: dict[str, list[dict]] = {}
+        self.last_ms: int = 0
 
     def run(self, name: str, fn):
         t0 = time.perf_counter()
         with collect() as calls:
             out = fn()
-        self.timing[name] = round(time.perf_counter() - t0, 2)
+        elapsed = time.perf_counter() - t0
+        self.last_ms = round(elapsed * 1000)
+        self.timing[name] = round(elapsed, 2)
         if calls:
             self.usage[name] = calls
         return out
 
 
 def answer_verified(q: str, hits: list[Hit], more: Callable[[list[str], int], list[Hit]] | None = None,
-                    v1: bool = True, v23: bool = True, retry: str = "all", short_retry: bool = False) -> Answer:
+                    v1: bool = True, v23: bool = True, retry: str = "all", short_retry: bool = False,
+                    on_event: Callable[[dict], None] | None = None) -> Answer:
     """生成 + Verifier。more(检索词, 最多几条)：补检索，返回第一轮没给过的新结果（app.retrieval.pipeline.retrieve_more）。
     retry：补检索策略（RETRY_POLICIES）。short_retry：补检索后的第二次生成用短提示 SYSTEM_V1_SHORT。
     阶段：generate_1 → retrieve_more → generate_2 → check → rewrite → check_final，各自计时、记 token。
 
     大模型调用最多 3 次：生成 1 次；资料不够时补检索后再生成 1 次；规则检查有问题时定向重写 1 次。
+    on_event：可选进度回调（S6 SSE 推送用），仅推送脱敏后的阶段元数据，不改变回答与 verify 结构。
     """
     if retry not in RETRY_POLICIES:
         raise ValueError(f"未知的补检索策略：{retry}")
@@ -314,12 +374,19 @@ def answer_verified(q: str, hits: list[Hit], more: Callable[[list[str], int], li
                   "short_retry": short_retry if v1 else None}
     st = _Stages()
 
+    def emit(ev: dict) -> None:
+        if on_event is not None:
+            on_event(ev)
+
     def done(ans: Answer) -> Answer:
         info.update(timing=st.timing, usage=st.usage)
         ans.verify = info
         return ans
 
+    emit({"stage": "generate", "status": "start", "round": 1})
     a = st.run("generate_1", lambda: generate(q, hits, sufficiency=v1))
+    emit({"stage": "generate", "status": "done", "round": 1, "sufficiency": a.sufficiency,
+          "found": a.found, "error": bool(a.error), "ms": st.last_ms})
     ctx = hits
     if a.error:
         return done(a)
@@ -329,25 +396,37 @@ def answer_verified(q: str, hits: list[Hit], more: Callable[[list[str], int], li
         if should_retry(a, retry) and more is not None:
             keep = [hits[i - 1] for i in a.cited] if a.sufficiency == "partial" else []
             queries = a.missing_queries or a.missing
+            emit({"stage": "tools", "status": "start", "round": 1, "tools": ["search_more"]})
             new = st.run("retrieve_more", lambda: more(queries, MAX_RETRY_CONTEXT - len(keep)))
+            emit({"stage": "tools", "status": "done", "round": 1, "tools": ["search_more"],
+                  "added": len(new), "ms": st.last_ms})
             info.update(retrieval_retry=True, retry_queries=queries, retry_added=len(new))
             if new:
+                emit({"stage": "generate", "status": "start", "round": 2})
                 b = st.run("generate_2", lambda: generate(q, keep + new, sufficiency=True, short=short_retry))
                 info["sufficiency_after"] = b.sufficiency
                 # 补检索后反而拒答、而第一次有部分回答时，保留第一次的
-                if not b.error and (b.found or not a.found):
+                used_retry = bool(not b.error and (b.found or not a.found))
+                if used_retry:
                     a, ctx = b, keep + new
                     info["used_retry"] = True
+                emit({"stage": "generate", "status": "done", "round": 2, "sufficiency": b.sufficiency,
+                      "found": b.found, "error": bool(b.error), "used_retry": used_retry, "ms": st.last_ms})
 
     if v23 and a.found:
+        emit({"stage": "check", "status": "start"})
         issues = st.run("check", lambda: check(a.raw, [source_entry(i, h) for i, h in enumerate(ctx, 1)]))
         info["issues_first"] = [asdict(i) for i in issues]
+        emit({"stage": "check", "status": "done", "issues": len(issues), "ms": st.last_ms})
         if issues:
+            emit({"stage": "rewrite", "status": "start"})
             c = st.run("rewrite", lambda: generate(q, ctx, sufficiency=v1, feedback=(a.raw, [_fix_note(i) for i in issues])))
             info["rewritten"] = bool(not c.error and c.found)
             if info["rewritten"]:
                 a = c
+            emit({"stage": "rewrite", "status": "done", "rewritten": info["rewritten"], "ms": st.last_ms})
         left = st.run("check_final", lambda: check(a.text, a.sources))
         info["issues_left"] = [asdict(i) for i in left]
         a.warnings += [_user_note(i) for i in left]
+        emit({"stage": "check_final", "status": "done", "issues_left": len(left), "ms": st.last_ms})
     return done(a)

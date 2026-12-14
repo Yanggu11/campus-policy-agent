@@ -79,26 +79,45 @@ def rewrite_budget_calls(rw_calls: list[dict], use_rewrite: bool, rw: Rewrite) -
 def answer_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
                     q: str, opts: AskOptions, rw: Rewrite | None = None, *,
                     prior_llm_calls: int | None = None, started: float | None = None,
-                    clock: Callable[[], float] | None = None) -> AskResult:
+                    clock: Callable[[], float] | None = None,
+                    on_event: Callable[[dict], None] | None = None) -> AskResult:
     """rw：评测传入存盘的改写结果，保证各组检索一致；/ask 不传，检索时现场改写（计入 retrieve 耗时）。
-    prior_llm_calls / started：由评测等外层入口传入已消耗的改写调用数和起点时刻，避免漏算或重复扣费。"""
+    prior_llm_calls / started：由评测等外层入口传入已消耗的改写调用数和起点时刻，避免漏算或重复扣费。
+    on_event：可选阶段进度回调（S6 SSE 用），只推送脱敏后的阶段元数据，不改变问答逻辑与返回值。"""
     if opts.engine not in ENGINES:
         raise ValueError(f"未知的编排引擎：{opts.engine}")
     _clock = time.perf_counter if clock is None else clock
     t0 = _clock()
     budget_started = t0 if started is None else started
+    if on_event is not None:
+        on_event({"stage": "retrieve", "status": "start", "engine": opts.engine})
     with collect() as rw_calls:
         res = retrieve(conn, index, get_embedder, model, q, opts.k, opts.mode, opts.use_rewrite, opts.include_private,
                        opts.has_vectors, rw=rw, dedupe=opts.dedupe, versions=opts.versions, as_of=opts.as_of)
     t1 = _clock()
+    if on_event is not None:
+        on_event({
+            "stage": "retrieve",
+            "status": "done",
+            "engine": opts.engine,
+            "mode": res.mode,
+            "rewrite_source": res.rewrite.source,
+            "hits": len(res.hits),
+            "ms": round((t1 - t0) * 1000),
+        })
 
     def more(queries: list[str], limit: int) -> list[Hit]:
         return retrieve_more(conn, index, get_embedder, model, q, res.rewrite, queries, opts.include_private,
                              opts.has_vectors, exclude=res.hits, limit=limit, versions=opts.versions, as_of=opts.as_of)
 
+    ev_kw = {"on_event": on_event} if on_event is not None else {}
     if opts.engine == "graph":
         from app.agent.graph import answer_graph
-        ans = answer_graph(q, res.hits, more, v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry)
+        ans = answer_graph(
+            q, res.hits, more,
+            v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
+            **ev_kw,
+        )
     elif opts.engine == "agent":
         from app.agent.graph import answer_agent
         from app.agent.tools import ToolCtx
@@ -113,8 +132,13 @@ def answer_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
             q, res.hits, tool_ctx, more,
             v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
             initial_llm_calls=init_calls, started=budget_started, clock=_clock,
+            **ev_kw,
         )
     else:
-        ans = answer_verified(q, res.hits, more, v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry)
+        ans = answer_verified(
+            q, res.hits, more,
+            v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
+            **ev_kw,
+        )
     t2 = _clock()
     return AskResult(ans, res.rewrite, res.hits, res.mode, {"retrieve": t1 - t0, "generate": t2 - t1})

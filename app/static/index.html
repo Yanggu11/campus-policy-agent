@@ -316,13 +316,19 @@
     color: var(--muted);
     font-weight: 500;
   }
-  #as-of {
+  #as-of, #engine-select {
     padding: 4px 8px;
     font-size: 12px;
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
     background: #fff;
     color: var(--ink);
+  }
+  .options-group {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
   }
   .link-btn {
     border: 0;
@@ -473,6 +479,82 @@
     font-size: 13px;
   }
   .cancel-btn:hover { background: var(--bg-subtle); }
+
+  /* Live SSE stage list during wait */
+  .live-steps {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+    display: grid;
+    gap: 7px;
+  }
+  .live-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--ink-soft);
+  }
+  .live-step-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex: none;
+  }
+  .live-dot.running {
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .live-dot.done { background: var(--ok); }
+  .live-dot.warn { background: var(--warn); }
+  .live-step-meta {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Tool call detail rows inside expandable trace */
+  .tool-call-list {
+    margin-top: 6px;
+    display: grid;
+    gap: 5px;
+  }
+  .tool-call-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 5px 9px;
+    border-radius: var(--radius-sm);
+    background: #faf9f6;
+    border: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .tool-name {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-weight: 700;
+    color: var(--brand);
+  }
+  .trace-meta-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed var(--line);
+    font-size: 12px;
+    color: var(--ink-soft);
+  }
 
   /* Skeleton shimmer bars during wait */
   .skeleton-lines {
@@ -990,10 +1072,21 @@
     </form>
 
     <div class="query-options">
-      <div class="asof-wrap">
-        <label for="as-of" id="asof-label">按日期查看版本状态（可选）：</label>
-        <input type="date" id="as-of" name="as_of">
-        <button type="button" class="link-btn" id="asof-reset" hidden>恢复今天</button>
+      <div class="options-group">
+        <div class="asof-wrap">
+          <label for="as-of" id="asof-label">按日期查看版本状态（可选）：</label>
+          <input type="date" id="as-of" name="as_of">
+          <button type="button" class="link-btn" id="asof-reset" hidden>恢复今天</button>
+        </div>
+        <div class="asof-wrap">
+          <label for="engine-select" id="engine-label">执行引擎：</label>
+          <select id="engine-select" name="engine" aria-label="Execution engine">
+            <option value="" id="opt-engine-default">默认 (legacy)</option>
+            <option value="legacy" id="opt-engine-legacy">Legacy 基线流程</option>
+            <option value="graph" id="opt-engine-graph">G1 · LangGraph 状态图</option>
+            <option value="agent" id="opt-engine-agent">G2 · 工具自主选择</option>
+          </select>
+        </div>
       </div>
       <span id="asof-hint">默认按今天判断文档适用性</span>
     </div>
@@ -1020,6 +1113,7 @@
       </div>
       <button type="button" class="cancel-btn" id="cancel-req">取消</button>
     </div>
+    <div class="live-steps" id="live-steps" hidden></div>
     <div class="skeleton-lines" aria-hidden="true">
       <div class="skel" style="width:92%"></div>
       <div class="skel" style="width:76%"></div>
@@ -1049,6 +1143,7 @@
         <span id="timing" style="font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;"></span>
       </summary>
       <div class="trace-body">
+        <div class="trace-meta-bar" id="trace-meta" hidden></div>
         <div class="step-list" id="trace-steps"></div>
       </div>
     </details>
@@ -1087,6 +1182,64 @@ const I18N = {
     asofReset: "恢复今天",
     asofHint: "默认按今天判断文档适用性",
     asofActive: (d) => `当前按 ${d} 判断文档版本适用性`,
+    engineLabel: "执行引擎：",
+    engineDefault: (eng) => `默认 (${eng || "legacy"})`,
+    engineLegacy: "Legacy 基线流程",
+    engineGraph: "G1 · LangGraph 状态图",
+    engineAgent: "G2 · 工具自主选择",
+    engineNames: { legacy: "Legacy", graph: "G1 状态图", agent: "G2 工具选择" },
+    clarificationPill: "存在并行适用版本，请确认所属批次 / 学年",
+    traceMetaCalls: (calls, rounds) => `模型调用 ${calls} 次 · 补查 ${rounds} 轮`,
+    stopReasonLabel: (r) => `停止原因：${r}`,
+    stopReasonMap: {
+      full: "证据充分 (full)",
+      stop_tool: "模型主动停止 (stop)",
+      no_new: "补查无新增资料 (no_new)",
+      time: "时间预算停止 (time)",
+      budget: "调用预算上限 (budget)",
+      repeat: "重复请求停止 (repeat)",
+      degraded: "补查降级保留初轮 (degraded)",
+      max_rounds: "已达轮次上限 (max_rounds)",
+      no_valid_tool: "无可执行工具 (no_valid_tool)",
+      error: "工具或生成异常 (error)",
+    },
+    toolNameMap: {
+      search_more: "换词补检索 (search_more)",
+      read_section: "扩读整节 (read_section)",
+      lookup_versions: "查询版本链 (lookup_versions)",
+      stop: "主动停止 (stop)",
+    },
+    toolStatusMap: { ok: "成功", no_new: "无新增", error: "异常" },
+    toolAddedText: (n, hasNote) => {
+      const parts = [];
+      if (n > 0) parts.push(`新增 ${n} 条`);
+      if (hasNote) parts.push("附版本说明");
+      return parts.length ? parts.join(" · ") : "无新增条目";
+    },
+    stepAgentRound: (r) => `第 ${r} 轮工具补查`,
+    stepGenRound: (r) => `第 ${r} 轮生成与充分性判断`,
+    stepGenRoundDetail: (s, degraded) => `充分性判定：${s}${degraded ? "（较初轮降级，保留初轮回答）" : ""}`,
+    stepStopNode: "停止与收尾决策",
+    liveStageRunning: {
+      retrieve: "正在改写并检索制度文档…",
+      generate: (r) => r > 1 ? `正在结合新增资料生成第 ${r} 轮回答…` : "正在生成初轮回答并判断资料充分性…",
+      tools: (r, names) => `正在执行第 ${r} 轮补查${names.length ? `（${names.join(" / ")}）` : ""}…`,
+      check: "正在执行数值与时效规则核查（V2）…",
+      rewrite: "正在根据核查反馈定向重写（V3）…",
+    },
+    liveStageTitle: {
+      retrieve: "查询改写与混合检索",
+      generate: (r) => r > 1 ? `第 ${r} 轮生成与判断` : "初轮生成与充分性判断",
+      tools: (r, names) => `第 ${r} 轮补查${names.length ? `：${names.join(", ")}` : ""}`,
+      route: "路由停止决策",
+      check: "规则核查（V2）",
+      rewrite: "定向重写（V3）",
+      check_final: "终检（V2）",
+    },
+    liveHits: (n) => `命中 ${n} 条`,
+    liveAdded: (n) => `新增 ${n} 条`,
+    liveIssues: (n) => n === 0 ? "通过" : `发现 ${n} 处`,
+    liveSkipped: "已按预算跳过",
     examplesLabel: "试试这些公开示例问题：",
     historyLabel: "本会话记录：",
     privateBanner: "当前加载了非公开文档（INCLUDE_PRIVATE=true）：不要截图、录屏或对外演示。对外演示请设为 false 后重启。",
@@ -1200,6 +1353,64 @@ const I18N = {
     asofReset: "Reset to today",
     asofHint: "Defaults to today's date for version validity",
     asofActive: (d) => `Evaluating version applicability as of ${d}`,
+    engineLabel: "Engine:",
+    engineDefault: (eng) => `Default (${eng || "legacy"})`,
+    engineLegacy: "Legacy Baseline",
+    engineGraph: "G1 · LangGraph Baseline",
+    engineAgent: "G2 · Autonomous Tools",
+    engineNames: { legacy: "Legacy", graph: "G1 Graph", agent: "G2 Agent" },
+    clarificationPill: "Parallel versions apply — confirm your cohort / year",
+    traceMetaCalls: (calls, rounds) => `${calls} LLM call${calls === 1 ? "" : "s"} · ${rounds} tool round${rounds === 1 ? "" : "s"}`,
+    stopReasonLabel: (r) => `Stop reason: ${r}`,
+    stopReasonMap: {
+      full: "Evidence sufficient (full)",
+      stop_tool: "Model stopped actively (stop)",
+      no_new: "No new evidence (no_new)",
+      time: "Time budget limit (time)",
+      budget: "Call budget limit (budget)",
+      repeat: "Duplicate request (repeat)",
+      degraded: "Degraded — kept earlier answer",
+      max_rounds: "Max rounds reached",
+      no_valid_tool: "No valid tool",
+      error: "Tool or generation error",
+    },
+    toolNameMap: {
+      search_more: "search_more (query retry)",
+      read_section: "read_section (expand section)",
+      lookup_versions: "lookup_versions (version family)",
+      stop: "stop",
+    },
+    toolStatusMap: { ok: "ok", no_new: "no new", error: "error" },
+    toolAddedText: (n, hasNote) => {
+      const parts = [];
+      if (n > 0) parts.push(`+${n} added`);
+      if (hasNote) parts.push("version note");
+      return parts.length ? parts.join(" · ") : "0 added";
+    },
+    stepAgentRound: (r) => `Tool Round ${r}`,
+    stepGenRound: (r) => `Generation Pass ${r}`,
+    stepGenRoundDetail: (s, degraded) => `Sufficiency: ${s}${degraded ? " (degraded — kept earlier answer)" : ""}`,
+    stepStopNode: "Stop Decision",
+    liveStageRunning: {
+      retrieve: "Rewriting query & retrieving documents…",
+      generate: (r) => r > 1 ? `Generating pass ${r} with new evidence…` : "Generating initial answer & sufficiency check…",
+      tools: (r, names) => `Running tool round ${r}${names.length ? ` (${names.join(" / ")})` : ""}…`,
+      check: "Running rule verification (V2)…",
+      rewrite: "Applying targeted rewrite (V3)…",
+    },
+    liveStageTitle: {
+      retrieve: "Rewrite & Hybrid Retrieval",
+      generate: (r) => r > 1 ? `Generation Pass ${r}` : "Initial Generation (V1)",
+      tools: (r, names) => `Tool Round ${r}${names.length ? `: ${names.join(", ")}` : ""}`,
+      route: "Stop Decision",
+      check: "Rule Check (V2)",
+      rewrite: "Targeted Rewrite (V3)",
+      check_final: "Final Check (V2)",
+    },
+    liveHits: (n) => `${n} hits`,
+    liveAdded: (n) => `+${n} added`,
+    liveIssues: (n) => n === 0 ? "clean" : `${n} issue${n === 1 ? "" : "s"}`,
+    liveSkipped: "skipped (budget)",
     examplesLabel: "Try a public example question:",
     historyLabel: "Session history:",
     privateBanner: "Private documents are loaded (INCLUDE_PRIVATE=true): do not capture screenshots, record video, or demo publicly.",
@@ -1313,6 +1524,64 @@ const I18N = {
     asofReset: "Aujourd'hui",
     asofHint: "Par défaut, la validité est évaluée à la date du jour",
     asofActive: (d) => `Validité des versions évaluée au ${d}`,
+    engineLabel: "Moteur :",
+    engineDefault: (eng) => `Défaut (${eng || "legacy"})`,
+    engineLegacy: "Legacy (référence)",
+    engineGraph: "G1 · Graphe LangGraph",
+    engineAgent: "G2 · Outils autonomes",
+    engineNames: { legacy: "Legacy", graph: "G1 Graphe", agent: "G2 Agent" },
+    clarificationPill: "Versions parallèles — vérifiez votre promotion / année",
+    traceMetaCalls: (calls, rounds) => `${calls} appel${calls > 1 ? "s" : ""} LLM · ${rounds} tour${rounds > 1 ? "s" : ""} d'outils`,
+    stopReasonLabel: (r) => `Motif d'arrêt : ${r}`,
+    stopReasonMap: {
+      full: "Preuves suffisantes (full)",
+      stop_tool: "Arrêt volontaire du modèle (stop)",
+      no_new: "Aucun nouvel extrait (no_new)",
+      time: "Budget temps atteint (time)",
+      budget: "Budget d'appels atteint (budget)",
+      repeat: "Requête dupliquée (repeat)",
+      degraded: "Dégradation — réponse initiale conservée",
+      max_rounds: "Nombre max de tours atteint",
+      no_valid_tool: "Aucun outil valide",
+      error: "Erreur d'outil ou de génération",
+    },
+    toolNameMap: {
+      search_more: "search_more (relance)",
+      read_section: "read_section (section complète)",
+      lookup_versions: "lookup_versions (versions)",
+      stop: "stop",
+    },
+    toolStatusMap: { ok: "ok", no_new: "aucun ajout", error: "erreur" },
+    toolAddedText: (n, hasNote) => {
+      const parts = [];
+      if (n > 0) parts.push(`+${n} ajouté${n > 1 ? "s" : ""}`);
+      if (hasNote) parts.push("note de version");
+      return parts.length ? parts.join(" · ") : "0 ajout";
+    },
+    stepAgentRound: (r) => `Tour d'outils ${r}`,
+    stepGenRound: (r) => `Génération (tour ${r})`,
+    stepGenRoundDetail: (s, degraded) => `Suffisance : ${s}${degraded ? " (dégradée — 1re réponse conservée)" : ""}`,
+    stepStopNode: "Décision d'arrêt",
+    liveStageRunning: {
+      retrieve: "Reformulation et recherche hybride…",
+      generate: (r) => r > 1 ? `Génération (tour ${r}) avec les nouveaux extraits…` : "Génération initiale et contrôle de suffisance…",
+      tools: (r, names) => `Exécution des outils (tour ${r})${names.length ? ` : ${names.join(" / ")}` : ""}…`,
+      check: "Vérification par règles (V2)…",
+      rewrite: "Réécriture ciblée (V3)…",
+    },
+    liveStageTitle: {
+      retrieve: "Reformulation & recherche",
+      generate: (r) => r > 1 ? `Génération (tour ${r})` : "Génération initiale (V1)",
+      tools: (r, names) => `Outils (tour ${r})${names.length ? ` : ${names.join(", ")}` : ""}`,
+      route: "Décision d'arrêt",
+      check: "Contrôle règles (V2)",
+      rewrite: "Réécriture ciblée (V3)",
+      check_final: "Contrôle final (V2)",
+    },
+    liveHits: (n) => `${n} extrait${n > 1 ? "s" : ""}`,
+    liveAdded: (n) => `+${n} ajouté${n > 1 ? "s" : ""}`,
+    liveIssues: (n) => n === 0 ? "conforme" : `${n} alerte${n > 1 ? "s" : ""}`,
+    liveSkipped: "ignoré (budget)",
     examplesLabel: "Exemples de questions publiques :",
     historyLabel: "Historique de session :",
     privateBanner: "Documents internes chargés (INCLUDE_PRIVATE=true) : ne pas faire de capture, vidéo ni démonstration publique.",
@@ -1421,12 +1690,16 @@ const state = {
   health: null,
   lastQuery: "",
   lastAsOf: "",
+  lastEngine: "",
   lastData: null,
   lastError: null,
-  history: [],      // [{q, asOf, data}] kept in memory only
+  history: [],      // [{q, asOf, engine, data}] kept in memory only
   activeIdx: -1,
   abortCtrl: null,
   timer: null,
+  requestId: 0,
+  inFlight: false,
+  liveStages: [],
   versionCache: new Map(),
 };
 
@@ -1467,6 +1740,12 @@ function applyLocale() {
   $("go").textContent = L.askBtn;
   $("asof-label").textContent = L.asofLabel;
   $("asof-reset").textContent = L.asofReset;
+  $("engine-label").textContent = L.engineLabel;
+  const defEng = (state.health && state.health.agent_engine) || "legacy";
+  $("opt-engine-default").textContent = L.engineDefault(defEng);
+  $("opt-engine-legacy").textContent = L.engineLegacy;
+  $("opt-engine-graph").textContent = L.engineGraph;
+  $("opt-engine-agent").textContent = L.engineAgent;
   updateAsOfHint();
   $("examples-label").textContent = L.examplesLabel;
   $("history-label").textContent = L.historyLabel;
@@ -1533,10 +1812,12 @@ function renderHistory() {
       state.activeIdx = idx;
       state.lastQuery = item.q;
       state.lastAsOf = item.asOf;
+      state.lastEngine = item.engine || "";
       state.lastData = item.data;
       state.lastError = null;
       $("q").value = item.q;
       $("as-of").value = item.asOf || "";
+      $("engine-select").value = item.engine || "";
       $("clear-q").hidden = !item.q;
       updateAsOfHint();
       renderResponse(item.data);
@@ -1570,6 +1851,7 @@ function renderStatus() {
   box.replaceChildren(...pills);
   $("private-banner").hidden = !h.include_private;
   $("llm-banner").hidden = !!h.llm;
+  $("opt-engine-default").textContent = L.engineDefault(h.agent_engine || "legacy");
 }
 
 async function loadStatus() {
@@ -1865,10 +2147,33 @@ function renderOutcomeAndTrace(data) {
     }
   }
 
-  if (v && v.retrieval_retry) {
+  if (v && v.retrieval_retry && (!Array.isArray(v.tool_calls) || v.tool_calls.length === 0)) {
     const label = v.retry_added > 0 ? L.pillRetried(v.retry_added) : L.pillRetriedNoAdd;
     outcome.append(el("span", "pill info", label));
     traceBadges.append(el("span", "pill info", label));
+  }
+
+  const engKey = (data && data.engine) || (v && v.engine) || "";
+  if (engKey) {
+    traceBadges.append(el("span", "pill neutral", L.engineNames[engKey] || engKey));
+  }
+
+  const toolCalls = (v && Array.isArray(v.tool_calls)) ? v.tool_calls : [];
+  if (toolCalls.length > 0) {
+    const addedTotal = toolCalls.reduce((sum, tc) => sum + (typeof tc.added === "number" ? tc.added : 0), 0);
+    const label = addedTotal > 0 ? L.pillRetried(addedTotal) : L.pillRetriedNoAdd;
+    outcome.append(el("span", "pill info", label));
+    traceBadges.append(el("span", "pill info", label));
+  }
+
+  if (v && v.stop_reason && v.stop_reason !== "full") {
+    const stopText = L.stopReasonMap[v.stop_reason] || v.stop_reason;
+    const stopCls = (v.stop_reason === "error" || v.stop_reason === "budget") ? "warn" : "neutral";
+    traceBadges.append(el("span", "pill " + stopCls, stopText));
+  }
+
+  if (v && v.needs_clarification) {
+    outcome.append(el("span", "pill info", L.clarificationPill));
   }
 
   if (v && v.v23 && Array.isArray(v.issues_first)) {
@@ -1905,7 +2210,30 @@ function renderOutcomeAndTrace(data) {
     : "";
   $("answer-meta-right").textContent = state.lastAsOf ? L.asofActive(state.lastAsOf) : "";
 
-  // Build actual trace steps from real data (gracefully handles missing verify/rewrite fields)
+  // Meta bar inside trace (engine / LLM call count / rounds / stop_reason)
+  const traceMeta = $("trace-meta");
+  traceMeta.replaceChildren();
+  const hasMeta = Boolean(
+    engKey ||
+    (v && typeof v.llm_calls === "number") ||
+    (v && v.stop_reason)
+  );
+  if (hasMeta) {
+    if (engKey) traceMeta.append(el("span", "pill neutral", L.engineNames[engKey] || engKey));
+    if (v && typeof v.llm_calls === "number") {
+      const rCount = typeof v.rounds === "number" ? v.rounds : 0;
+      traceMeta.append(el("span", "", L.traceMetaCalls(v.llm_calls, rCount)));
+    }
+    if (v && v.stop_reason) {
+      const sLabel = L.stopReasonMap[v.stop_reason] || v.stop_reason;
+      traceMeta.append(el("span", "", L.stopReasonLabel(sLabel)));
+    }
+    traceMeta.hidden = false;
+  } else {
+    traceMeta.hidden = true;
+  }
+
+  // Build actual trace steps from real data (gracefully handles missing verify/rewrite/G2 fields)
   const steps = $("trace-steps");
   steps.replaceChildren();
   let stepNo = 0;
@@ -1925,6 +2253,16 @@ function renderOutcomeAndTrace(data) {
     steps.append(item);
   }
 
+  function fmtDur(ms, secFallback) {
+    if (typeof ms === "number" && Number.isFinite(ms)) {
+      return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+    }
+    if (typeof secFallback === "number" && Number.isFinite(secFallback)) {
+      return `${fmtSec(secFallback, false)}s`;
+    }
+    return "";
+  }
+
   // Step 1: Rewrite & Hybrid Retrieval
   if (rw || typeof timing.retrieve === "number") {
     const srcKey = (rw && rw.source) || "none";
@@ -1935,43 +2273,111 @@ function renderOutcomeAndTrace(data) {
       qChips = el("div", "chip-row");
       for (const q of queries) qChips.append(el("span", "query-chip", q));
     }
-    const tStr = typeof timing.retrieve === "number" ? `${fmtSec(timing.retrieve, true)}s` : "";
+    const tStr = typeof timing.retrieve === "number" ? fmtDur(timing.retrieve, null) : "";
     addStep("ok", L.stepRetrieve, tStr, L.stepRetrieveDetail(srcLabel), qChips);
   }
 
-  // Step 2: V1 Initial Generation & Sufficiency
+  // Step 2+: Generation & Tools (G2 trace-aware OR Legacy/G1 compatible)
   const vTiming = (v && typeof v.timing === "object" && v.timing) ? v.timing : {};
-  if (v && v.v1 && v.sufficiency) {
-    const suffLabel = L.suffMap[v.sufficiency] || v.sufficiency;
-    const dotCls = v.sufficiency === "full" ? "ok" : (v.sufficiency === "partial" ? "warn" : "neutral");
-    let extra = null;
-    if (Array.isArray(v.missing) && v.missing.length) {
-      extra = el("div", "chip-row");
-      for (const m of v.missing) extra.append(el("span", "query-chip", m));
-    }
-    const tStr = typeof vTiming.generate_1 === "number" ? `${fmtSec(vTiming.generate_1, false)}s` : "";
-    addStep(dotCls, L.stepGen1, tStr, L.stepGen1Detail(suffLabel, !!v.missing_core), extra);
-  }
+  const g2Trace = (v && Array.isArray(v.trace) && v.trace.length > 0) ? v.trace : null;
 
-  // Step 3: Retry retrieval (only when actually triggered!)
-  if (v && v.retrieval_retry) {
-    const added = typeof v.retry_added === "number" ? v.retry_added : 0;
-    const afterLabel = v.sufficiency_after ? (L.suffMap[v.sufficiency_after] || v.sufficiency_after) : "";
-    let extra = null;
-    if (Array.isArray(v.retry_queries) && v.retry_queries.length) {
-      extra = el("div", "chip-row");
-      for (const rq of v.retry_queries) extra.append(el("span", "query-chip", rq));
+  if (g2Trace) {
+    // Group tool calls by round for clear expandable display (never showing raw CoT)
+    const tcByRound = new Map();
+    for (const tc of toolCalls) {
+      const r = typeof tc.round === "number" ? tc.round : 1;
+      if (!tcByRound.has(r)) tcByRound.set(r, []);
+      tcByRound.get(r).push(tc);
     }
-    const parts = [];
-    if (typeof vTiming.retrieve_more === "number") parts.push(`${fmtSec(vTiming.retrieve_more, false)}s`);
-    if (typeof vTiming.generate_2 === "number") parts.push(`+${fmtSec(vTiming.generate_2, false)}s`);
-    addStep("info", L.stepRetry, parts.join(" "), L.stepRetryDetail(added, afterLabel, !!v.used_retry), extra);
+
+    for (const entry of g2Trace) {
+      const node = String(entry.node || "");
+      if (node.startsWith("generate_")) {
+        const passNo = (typeof entry.round === "number" ? entry.round : 0) + 1;
+        if (entry.skipped) {
+          addStep("warn", L.stepGenRound(passNo), "", L.liveSkipped, null);
+        } else {
+          const suffKey = entry.sufficiency || (passNo === 1 ? (v && v.sufficiency) : (v && v.sufficiency_after)) || "";
+          const suffLabel = L.suffMap[suffKey] || suffKey || "—";
+          const dotCls = entry.error ? "warn" : (suffKey === "full" ? "ok" : (suffKey === "partial" ? "warn" : "neutral"));
+          let extra = null;
+          if (passNo === 1 && Array.isArray(v.missing) && v.missing.length) {
+            extra = el("div", "chip-row");
+            for (const m of v.missing) extra.append(el("span", "query-chip", m));
+          }
+          const title = passNo === 1 ? L.stepGen1 : L.stepGenRound(passNo);
+          const detail = passNo === 1
+            ? L.stepGen1Detail(suffLabel, !!v.missing_core)
+            : L.stepGenRoundDetail(suffLabel, !!entry.degraded);
+          addStep(dotCls, title, fmtDur(entry.ms, vTiming[node]), detail, extra);
+        }
+      } else if (node.startsWith("tools_")) {
+        const roundNo = typeof entry.round === "number" ? entry.round : 1;
+        const rCalls = tcByRound.get(roundNo) || [];
+        const box = el("div", "tool-call-list");
+        for (const tc of rCalls) {
+          const row = el("div", "tool-call-row");
+          const left = el("span");
+          left.append(el("span", "tool-name", L.toolNameMap[tc.tool] || tc.tool));
+          const stLabel = L.toolStatusMap[tc.status] || tc.status || "";
+          const addedTxt = L.toolAddedText(typeof tc.added === "number" ? tc.added : 0, !!tc.has_note);
+          const errTxt = tc.error ? ` · ${tc.error}` : "";
+          const right = el("span", "step-time", `${stLabel} · ${addedTxt}${errTxt}${typeof tc.ms === "number" ? ` · ${fmtDur(tc.ms, null)}` : ""}`);
+          row.append(left, right);
+          box.append(row);
+        }
+        const totalAdded = (typeof entry.added_hits === "number" ? entry.added_hits : 0) + (typeof entry.replaced_sections === "number" ? entry.replaced_sections : 0);
+        const dotCls = entry.errors > 0 ? "warn" : (totalAdded > 0 || entry.added_notes > 0 ? "info" : "neutral");
+        addStep(
+          dotCls,
+          L.stepAgentRound(roundNo),
+          fmtDur(entry.ms, vTiming[node]),
+          L.toolAddedText(totalAdded, entry.added_notes > 0),
+          rCalls.length ? box : null
+        );
+      } else if (node === "route" && entry.decision === "stop" && entry.stop_reason && entry.stop_reason !== "full") {
+        const sLabel = L.stopReasonMap[entry.stop_reason] || entry.stop_reason;
+        const dotCls = (entry.stop_reason === "error" || entry.stop_reason === "budget") ? "warn" : "neutral";
+        addStep(dotCls, L.stepStopNode, "", L.stopReasonLabel(sLabel), null);
+      } else if (node === "merge" && entry.has_new === false && entry.stop_reason) {
+        const sLabel = L.stopReasonMap[entry.stop_reason] || entry.stop_reason;
+        addStep("neutral", L.stepStopNode, "", L.stopReasonLabel(sLabel), null);
+      }
+    }
+  } else {
+    // Legacy / G1 path (fully compatible when trace/tool_calls are absent)
+    if (v && v.v1 && v.sufficiency) {
+      const suffLabel = L.suffMap[v.sufficiency] || v.sufficiency;
+      const dotCls = v.sufficiency === "full" ? "ok" : (v.sufficiency === "partial" ? "warn" : "neutral");
+      let extra = null;
+      if (Array.isArray(v.missing) && v.missing.length) {
+        extra = el("div", "chip-row");
+        for (const m of v.missing) extra.append(el("span", "query-chip", m));
+      }
+      const tStr = typeof vTiming.generate_1 === "number" ? `${fmtSec(vTiming.generate_1, false)}s` : "";
+      addStep(dotCls, L.stepGen1, tStr, L.stepGen1Detail(suffLabel, !!v.missing_core), extra);
+    }
+
+    if (v && v.retrieval_retry) {
+      const added = typeof v.retry_added === "number" ? v.retry_added : 0;
+      const afterLabel = v.sufficiency_after ? (L.suffMap[v.sufficiency_after] || v.sufficiency_after) : "";
+      let extra = null;
+      if (Array.isArray(v.retry_queries) && v.retry_queries.length) {
+        extra = el("div", "chip-row");
+        for (const rq of v.retry_queries) extra.append(el("span", "query-chip", rq));
+      }
+      const parts = [];
+      if (typeof vTiming.retrieve_more === "number") parts.push(`${fmtSec(vTiming.retrieve_more, false)}s`);
+      if (typeof vTiming.generate_2 === "number") parts.push(`+${fmtSec(vTiming.generate_2, false)}s`);
+      addStep("info", L.stepRetry, parts.join(" "), L.stepRetryDetail(added, afterLabel, !!v.used_retry), extra);
+    }
   }
 
   // Step 4: V2 Rule Check (only when actually executed)
   if (v && v.v23 && Array.isArray(v.issues_first)) {
     const first = v.issues_first;
-    const tStr = typeof vTiming.check === "number" ? `${fmtSec(vTiming.check, false)}s` : "";
+    const checkTrace = g2Trace ? g2Trace.find((x) => x.node === "check") : null;
+    const tStr = fmtDur(checkTrace && checkTrace.ms, vTiming.check);
     if (first.length === 0) {
       addStep("ok", L.stepCheck, tStr, L.stepCheckClean, null);
     } else {
@@ -1987,20 +2393,30 @@ function renderOutcomeAndTrace(data) {
 
     // Step 5: V3 Rewrite & Final Check (only when first check found issues)
     if (first.length > 0 && ("rewritten" in v || Array.isArray(v.issues_left))) {
+      const rwTrace = g2Trace ? g2Trace.find((x) => x.node === "rewrite") : null;
       const left = Array.isArray(v.issues_left) ? v.issues_left.length : 0;
-      const tParts = [];
-      if (typeof vTiming.rewrite === "number") tParts.push(`${fmtSec(vTiming.rewrite, false)}s`);
-      if (typeof vTiming.check_final === "number") tParts.push(`+${fmtSec(vTiming.check_final, false)}s`);
-      const dotCls = (v.rewritten && left === 0) ? "ok" : "warn";
-      const msg = v.rewritten ? L.stepRewriteDone(left) : L.stepRewriteSkipped;
-      addStep(dotCls, L.stepRewrite, tParts.join(" "), msg, null);
+      if (rwTrace && rwTrace.skipped) {
+        addStep("warn", L.stepRewrite, "", L.liveSkipped, null);
+      } else {
+        const tParts = [];
+        if (typeof vTiming.rewrite === "number") tParts.push(`${fmtSec(vTiming.rewrite, false)}s`);
+        if (typeof vTiming.check_final === "number") tParts.push(`+${fmtSec(vTiming.check_final, false)}s`);
+        const dotCls = (v.rewritten && left === 0) ? "ok" : "warn";
+        const msg = v.rewritten ? L.stepRewriteDone(left) : L.stepRewriteSkipped;
+        addStep(dotCls, L.stepRewrite, tParts.join(" "), msg, null);
+      }
     }
   }
 
   const detailsEl = $("details");
   detailsEl.hidden = stepNo === 0;
-  // Auto-open trace when retry retrieval or rewrite happened so demo viewers immediately see agentic behavior
-  detailsEl.open = Boolean(v && (v.retrieval_retry || (Array.isArray(v.issues_first) && v.issues_first.length > 0)));
+  // Auto-open trace when retry retrieval, tool calls, active stop, or rewrite happened
+  detailsEl.open = Boolean(v && (
+    v.retrieval_retry ||
+    toolCalls.length > 0 ||
+    (v.stop_reason && v.stop_reason !== "full") ||
+    (Array.isArray(v.issues_first) && v.issues_first.length > 0)
+  ));
 }
 
 function renderResponse(data) {
@@ -2031,7 +2447,7 @@ function renderResponse(data) {
     errBox.append(el("span", "", data.error));
     const retry = el("button", "retry-btn", L.retryBtn);
     retry.type = "button";
-    retry.addEventListener("click", () => ask(state.lastQuery, state.lastAsOf));
+    retry.addEventListener("click", () => ask(state.lastQuery, state.lastAsOf, state.lastEngine, true));
     errBox.append(retry);
     notes.append(errBox);
   }
@@ -2058,54 +2474,229 @@ function renderError(msg) {
   if (state.lastQuery) {
     const retry = el("button", "retry-btn", L.retryBtn);
     retry.type = "button";
-    retry.addEventListener("click", () => ask(state.lastQuery, state.lastAsOf));
+    retry.addEventListener("click", () => ask(state.lastQuery, state.lastAsOf, state.lastEngine, true));
     errBox.append(retry);
   }
   $("notes").replaceChildren(errBox);
   $("answer").hidden = false;
 }
 
-function pushHistory(q, asOf, data) {
-  const idx = state.history.findIndex((x) => x.q === q && x.asOf === asOf);
+function pushHistory(q, asOf, engine, data) {
+  const idx = state.history.findIndex((x) => x.q === q && x.asOf === asOf && (x.engine || "") === (engine || ""));
   if (idx >= 0) state.history.splice(idx, 1);
-  state.history.unshift({ q, asOf, data });
+  state.history.unshift({ q, asOf, engine: engine || "", data });
   if (state.history.length > 6) state.history.pop();
   state.activeIdx = 0;
   renderHistory();
 }
 
-async function ask(q, asOf = "") {
+function stageKey(ev) {
+  const s = ev.stage || "";
+  if (s === "generate" || s === "tools") return `${s}:${ev.round || 1}`;
+  if (s === "route") return `route:${ev.round || 0}:${ev.stop_reason || ""}`;
+  return s;
+}
+
+function formatLiveMeta(ev) {
+  const L = t();
+  const parts = [];
+  if (ev.status === "skipped") return L.liveSkipped;
+  if (ev.stage === "retrieve" && typeof ev.hits === "number") parts.push(L.liveHits(ev.hits));
+  if (ev.stage === "generate" && ev.sufficiency) parts.push(L.suffMap[ev.sufficiency] || ev.sufficiency);
+  if (ev.stage === "tools" && typeof ev.added === "number") parts.push(L.liveAdded(ev.added));
+  if (ev.stage === "route" && ev.stop_reason) parts.push(L.stopReasonMap[ev.stop_reason] || ev.stop_reason);
+  if (ev.stage === "check" && typeof ev.issues === "number") parts.push(L.liveIssues(ev.issues));
+  if (ev.stage === "check_final" && typeof ev.issues_left === "number") parts.push(L.liveIssues(ev.issues_left));
+  if (typeof ev.ms === "number" && Number.isFinite(ev.ms)) {
+    parts.push(ev.ms >= 1000 ? `${(ev.ms / 1000).toFixed(2)}s` : `${Math.round(ev.ms)}ms`);
+  }
+  return parts.join(" · ");
+}
+
+function formatLiveTitle(ev) {
+  const L = t();
+  const s = ev.stage || "";
+  if (s === "generate") return L.liveStageTitle.generate(ev.round || 1);
+  if (s === "tools") return L.liveStageTitle.tools(ev.round || 1, Array.isArray(ev.tools) ? ev.tools : []);
+  return L.liveStageTitle[s] || s;
+}
+
+function renderLiveStages(sec) {
+  const L = t();
+  const box = $("live-steps");
+  box.replaceChildren();
+  if (!state.liveStages.length) {
+    box.hidden = true;
+    $("loading-text").textContent = L.loadingText(sec);
+    return;
+  }
+  box.hidden = false;
+  let activeHeadline = null;
+  for (const ev of state.liveStages) {
+    const row = el("div", "live-step");
+    const left = el("div", "live-step-left");
+    const dotCls = ev.status === "start" ? "running" : (ev.status === "skipped" || ev.error ? "warn" : "done");
+    left.append(el("span", "live-dot " + dotCls), el("span", "", formatLiveTitle(ev)));
+    row.append(left, el("span", "live-step-meta", formatLiveMeta(ev)));
+    box.append(row);
+    if (ev.status === "start") {
+      if (ev.stage === "retrieve") activeHeadline = L.liveStageRunning.retrieve;
+      else if (ev.stage === "generate") activeHeadline = L.liveStageRunning.generate(ev.round || 1);
+      else if (ev.stage === "tools") activeHeadline = L.liveStageRunning.tools(ev.round || 1, Array.isArray(ev.tools) ? ev.tools : []);
+      else if (ev.stage === "check") activeHeadline = L.liveStageRunning.check;
+      else if (ev.stage === "rewrite") activeHeadline = L.liveStageRunning.rewrite;
+    }
+  }
+  if (activeHeadline) {
+    $("loading-text").textContent = sec > 0 ? `${activeHeadline} (${sec}s)` : activeHeadline;
+  } else {
+    $("loading-text").textContent = L.loadingText(sec);
+  }
+}
+
+function recordLiveStage(ev, elapsedSec) {
+  if (!ev || typeof ev !== "object" || !ev.stage) return;
+  const key = stageKey(ev);
+  const idx = state.liveStages.findIndex((x) => stageKey(x) === key);
+  if (idx >= 0) {
+    state.liveStages[idx] = Object.assign({}, state.liveStages[idx], ev);
+  } else {
+    state.liveStages.push(ev);
+  }
+  renderLiveStages(elapsedSec);
+}
+
+async function consumeSseStream(url, signal, onStage) {
+  const resp = await fetch(url, { signal, headers: { Accept: "text/event-stream" } });
+  if (!resp.ok) {
+    const err = new Error("HTTP " + resp.status);
+    err.status = resp.status;
+    throw err;
+  }
+  if (!resp.body || typeof resp.body.getReader !== "function") {
+    const err = new Error("NO_STREAM_BODY");
+    err.fallback = true;
+    throw err;
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buf = "";
+  let doneData = null;
+  let streamError = null;
+  let sawAnyEvent = false;
+
+  function processBlock(rawBlock) {
+    const lines = rawBlock.split(/\r?\n/);
+    let eventName = "message";
+    const dataLines = [];
+    for (const line of lines) {
+      if (!line || line.startsWith(":")) continue;
+      if (line.startsWith("event:")) eventName = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+    }
+    if (!dataLines.length) return;
+    let payload = null;
+    try {
+      payload = JSON.parse(dataLines.join("\n"));
+    } catch {
+      return;
+    }
+    sawAnyEvent = true;
+    if (eventName === "stage") {
+      onStage(payload);
+    } else if (eventName === "done") {
+      doneData = payload;
+    } else if (eventName === "error") {
+      streamError = (payload && payload.error) || "Stream error";
+    }
+  }
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (value) {
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split(/\r?\n\r?\n/);
+      buf = parts.pop() || "";
+      for (const block of parts) processBlock(block);
+    }
+    if (done) {
+      if (buf.trim()) processBlock(buf);
+      break;
+    }
+  }
+
+  if (streamError) throw new Error(streamError);
+  if (doneData) return doneData;
+  const err = new Error("STREAM_INCOMPLETE");
+  if (!sawAnyEvent) err.fallback = true;
+  throw err;
+}
+
+async function ask(q, asOf = "", engine = "", force = false) {
+  // 防止重复点击导致重复发起完全相同的在途请求
+  if (!force && state.inFlight && state.lastQuery === q && state.lastAsOf === asOf && state.lastEngine === engine) {
+    return;
+  }
   if (state.abortCtrl) state.abortCtrl.abort();
-  state.abortCtrl = new AbortController();
+  const reqId = ++state.requestId;
+  const ctrl = new AbortController();
+  state.abortCtrl = ctrl;
+  state.inFlight = true;
   state.lastQuery = q;
   state.lastAsOf = asOf;
+  state.lastEngine = engine;
   state.lastData = null;
   state.lastError = null;
+  state.liveStages = [];
 
   $("go").disabled = true;
   $("answer").hidden = true;
   $("sources").hidden = true;
+  $("live-steps").replaceChildren();
+  $("live-steps").hidden = true;
   $("loading").hidden = false;
 
   const t0 = Date.now();
+  const getSec = () => Math.floor((Date.now() - t0) / 1000);
   $("loading-text").textContent = t().loadingText(0);
   clearInterval(state.timer);
   state.timer = setInterval(() => {
-    const sec = Math.floor((Date.now() - t0) / 1000);
-    $("loading-text").textContent = t().loadingText(sec);
+    if (reqId !== state.requestId) return;
+    renderLiveStages(getSec());
   }, 500);
 
   const params = new URLSearchParams({ q });
   if (asOf) params.set("as_of", asOf);
+  if (engine) params.set("engine", engine);
 
   try {
-    const resp = await fetch("/ask?" + params.toString(), { signal: state.abortCtrl.signal });
-    if (!resp.ok) throw new Error("HTTP " + resp.status);
-    const data = await resp.json();
+    let data = null;
+    try {
+      data = await consumeSseStream(
+        "/ask/stream?" + params.toString(),
+        ctrl.signal,
+        (ev) => {
+          if (reqId === state.requestId) recordLiveStage(ev, getSec());
+        }
+      );
+    } catch (streamErr) {
+      if (streamErr && streamErr.name === "AbortError") throw streamErr;
+      // 仅当流接口不存在或未收到任何事件时回退到同步 /ask，保证前后端兼容
+      if (streamErr && (streamErr.fallback || streamErr.status === 404 || streamErr.status === 405)) {
+        const resp = await fetch("/ask?" + params.toString(), { signal: ctrl.signal });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        data = await resp.json();
+      } else {
+        throw streamErr;
+      }
+    }
+    if (reqId !== state.requestId) return;
     state.lastData = data;
-    pushHistory(q, asOf, data);
+    pushHistory(q, asOf, engine, data);
     renderResponse(data);
   } catch (e) {
+    if (reqId !== state.requestId) return;
     if (e && e.name === "AbortError") {
       state.lastError = t().cancelledMsg;
       renderError(state.lastError);
@@ -2114,10 +2705,13 @@ async function ask(q, asOf = "") {
       renderError(state.lastError);
     }
   } finally {
-    clearInterval(state.timer);
-    state.abortCtrl = null;
-    $("loading").hidden = true;
-    $("go").disabled = false;
+    if (reqId === state.requestId) {
+      clearInterval(state.timer);
+      state.abortCtrl = null;
+      state.inFlight = false;
+      $("loading").hidden = true;
+      $("go").disabled = false;
+    }
   }
 }
 
@@ -2126,11 +2720,13 @@ $("ask-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const q = $("q").value.trim();
   const asOf = $("as-of").value.trim();
+  const engine = $("engine-select").value.trim();
   if (!q) return;
   const params = new URLSearchParams({ q });
   if (asOf) params.set("as_of", asOf);
+  if (engine) params.set("engine", engine);
   history.replaceState(null, "", "?" + params.toString());
-  ask(q, asOf);
+  ask(q, asOf, engine);
 });
 
 $("q").addEventListener("input", () => {
@@ -2176,11 +2772,15 @@ if (initAsOf) {
   $("as-of").value = initAsOf;
   updateAsOfHint();
 }
+const initEngine = initParams.get("engine") || "";
+if (initEngine && ["legacy", "graph", "agent"].includes(initEngine)) {
+  $("engine-select").value = initEngine;
+}
 const initQ = initParams.get("q");
 if (initQ) {
   $("q").value = initQ;
   $("clear-q").hidden = false;
-  ask(initQ, initAsOf);
+  ask(initQ, initAsOf, $("engine-select").value);
 }
 </script>
 </body>

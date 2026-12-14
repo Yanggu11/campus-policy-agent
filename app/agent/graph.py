@@ -116,9 +116,11 @@ def _run_stage(state: _G1State, name: str, fn: Callable[[], Any]) -> tuple[Any, 
 def _g1_generate_1(state: _G1State, config: RunnableConfig) -> dict:
     cfg = config["configurable"]
     v1: bool = cfg["v1"]
+    extra_note: str = cfg.get("extra_note") or ""
     _emit(config, {"stage": "generate", "status": "start", "round": 1})
+    gen_kw = {"extra_note": extra_note} if extra_note else {}
     a, timing, usage, ms = _run_stage(
-        state, "generate_1", lambda: generate(state["question"], state["hits"], sufficiency=v1)
+        state, "generate_1", lambda: generate(state["question"], state["hits"], sufficiency=v1, **gen_kw)
     )
     _emit(config, {"stage": "generate", "status": "done", "round": 1, "sufficiency": a.sufficiency,
                    "found": a.found, "error": bool(a.error), "ms": ms})
@@ -173,9 +175,11 @@ def _g1_generate_2(state: _G1State, config: RunnableConfig) -> dict:
     a: Answer = state["answer"]  # type: ignore[assignment]
     ctx = state["ctx"]
     merged = list(state.get("keep") or []) + list(state.get("new_hits") or [])
+    extra_note: str = cfg.get("extra_note") or ""
+    gen_kw = {"extra_note": extra_note} if extra_note else {}
     _emit(config, {"stage": "generate", "status": "start", "round": 2})
     b, timing, usage, ms = _run_stage(
-        state, "generate_2", lambda: generate(state["question"], merged, sufficiency=True, short=cfg["short_retry"])
+        state, "generate_2", lambda: generate(state["question"], merged, sufficiency=True, short=cfg["short_retry"], **gen_kw)
     )
     info = dict(state["info"])
     info["sufficiency_after"] = b.sufficiency
@@ -218,6 +222,8 @@ def _g1_rewrite(state: _G1State, config: RunnableConfig) -> dict:
     cfg = config["configurable"]
     a: Answer = state["answer"]  # type: ignore[assignment]
     issues = state.get("issues") or []
+    extra_note: str = cfg.get("extra_note") or ""
+    gen_kw = {"extra_note": extra_note} if extra_note else {}
     _emit(config, {"stage": "rewrite", "status": "start"})
     c, timing, usage, ms = _run_stage(
         state,
@@ -225,6 +231,7 @@ def _g1_rewrite(state: _G1State, config: RunnableConfig) -> dict:
         lambda: generate(
             state["question"], state["ctx"], sufficiency=cfg["v1"],
             feedback=(a.raw, [_fix_note(i) for i in issues]),
+            **gen_kw,
         ),
     )
     info = dict(state["info"])
@@ -302,6 +309,7 @@ def answer_graph(
     v23: bool = True,
     retry: str = "all",
     short_retry: bool = False,
+    extra_note: str = "",
     on_event: Callable[[dict], None] | None = None,
 ) -> Answer:
     """S2 基线图 G1 入口：签名和返回值与 app/answer.py 的 answer_verified 一致。"""
@@ -334,6 +342,7 @@ def answer_graph(
             "v23": v23,
             "retry": retry,
             "short_retry": short_retry,
+            "extra_note": extra_note,
             "on_event": on_event,
         },
     }

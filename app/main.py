@@ -330,6 +330,9 @@ def _format_chat_response(out: ChatTurnOutput) -> dict:
         "uses_history": out.uses_history,
         "resolution_mode": out.resolution_mode,
         "cancelled_pending": out.cancelled_pending,
+        "triggered_rule": out.triggered_rule,
+        "boundary_note": out.boundary_note,
+        "calls": out.calls,
     }
     if out.status == "clarify":
         return base | {"pending_id": out.pending_id, "clarify": out.clarify}

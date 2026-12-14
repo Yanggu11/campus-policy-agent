@@ -38,6 +38,11 @@ from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 from langgraph.types import Command, interrupt  # noqa: E402
 
+from app.agent.ambiguity import (  # noqa: E402
+    GateDecision,
+    evaluate_gate,
+    parse_typed_clarify_reply,
+)
 from app.agent.run import AskOptions, AskResult, Prepared, answer_prepared, prepare_question  # noqa: E402
 from app.agent.slots import (  # noqa: E402
     SlotExtraction,
@@ -48,7 +53,9 @@ from app.agent.slots import (  # noqa: E402
     relevant_school_for_query,
     try_rule_followup,
 )
+from app.agent.tools import ToolCtx, versions_for  # noqa: E402
 from app.answer import Answer, question_lang  # noqa: E402
+from app.llm import collect  # noqa: E402
 from app.retrieval.bm25 import BM25Index  # noqa: E402
 from app.retrieval.embed import Embedder  # noqa: E402
 from app.retrieval.hits import Hit  # noqa: E402
@@ -430,6 +437,12 @@ class _C1State(TypedDict, total=False):
     hits_data: list[dict[str, Any]]
     mode: str
     timing_retrieve: float
+    calls_rewrite: int
+    calls_generate: int
+    extra_notes: list[str]
+    triggered_rule: str | None
+    boundary_note: str | None
+    clarified: bool
     clarify_result: dict[str, str] | None
     answer_payload: dict[str, Any] | None
     citations_meta: list[dict[str, Any]]
@@ -511,6 +524,7 @@ def _c1_retrieve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
     )
 
     rw_override: Rewrite | None = cfg.get("rw")
+    extra_rw_calls: list[dict] = []
     if res_mode == "first_turn":
         # 首轮无历史：完全沿用单轮 prepare_question 路径，不改变提示词、缓存与请求序列
         prepared: Prepared = prepare_question(
@@ -528,16 +542,18 @@ def _c1_retrieve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
             rw_use = rw_override
         elif res_mode == "rule":
             # 规则替换已补全 standalone（0 次额外模型调用）；改写绕过单轮 lru_cache 确保会话隔离
-            rw_use = rewrite_uncached(standalone, use_llm=opts.use_rewrite, private=opts.include_private)
+            with collect() as extra_rw_calls:
+                rw_use = rewrite_uncached(standalone, use_llm=opts.use_rewrite, private=opts.include_private)
         else:
             # 复杂追问：复用原有那次改写调用，绕过单轮 lru_cache，按实例传 private
-            hrw = rewrite_with_history(
-                state["message"],
-                prev_standalone=prev_standalone or "",
-                slots_text=format_slots_for_prompt(slots),
-                use_llm=opts.use_rewrite,
-                private=opts.include_private,
-            )
+            with collect() as extra_rw_calls:
+                hrw = rewrite_with_history(
+                    state["message"],
+                    prev_standalone=prev_standalone or "",
+                    slots_text=format_slots_for_prompt(slots),
+                    use_llm=opts.use_rewrite,
+                    private=opts.include_private,
+                )
             rw_use = hrw.rewrite
             standalone = hrw.standalone
             uses_history = hrw.uses_history
@@ -568,6 +584,11 @@ def _c1_retrieve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
             clock=cfg.get("clock"),
         )
 
+    all_rw_calls = list(extra_rw_calls) + list(prepared.rw_calls)
+    calls_rw = len(all_rw_calls) if all_rw_calls else (
+        1 if (rw_override is None and opts.use_rewrite and prepared.rewrite.source == "llm") else 0
+    )
+
     return {
         "standalone": standalone,
         "lang": question_lang(standalone),
@@ -577,6 +598,7 @@ def _c1_retrieve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
         "hits_data": [hit_to_dict(h) for h in prepared.hits],
         "mode": prepared.mode,
         "timing_retrieve": prepared.timing_retrieve,
+        "calls_rewrite": calls_rw,
     }
 
 
@@ -584,28 +606,107 @@ def _c1_gate(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
     cfg = config["configurable"]
     if not cfg.get("enable_clarify"):
         return {}
-    gate_fn: GateFn | None = cfg.get("gate_fn")
-    if gate_fn is None:
-        return {}
+
     hits = [dict_to_hit(d) for d in (state.get("hits_data") or [])]
-    payload = gate_fn(state["standalone"], hits, dict(state.get("slots") or {}))
+    slots = {k: dict(v) for k, v in (state.get("slots") or {}).items()}
+    slots_used = {k: dict(v) for k, v in (state.get("slots_used") or {}).items()}
+    already_clarified = bool(state.get("clarified", False))
+    opts: AskOptions = cfg["opts"]
+    rw = dict_to_rewrite(state["rewrite_data"]) if state.get("rewrite_data") else Rewrite(state["standalone"])
+
+    extra_notes: list[str] = []
+    triggered_rule: str | None = None
+    boundary_note: str | None = None
+    payload: dict[str, Any] | None = None
+
+    gate_fn: GateFn | None = cfg.get("gate_fn")
+    if gate_fn is not None:
+        if not already_clarified:
+            payload = gate_fn(state["standalone"], hits, slots)
+    else:
+        tool_ctx: ToolCtx | None = None
+        if cfg.get("conn") is not None and hits:
+            tool_ctx = ToolCtx.from_options(
+                cfg["conn"], cfg["index"], cfg["get_embedder"], cfg["model"],
+                state["standalone"], rw, hits, opts,
+            )
+        dec: GateDecision = evaluate_gate(
+            cfg.get("conn"),
+            hits,
+            standalone=state["standalone"],
+            lang=state.get("lang", "zh"),
+            slots_used=slots_used,
+            as_of=opts.as_of or date.today(),
+            include_private=opts.include_private,
+            already_clarified=already_clarified,
+            tool_ctx=tool_ctx,
+        )
+        if dec.added_hits:
+            added_ids = {h.chunk_id for h in dec.added_hits}
+            hits = list(dec.added_hits) + [h for h in hits if h.chunk_id not in added_ids]
+        extra_notes.extend(dec.extra_notes)
+        triggered_rule = dec.triggered_rule
+        boundary_note = dec.boundary_note
+        payload = dec.clarify_payload
+
     if not payload:
-        return {}
-    # 触发 LangGraph interrupt：暂停当前执行线程，等待用户选择后通过 Command(resume=...) 恢复
+        return {
+            "hits_data": [hit_to_dict(h) for h in hits],
+            "extra_notes": extra_notes,
+            "triggered_rule": triggered_rule,
+            "boundary_note": boundary_note,
+        }
+
+    # 触发 LangGraph interrupt：暂停当前执行线程（0 次模型调用），恢复时原样重放至此处并立即拿到用户选择
     choice = interrupt(payload)
     slot = str(choice.get("slot") or payload.get("slot") or "")
     value = str(choice.get("value") or "")
-    slots = dict(state.get("slots") or {})
-    slots_used = dict(state.get("slots_used") or {})
     if slot and value and value != "all":
         entry = {"value": value, "source": "clarify", "turn": int(cfg.get("turn", 1))}
         slots[slot] = entry
         slots_used[slot] = dict(entry)
+        if slot == "academic_year" and cfg.get("conn") is not None and hits:
+            # 并行批次选定学年后，补入对应学年的段落与版本说明（0 次模型调用）
+            tool_ctx = ToolCtx.from_options(
+                cfg["conn"], cfg["index"], cfg["get_embedder"], cfg["model"],
+                state["standalone"], rw, hits, opts,
+            )
+            v_res = versions_for(tool_ctx, hits[0], value)
+            if v_res.note:
+                extra_notes.append(v_res.note)
+            if v_res.hits:
+                added_ids = {h.chunk_id for h in v_res.hits}
+                hits = list(v_res.hits) + [h for h in hits if h.chunk_id not in added_ids]
+        elif slot == "school":
+            extra_notes.append(f"按用户追问选择：学院/项目={value}；如有多个年级请分别列出，不再追问。")
+    elif value == "all":
+        extra_notes.append("用户选择全部列出，请清晰分条列出资料中的全部适用情况。")
+
     return {
+        "hits_data": [hit_to_dict(h) for h in hits],
         "slots": slots,
         "slots_used": slots_used,
+        "extra_notes": extra_notes,
+        "triggered_rule": triggered_rule,
+        "boundary_note": boundary_note,
+        "clarified": True,
         "clarify_result": {"slot": slot, "chosen": value},
     }
+
+
+def _count_generate_calls(verify: dict[str, Any], ans: Answer) -> int:
+    usage = verify.get("usage") or {}
+    total = sum(len(v) for v in usage.values() if isinstance(v, list))
+    if total > 0:
+        return total
+    # 兼容直接 monkeypatch chat_json（未经过 collect）的单测场景
+    n = 0
+    for stage in ("generate_1", "generate_2", "rewrite"):
+        if stage in (verify.get("timing") or {}):
+            n += 1
+    if n == 0 and (ans.found or ans.text or ans.error):
+        n = 1
+    return n
 
 
 def _c1_answer(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
@@ -626,6 +727,7 @@ def _c1_answer(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
     if clar and clar.get("slot") and clar.get("chosen") and clar.get("chosen") != "all":
         q_for_answer = f"{q_for_answer}\n（用户补充条件：{clar['slot']}={clar['chosen']}）"
 
+    notes_text = "\n".join(n for n in (state.get("extra_notes") or []) if n)
     res: AskResult = answer_prepared(
         cfg["conn"],
         cfg["index"],
@@ -634,6 +736,7 @@ def _c1_answer(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
         prepared,
         opts,
         question=q_for_answer,
+        extra_note=notes_text,
         clock=cfg.get("clock"),
     )
     ans: Answer = res.answer
@@ -650,6 +753,7 @@ def _c1_answer(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
         },
         "citations_meta": source_citations_meta(ans.sources, index_epoch),
         "timing_generate": res.timing.get("generate", 0.0),
+        "calls_generate": _count_generate_calls(ans.verify, ans),
     }
 
 
@@ -677,6 +781,9 @@ class ChatTurnOutput:
     uses_history: bool = False
     resolution_mode: str = "first_turn"
     cancelled_pending: bool = False
+    triggered_rule: str | None = None
+    boundary_note: str | None = None
+    calls: dict[str, int] = field(default_factory=lambda: {"rewrite": 0, "clarify": 0, "generate": 0})
     # status == "completed"
     answer: str = ""
     found: bool = False
@@ -780,8 +887,24 @@ class ChatService:
         thread_id = ""
         keep_thread = False
         try:
-            # 换题直接取消旧追问并清理其暂停线程，绝不自动生成旧答案
+            # 等待追问期间收到纯文本消息：仅当能完整解析为单个合法选项时才恢复，否则取消旧追问并处理新问题
             if rec.pending is not None:
+                typed_choice = parse_typed_clarify_reply(clean_msg, rec.pending.slot, rec.pending.allowed_values())
+                if typed_choice is not None:
+                    pending = rec.pending
+                    if pending.turn_thread_id not in self.checkpointer.storage:
+                        rec.pending = None
+                        raise InvalidResumeError("thread_expired", "该待答问题的执行线程已失效，请重新提问", status_code=409)
+                    if pending.index_epoch != index_epoch:
+                        thread_id = pending.turn_thread_id
+                        rec.pending = None
+                        raise InvalidResumeError("stale_index", "资料索引已更新，原追问已失效，请重新提问", status_code=409)
+                    thread_id = pending.turn_thread_id
+                    return self._execute_resume_locked(
+                        rec, pending, conn, index, get_embedder, model,
+                        choice=typed_choice, opts=opts, index_epoch=index_epoch, gate_fn=gate_fn,
+                    )
+                # 完整问句或带新事项的消息：直接取消旧追问并清理线程，绝不自动生成旧答案
                 self._delete_thread_safe(rec.pending.turn_thread_id)
                 rec.pending = None
                 cancelled_pending = True
@@ -867,6 +990,9 @@ class ChatService:
                     uses_history=bool(out.get("uses_history", False)),
                     resolution_mode=str(out.get("resolution_mode") or "first_turn"),
                     cancelled_pending=cancelled_pending,
+                    triggered_rule=payload.get("rule") or out.get("triggered_rule"),
+                    boundary_note=out.get("boundary_note"),
+                    calls={"rewrite": int(out.get("calls_rewrite") or 0), "clarify": 0, "generate": 0},
                     pending_id=pending.pending_id,
                     clarify={"slot": pending.slot, "question": pending.question, "options": pending.options},
                 )
@@ -878,6 +1004,7 @@ class ChatService:
                 session_reset=session_reset,
                 index_epoch=index_epoch,
                 cancelled_pending=cancelled_pending,
+                is_resume=False,
             )
         finally:
             if thread_id and not keep_thread:
@@ -926,56 +1053,76 @@ class ChatService:
                 raise InvalidResumeError("invalid_option", "所选选项不在允许范围内", status_code=400)
 
             thread_id = pending.turn_thread_id
-            g1_opts = AskOptions(
-                k=opts.k,
-                include_private=opts.include_private,
-                has_vectors=opts.has_vectors,
-                mode=opts.mode,
-                use_rewrite=opts.use_rewrite,
-                dedupe=opts.dedupe,
-                versions=opts.versions,
-                as_of=rec.as_of,
-                v1=opts.v1,
-                v23=opts.v23,
-                retry=opts.retry,
-                short_retry=opts.short_retry,
-                engine="graph",
-            )
-            cfg: RunnableConfig = {
-                "recursion_limit": C1_RECURSION_LIMIT,
-                "callbacks": [],
-                "configurable": {
-                    "thread_id": thread_id,
-                    "conn": conn,
-                    "index": index,
-                    "get_embedder": get_embedder,
-                    "model": model,
-                    "opts": g1_opts,
-                    "index_epoch": index_epoch,
-                    "enable_clarify": True,
-                    "gate_fn": gate_fn if gate_fn is not None else self._gate_fn,
-                    "turn": pending.turn,
-                },
-            }
-            out = self._graph.invoke(
-                Command(resume={"slot": pending.slot, "value": clean_choice}),
-                config=cfg,
-                durability="exit",
-            )
-            rec.pending = None
             should_delete = True
-            return self._finalize_turn(
-                rec, out,
-                turn_no=pending.turn,
-                message=pending.message,
-                session_reset=False,
-                index_epoch=index_epoch,
-                cancelled_pending=False,
+            return self._execute_resume_locked(
+                rec, pending, conn, index, get_embedder, model,
+                choice=clean_choice, opts=opts, index_epoch=index_epoch, gate_fn=gate_fn,
             )
         finally:
             if thread_id and should_delete:
                 self._delete_thread_safe(thread_id)
             rec.lock.release()
+
+    def _execute_resume_locked(
+        self,
+        rec: SessionRecord,
+        pending: PendingTurn,
+        conn: psycopg.Connection,
+        index: BM25Index,
+        get_embedder: Callable[[], Embedder],
+        model: str,
+        *,
+        choice: str,
+        opts: AskOptions,
+        index_epoch: int,
+        gate_fn: GateFn | None,
+    ) -> ChatTurnOutput:
+        g1_opts = AskOptions(
+            k=opts.k,
+            include_private=opts.include_private,
+            has_vectors=opts.has_vectors,
+            mode=opts.mode,
+            use_rewrite=opts.use_rewrite,
+            dedupe=opts.dedupe,
+            versions=opts.versions,
+            as_of=rec.as_of,
+            v1=opts.v1,
+            v23=opts.v23,
+            retry=opts.retry,
+            short_retry=opts.short_retry,
+            engine="graph",
+        )
+        cfg: RunnableConfig = {
+            "recursion_limit": C1_RECURSION_LIMIT,
+            "callbacks": [],
+            "configurable": {
+                "thread_id": pending.turn_thread_id,
+                "conn": conn,
+                "index": index,
+                "get_embedder": get_embedder,
+                "model": model,
+                "opts": g1_opts,
+                "index_epoch": index_epoch,
+                "enable_clarify": True,
+                "gate_fn": gate_fn if gate_fn is not None else self._gate_fn,
+                "turn": pending.turn,
+            },
+        }
+        out = self._graph.invoke(
+            Command(resume={"slot": pending.slot, "value": choice}),
+            config=cfg,
+            durability="exit",
+        )
+        rec.pending = None
+        return self._finalize_turn(
+            rec, out,
+            turn_no=pending.turn,
+            message=pending.message,
+            session_reset=False,
+            index_epoch=index_epoch,
+            cancelled_pending=False,
+            is_resume=True,
+        )
 
     def _finalize_turn(
         self,
@@ -987,6 +1134,7 @@ class ChatService:
         session_reset: bool,
         index_epoch: int,
         cancelled_pending: bool,
+        is_resume: bool = False,
     ) -> ChatTurnOutput:
         payload = out.get("answer_payload") or {}
         standalone = str(out.get("standalone") or message)
@@ -1023,6 +1171,13 @@ class ChatService:
             uses_history=bool(out.get("uses_history", False)),
             resolution_mode=str(out.get("resolution_mode") or "first_turn"),
             cancelled_pending=cancelled_pending,
+            triggered_rule=out.get("triggered_rule"),
+            boundary_note=out.get("boundary_note"),
+            calls={
+                "rewrite": 0 if is_resume else int(out.get("calls_rewrite") or 0),
+                "clarify": 0,
+                "generate": int(out.get("calls_generate") or 0),
+            },
             answer=payload.get("answer", ""),
             found=bool(payload.get("found", False)),
             sources=list(payload.get("sources") or []),

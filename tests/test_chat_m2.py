@@ -59,7 +59,7 @@ class _DummyConn:
 # ---------- 1. 五类槽位提取与用户纠正 ----------
 
 @pytest.mark.parametrize("text,expected", [
-    ("ENSCL 双学位的 Minor Course 几个学分？", {"school": "ENSCL"}),
+    ("ENSCL 交换生春季学期什么时候结束？", {"school": "ENSCL", "semester": "spring"}),
     ("ITEEM 二年级春季学期什么时候开学？", {"school": "ITEEM", "year_of_study": "2", "semester": "spring"}),
     ("For Year 3 IG2I students in autumn 2025-26, what is the deadline?",
      {"school": "IG2I", "year_of_study": "3", "semester": "autumn", "academic_year": "2025-26"}),
@@ -78,6 +78,7 @@ def test_extract_slots_five_categories_and_negatives(text, expected):
 
 @pytest.mark.parametrize("text,slot,new_val", [
     ("不是 ITEEM，我是 IG2I", "school", "IG2I"),
+    ("说错了，我是四年级", "year_of_study", "4"),
     ("不是 Lens，其实是 Villeneuve d'Ascq", "campus", "Villeneuve d'Ascq"),
     ("Not ITEEM, I'm in ENSCL", "school", "ENSCL"),
     ("Pas automne, mais printemps", "semester", "spring"),
@@ -98,26 +99,86 @@ def test_rule_followup_replaces_or_attaches_slots_deterministically():
     ext1 = extract_slots("那 Lens 呢？")
     assert try_rule_followup("那 Lens 呢？", prev1, ext1) == "Lens 校区有人受伤该打什么电话？"
 
-    # 案例 4：上一问无学年，规则附加学年
-    prev4 = "ENSCL 双学位的 Minor Course 几个学分？"
+    # 案例 4（Fact Sheet 开发侧）：上一问无学年，规则附加学年
+    prev4 = "ITEEM 二年级交换生春季学期什么时候开学？"
     ext4 = extract_slots("那 2025-26 学年呢？")
-    assert try_rule_followup("那 2025-26 学年呢？", prev4, ext4) == "ENSCL 双学位的 Minor Course 几个学分（2025-26 学年）？"
+    assert try_rule_followup("那 2025-26 学年呢？", prev4, ext4) == "ITEEM 二年级交换生春季学期什么时候开学（2025-26 学年）？"
 
-    # 英文与法文短追问
+    # 英文与法文纯条件替换正例
     assert try_rule_followup("What about Lens?", "Who do I call at Villeneuve d'Ascq?", extract_slots("What about Lens?")) == \
         "Who do I call at Lens?"
+    assert try_rule_followup("And for 2025-26?", "When does the spring semester start for ITEEM?",
+                             extract_slots("And for 2025-26?")) == \
+        "When does the spring semester start for ITEEM (2025-26)?"
     assert try_rule_followup("Et pour IG2I ?", "Quand commence le semestre de printemps pour ITEEM ?",
                              extract_slots("Et pour IG2I ?")) == \
         "Quand commence le semestre de printemps pour IG2I ?"
 
-    # 用户纯纠正替换上一轮学院
+    # 用户纯纠正（中英法）替换上一轮条件
     ext_corr = extract_slots("不是 ITEEM，我是 IG2I")
     assert try_rule_followup("不是 ITEEM，我是 IG2I", "ITEEM 春季学期什么时候结束？", ext_corr) == \
         "IG2I 春季学期什么时候结束？"
+    assert try_rule_followup("说错了，我是四年级", "IG2I 三年级交换生春季学期什么时候开学？", extract_slots("说错了，我是四年级")) == \
+        "IG2I 四年级交换生春季学期什么时候开学？"
+    assert try_rule_followup("Not ITEEM, I'm in ENSCL", "When does ITEEM spring semester end?",
+                             extract_slots("Not ITEEM, I'm in ENSCL")) == \
+        "When does ENSCL spring semester end?"
+    fr_corr = try_rule_followup("Pas automne, mais printemps", "Quand commence le semestre d'automne ?",
+                                extract_slots("Pas automne, mais printemps"))
+    assert fr_corr is not None and "printemps" in fr_corr
 
-    # 长完整新问题不误触发规则替换
-    long_new = "请问 IG2I 学院在 Lens 校区的图书馆周末几点开门以及怎么预约自习室？"
-    assert try_rule_followup(long_new, prev1, extract_slots(long_new)) is None
+
+@pytest.mark.parametrize("followup", [
+    # 中文反例：带新事项（提名截止、开学改结束、地址查询、纠正夹带新问句）
+    "那春季的提名截止日期呢？",
+    "那 IG2I 三年级什么时候结束呢？",
+    "那 IG2I 在 Lens 的地址呢？",
+    "不是 ITEEM，IG2I 的地址是什么？",
+    "请问 IG2I 学院在 Lens 校区的图书馆周末几点开门？",
+    # 英文反例：新提问意图（提名截止、结束时间、地址）
+    "What about the nomination deadline for spring?",
+    "And when does IG2I Year 3 end?",
+    "What about IG2I's address in Lens?",
+    # 法文反例：新提问意图（截止日期、结束时间、地址）
+    "Et pour la date limite de nomination au printemps ?",
+    "Et quand finit le semestre pour IG2I 3e année ?",
+    "Et l'adresse d'IG2I à Lens ?",
+])
+def test_p0_rule_followup_rejects_new_intent_and_falls_back_to_history_rewrite(followup):
+    """P0 回归：只要包含新提问事项，规则替换必须返回 None，交由带历史改写处理，绝不丢失新意图。"""
+    prev = "ITEEM 秋季什么时候开学？"
+    ext = extract_slots(followup)
+    assert try_rule_followup(followup, prev, ext) is None
+
+
+def test_p0_new_intent_preserves_original_query_when_rewrite_unavailable(monkeypatch):
+    """改写不可用（无密钥或失败）时，带新事项的追问必须保留当前用户原问句，绝不误替换为旧意图。"""
+    monkeypatch.setattr(settings, "deepseek_api_key", "")
+    monkeypatch.setattr(settings, "qwen_api_key", "")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(settings, "version_rules", False)
+    monkeypatch.setattr(main, "connect", lambda: _DummyConn())
+    monkeypatch.setattr(main, "get_index", lambda: None)
+    monkeypatch.setattr(main, "has_embeddings", lambda conn: True)
+
+    seen_q: list[str] = []
+    h1 = _hit("cl-002#h1:0", "cl-002", "[Fact Sheet] Nomination deadline: October 15, 2026.")
+    monkeypatch.setattr(
+        run_mod, "retrieve",
+        lambda conn, idx, emb, model, q, *a, **kw: (seen_q.append(q), Result([h1], "hybrid", kw.get("rw") or Rewrite(q)))[1],
+    )
+    monkeypatch.setattr(run_mod, "retrieve_more", lambda *a, **kw: [])
+
+    svc = ChatService()
+    monkeypatch.setattr(main, "chat_service", svc)
+    client = TestClient(main.app)
+
+    r1 = client.post("/chat", json={"message": "ITEEM 秋季什么时候开学？"}).json()
+    q2 = "那春季的提名截止日期呢？"
+    r2 = client.post("/chat", json={"message": q2, "session_id": r1["session_id"]}).json()
+    assert r2["resolution_mode"] == "llm_history"
+    assert r2["standalone"] == q2
+    assert seen_q[-1] == q2
 
 
 # ---------- 3. 带历史改写：绕过单轮 lru_cache、按实例传 private、换话题保原句 ----------

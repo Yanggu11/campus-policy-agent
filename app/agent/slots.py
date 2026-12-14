@@ -49,7 +49,7 @@ _AY_SPAN_RE = re.compile(r"(?:\b20\d{2}\s*[-/]\s*(?:20)?\d{2}\b)(?:\s*(?:学年|
 # 用户纠正语句：将"否定旧值"片段剥离，只从肯定新值部分提取槽位并标记 source="correction"
 _CORRECTION_SPLIT_RES = (
     re.compile(r"不是[^，,。;；!?！？]*(?:[，,、]\s*(?:而是|我是|是|改成|换成|改为)?|而是|我是|改成|换成)(.+)$", re.I),
-    re.compile(r"^(?:其实|抱歉|不好意思)?[，,\s]*(?:我是|我说的是|改成|换成|改为)\s*(.+)$", re.I),
+    re.compile(r"^(?:其实|抱歉|不好意思|说错了|搞错了|打错了)?[，,\s]*(?:我是|我说的是|改成|换成|改为)\s*(.+)$", re.I),
     re.compile(r"\bnot\s+[^,.;!?]+(?:,\s*(?:but|actually|it'?s|i'?m|i\s+am|for)?|\s+but)\s*(.+)$", re.I),
     re.compile(r"^(?:actually|sorry)[,\s]+(?:i'?m|i\s+am|it'?s|for)\s+(.+)$", re.I),
     re.compile(r"\bchange\s+to\s+(.+)$", re.I),
@@ -73,9 +73,17 @@ _FOLLOWUP_MARKER_RE = re.compile(
 )
 
 _SLOT_FILLER_RE = re.compile(
-    r"(?:学年|校区|学院|学期|年级|的|在|是|呢|啊|吧|"
-    r"\b(?:academic\s+year|year|campus|school|semester|in|at|for|of|the|en|au|aux|pour|de|du|la|le|l')\b|"
-    r"[\s?？!！,，.。:：()（）\-/]+)",
+    r"(?:如果换成|那如果|那么|换成|改成|改查|改问|改为|如果是|"
+    r"不是|而是|其实是|其实|我说的是|说错了|不好意思|抱歉|我是|我选|就是|是|"
+    r"的话|怎么样|怎么算|那|呢|啊|吧|呀|吗|的|在|"
+    r"学年|校区|学院|学期|年级|"
+    r"\b(?:what\s+about|how\s+about|and\s+for|and\s+in|and\s+at|and\s+on|change\s+to|switch\s+to|"
+    r"academic\s+year|year|campus|school|semester|"
+    r"actually|sorry|not|but|it'?s|i'?m|i\s+am|and|for|in|at|on|of|the|"
+    r"et\s+pour|et\s+[àa]|et\s+en|et\s+le|et\s+la|et\s+l'|en\s+fait|pardon|"
+    r"ann[ée]e\s+universitaire|ann[ée]e|[ée]cole|semestre|"
+    r"pas|mais|c'est|je\s+suis|et|pour|[àa]|en|au|aux|de|du|la|le|l')\b|"
+    r"[\s?？!！,，.。:：;；、()（）\-/]+)",
     re.I,
 )
 
@@ -116,8 +124,9 @@ def extract_slots(message: str) -> SlotExtraction:
             corr_vals = _extract_from_text(pos_part)
             if corr_vals:
                 has_qword = bool(_QUESTION_WORD_RE.search(text))
-                # 整句没有新疑问词且较短时，视为纯纠正句（如"不是 ITEEM，我是 IG2I"）
-                is_pure_corr = (not has_qword) and len(text) <= 40
+                rem = _strip_all_slot_mentions(text)
+                # 整句没有新疑问词，且去掉槽位/纠正框架词后无实质新内容，才视为纯纠正句
+                is_pure_corr = (not has_qword) and (rem == "") and len(text) <= 40
                 return SlotExtraction(
                     values=corr_vals,
                     sources={k: "correction" for k in corr_vals},
@@ -158,18 +167,25 @@ def _strip_all_slot_mentions(text: str) -> str:
 
 
 def _is_short_followup(message: str) -> bool:
-    """判断是否为适合确定性规则替换的短追问（≤22 字或 ≤6 词，且含追问标记或纯槽位问句）。"""
+    """判断是否为纯条件替换型短追问（无新提问事项）：
+    1. 长度简短（≤22 字或 ≤6 词）；
+    2. 不含实质性疑问词（如"什么时候""地址""多少"等新意图）；
+    3. 去掉槽位值、追问标记和语气/虚词后，不再剩余任何实质内容。
+    只要用户同时提出了新事项（如"那春季的提名截止日期呢？""那 IG2I 在 Lens 的地址呢？"），
+    一律返回 False，交由带历史改写处理。
+    """
     text = message.strip()
     if not text:
         return False
     words = [w for w in re.split(r"\s+", re.sub(r"[?？!！,，.。]", " ", text)) if w]
     compact = re.sub(r"[\s?？!！,，.。]+", "", text)
-    is_short = len(compact) <= 22 or len(words) <= 6
-    if not is_short:
+    if not (len(compact) <= 22 or len(words) <= 6):
         return False
-    if _FOLLOWUP_MARKER_RE.search(text):
-        return True
-    # 纯槽位短问句，如 "2025-26 学年？" / "Lens?" / "IG2I?"
+    # 先剥离固定英文/法文追问前缀（what about / how about），再检查是否含其他实质疑问词
+    no_prefix = re.sub(r"^(?:what\s+about|how\s+about)\b", "", text, flags=re.I).strip()
+    if _QUESTION_WORD_RE.search(no_prefix):
+        return False
+    # 剥离所有槽位与追问/语气词后必须完全为空，确认没有任何新事项
     return _strip_all_slot_mentions(text) == ""
 
 

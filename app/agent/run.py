@@ -128,6 +128,7 @@ def prepare_question(conn: psycopg.Connection, index: BM25Index, get_embedder: C
 def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
                     prepared: Prepared, opts: AskOptions, *,
                     question: str | None = None, hits: list[Hit] | None = None,
+                    extra_note: str = "",
                     prior_llm_calls: int | None = None, clock: Callable[[], float] | None = None,
                     on_event: Callable[[dict], None] | None = None) -> AskResult:
     """第二阶段：基于 prepare_question 的检索结果调用指定编排引擎生成并核查回答。"""
@@ -144,11 +145,13 @@ def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
                              versions=opts.versions, as_of=opts.as_of)
 
     ev_kw = {"on_event": on_event} if on_event is not None else {}
+    note_kw = {"extra_note": extra_note} if extra_note else {}
     if opts.engine == "graph":
         from app.agent.graph import answer_graph
         ans = answer_graph(
             q_ans, use_hits, more,
             v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
+            **note_kw,
             **ev_kw,
         )
     elif opts.engine == "agent":

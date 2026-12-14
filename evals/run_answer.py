@@ -362,10 +362,14 @@ def main() -> None:
     ap.add_argument("--judge-only", action="store_true")
     ap.add_argument("--reviewed-only", action="store_true")
     ap.add_argument("--tag", default="", help="结果另存为 answer-<split>-<tag>.json：同一配置跑几次看生成波动时用")
+    ap.add_argument("--engine", choices=["legacy", "graph", "agent"],
+                    help="显式指定编排引擎（覆盖 AGENT_ENGINE；需要对照历史 legacy 基线时可传 --engine legacy）")
     ap.add_argument("--private", action="store_true", help="全量索引 + 非公开题；结果和改写缓存写到 evals/private/")
     runopts.add_args(ap, answer=True)
     args = ap.parse_args()
     runopts.apply(args)
+    if args.engine:
+        settings.agent_engine = args.engine
 
     items = runopts.select([i for i in load(args.split, args.private) if i["reviewed"] or not args.reviewed_only],
                            args, args.split)

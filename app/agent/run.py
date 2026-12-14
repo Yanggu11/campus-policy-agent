@@ -39,7 +39,7 @@ class AskOptions:
     v23: bool = True
     retry: str = "all"
     short_retry: bool = True
-    engine: Engine = "legacy"                # legacy（默认）/ graph（S2 基线图 G1）/ agent（S4 工具选择图 G2）
+    engine: Engine = "graph"                 # graph（默认，S2 基线图 G1）/ legacy（独立原流程回滚）/ agent（S4 工具选择图 G2）
 
     @classmethod
     def from_settings(cls, *, include_private: bool | None = None, has_vectors: bool = True,
@@ -52,6 +52,18 @@ class AskOptions:
                     short_retry=settings.verify_short_retry, engine=settings.agent_engine)
         base.update({key: v for key, v in overrides.items() if v is not None})
         return cls(**base)
+
+
+@dataclass
+class Prepared:
+    """检索与改写阶段的输出（T08-M1 拆分入口）：供单轮 answer_prepared 与多轮 C1 共用。"""
+    question: str
+    rewrite: Rewrite
+    hits: list[Hit]
+    mode: Mode
+    timing_retrieve: float
+    rw_calls: list[dict] = field(default_factory=list)
+    started: float = 0.0
 
 
 @dataclass
@@ -76,14 +88,11 @@ def rewrite_budget_calls(rw_calls: list[dict], use_rewrite: bool, rw: Rewrite) -
     return 1 if (use_rewrite and rw.source in ("llm", "none(llm 失败)")) else 0
 
 
-def answer_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
-                    q: str, opts: AskOptions, rw: Rewrite | None = None, *,
-                    prior_llm_calls: int | None = None, started: float | None = None,
-                    clock: Callable[[], float] | None = None,
-                    on_event: Callable[[dict], None] | None = None) -> AskResult:
-    """rw：评测传入存盘的改写结果，保证各组检索一致；/ask 不传，检索时现场改写（计入 retrieve 耗时）。
-    prior_llm_calls / started：由评测等外层入口传入已消耗的改写调用数和起点时刻，避免漏算或重复扣费。
-    on_event：可选阶段进度回调（S6 SSE 用），只推送脱敏后的阶段元数据，不改变问答逻辑与返回值。"""
+def prepare_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
+                     q: str, opts: AskOptions, rw: Rewrite | None = None, *,
+                     started: float | None = None, clock: Callable[[], float] | None = None,
+                     on_event: Callable[[dict], None] | None = None) -> Prepared:
+    """第一阶段：查询改写与首轮混合检索（不生成回答）。"""
     if opts.engine not in ENGINES:
         raise ValueError(f"未知的编排引擎：{opts.engine}")
     _clock = time.perf_counter if clock is None else clock
@@ -105,16 +114,40 @@ def answer_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
             "hits": len(res.hits),
             "ms": round((t1 - t0) * 1000),
         })
+    return Prepared(
+        question=q,
+        rewrite=res.rewrite,
+        hits=res.hits,
+        mode=res.mode,
+        timing_retrieve=t1 - t0,
+        rw_calls=list(rw_calls),
+        started=budget_started,
+    )
+
+
+def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
+                    prepared: Prepared, opts: AskOptions, *,
+                    question: str | None = None, hits: list[Hit] | None = None,
+                    prior_llm_calls: int | None = None, clock: Callable[[], float] | None = None,
+                    on_event: Callable[[dict], None] | None = None) -> AskResult:
+    """第二阶段：基于 prepare_question 的检索结果调用指定编排引擎生成并核查回答。"""
+    if opts.engine not in ENGINES:
+        raise ValueError(f"未知的编排引擎：{opts.engine}")
+    _clock = time.perf_counter if clock is None else clock
+    q_ans = prepared.question if question is None else question
+    use_hits = prepared.hits if hits is None else hits
+    t1 = _clock()
 
     def more(queries: list[str], limit: int) -> list[Hit]:
-        return retrieve_more(conn, index, get_embedder, model, q, res.rewrite, queries, opts.include_private,
-                             opts.has_vectors, exclude=res.hits, limit=limit, versions=opts.versions, as_of=opts.as_of)
+        return retrieve_more(conn, index, get_embedder, model, prepared.question, prepared.rewrite, queries,
+                             opts.include_private, opts.has_vectors, exclude=use_hits, limit=limit,
+                             versions=opts.versions, as_of=opts.as_of)
 
     ev_kw = {"on_event": on_event} if on_event is not None else {}
     if opts.engine == "graph":
         from app.agent.graph import answer_graph
         ans = answer_graph(
-            q, res.hits, more,
+            q_ans, use_hits, more,
             v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
             **ev_kw,
         )
@@ -123,22 +156,41 @@ def answer_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
         from app.agent.tools import ToolCtx
         # 外层已传入改写调用数时只累加本函数内新增调用（避免重复扣费）；否则统一按 rewrite_budget_calls 折算
         init_calls = (
-            max(0, prior_llm_calls) + len(rw_calls)
+            max(0, prior_llm_calls) + len(prepared.rw_calls)
             if prior_llm_calls is not None
-            else rewrite_budget_calls(rw_calls, opts.use_rewrite, res.rewrite)
+            else rewrite_budget_calls(prepared.rw_calls, opts.use_rewrite, prepared.rewrite)
         )
-        tool_ctx = ToolCtx.from_options(conn, index, get_embedder, model, q, res.rewrite, res.hits, opts)
+        tool_ctx = ToolCtx.from_options(conn, index, get_embedder, model, q_ans, prepared.rewrite, use_hits, opts)
         ans = answer_agent(
-            q, res.hits, tool_ctx, more,
+            q_ans, use_hits, tool_ctx, more,
             v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
-            initial_llm_calls=init_calls, started=budget_started, clock=_clock,
+            initial_llm_calls=init_calls, started=prepared.started, clock=_clock,
             **ev_kw,
         )
     else:
         ans = answer_verified(
-            q, res.hits, more,
+            q_ans, use_hits, more,
             v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
             **ev_kw,
         )
     t2 = _clock()
-    return AskResult(ans, res.rewrite, res.hits, res.mode, {"retrieve": t1 - t0, "generate": t2 - t1})
+    return AskResult(ans, prepared.rewrite, use_hits, prepared.mode,
+                     {"retrieve": prepared.timing_retrieve, "generate": t2 - t1})
+
+
+def answer_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
+                    q: str, opts: AskOptions, rw: Rewrite | None = None, *,
+                    prior_llm_calls: int | None = None, started: float | None = None,
+                    clock: Callable[[], float] | None = None,
+                    on_event: Callable[[dict], None] | None = None) -> AskResult:
+    """rw：评测传入存盘的改写结果，保证各组检索一致；/ask 不传，检索时现场改写（计入 retrieve 耗时）。
+    prior_llm_calls / started：由评测等外层入口传入已消耗的改写调用数和起点时刻，避免漏算或重复扣费。
+    on_event：可选阶段进度回调（S6 SSE 用），只推送脱敏后的阶段元数据，不改变问答逻辑与返回值。"""
+    prepared = prepare_question(
+        conn, index, get_embedder, model, q, opts, rw=rw,
+        started=started, clock=clock, on_event=on_event,
+    )
+    return answer_prepared(
+        conn, index, get_embedder, model, prepared, opts,
+        prior_llm_calls=prior_llm_calls, clock=clock, on_event=on_event,
+    )

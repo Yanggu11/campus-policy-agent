@@ -91,7 +91,7 @@ class _DummyConn:
 
 def _patch_basic_api(monkeypatch, first_hits: list[Hit], more_hits: list[Hit] | None = None):
     monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
-    monkeypatch.setattr(settings, "agent_engine", "legacy")
+    monkeypatch.setattr(settings, "agent_engine", "graph")
     monkeypatch.setattr(settings, "include_private", False)
     monkeypatch.setattr(settings, "version_rules", False)
     monkeypatch.setattr(main, "connect", lambda: _DummyConn())
@@ -347,19 +347,26 @@ def test_p0_format_retry_warning_never_leaks_first_exception_text(monkeypatch, e
     assert _strip_volatile(done_data) == _strip_volatile(sync_data)
 
 
-def test_default_engine_is_legacy_and_invalid_engine_rejected(monkeypatch):
-    """默认引擎保持 legacy；/health 暴露默认引擎名但不含密钥；非法 engine 返回 422。"""
+def test_default_engine_is_graph_with_legacy_rollback_and_invalid_rejected(monkeypatch):
+    """默认引擎为 graph；/health 暴露默认引擎名但不含密钥；显式回滚 legacy 与非法 engine 422 均正常。"""
     hits = [_hit("cl-001#h1:0", "cl-001", "[Doc › CVEC] CVEC is 105 euros.")]
     _patch_basic_api(monkeypatch, hits)
     monkeypatch.setattr(ans, "chat_json", lambda *a, **kw: {"found": True, "answer": "105 euros [1].", "sufficiency": "full"})
 
     client = TestClient(main.app)
     h = client.get("/health").json()
-    assert h["agent_engine"] == "legacy"
+    assert h["agent_engine"] == "graph"
     assert "test-key" not in json.dumps(h)
 
     r_default = client.get("/ask", params={"q": "CVEC?"}).json()
-    assert r_default["engine"] == "legacy"
+    assert r_default["engine"] == "graph"
+
+    # 显式查询参数或配置回滚到 legacy 均生效
+    r_leg_param = client.get("/ask", params={"q": "CVEC?", "engine": "legacy"}).json()
+    assert r_leg_param["engine"] == "legacy"
+    monkeypatch.setattr(settings, "agent_engine", "legacy")
+    assert client.get("/health").json()["agent_engine"] == "legacy"
+    assert client.get("/ask", params={"q": "CVEC?"}).json()["engine"] == "legacy"
 
     assert client.get("/ask", params={"q": "CVEC?", "engine": "bogus"}).status_code == 422
     assert client.get("/ask/stream", params={"q": "CVEC?", "engine": "bogus"}).status_code == 422
@@ -375,6 +382,7 @@ def test_temp_db_public_isolation_across_ask_and_stream(test_db, monkeypatch):  
     pub_chunks = [
         Chunk("pub-s6#h1:0", "pub-s6#h1", 0, "[Public CVEC Guide › CVEC] CVEC costs 105 euros.", "en", 48),
         Chunk("pub-s6#h1:1", "pub-s6#h1", 1, "[Public CVEC Guide › CVEC] Pay online at cvec.etudiant.gouv.fr.", "en", 63),
+        Chunk("pub-s6#h1:2", "pub-s6#h1", 2, "[Public CVEC Guide › Housing] Dormitory registration opens in August.", "en", 69),
     ]
     write_document(test_db, pub_rec, [pub_sec], pub_chunks)
 
@@ -398,7 +406,7 @@ def test_temp_db_public_isolation_across_ask_and_stream(test_db, monkeypatch):  
     monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
     monkeypatch.setattr(settings, "include_private", False)
     monkeypatch.setattr(settings, "version_rules", False)
-    monkeypatch.setattr(settings, "agent_engine", "legacy")
+    monkeypatch.setattr(settings, "agent_engine", "graph")
     monkeypatch.setattr(main, "connect", fake_connect)
     monkeypatch.setattr(main, "get_index", lambda: idx)
     monkeypatch.setattr(main, "has_embeddings", lambda conn: False)
@@ -435,4 +443,5 @@ def test_temp_db_public_isolation_across_ask_and_stream(test_db, monkeypatch):  
         assert private_sentinel not in json.dumps(sync_data, ensure_ascii=False)
         done_data = next(d for name, d in _parse_sse(stream_resp.text) if name == "done")
         assert _strip_volatile(done_data) == _strip_volatile(sync_data)
+        assert done_data["found"] is True and len(done_data["sources"]) >= 1
         assert all(s["access"] == "public" for s in done_data["sources"])

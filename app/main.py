@@ -11,9 +11,11 @@ from datetime import date
 from pathlib import Path
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
+from app.agent.chat import MAX_MESSAGE_CHARS, ChatError, ChatService, ChatTurnOutput
 from app.agent.run import AskOptions, AskResult, Engine, answer_question
 from app.answer import _SAFE_FORMAT_REASONS, _TRUSTED_ERROR_CODES
 from app.config import settings
@@ -26,7 +28,9 @@ from app.retrieval.tokenize import tokenize_query
 from app.retrieval.versioning import lookup_versions
 
 _index: BM25Index | None = None   # 第一次检索时从数据库建，入库后调 /index/reload 刷新
+_index_epoch: int = 0             # 每次 /index/reload 递增，供多轮会话标记旧证据失效
 _lock = threading.Lock()          # 预热线程和请求可能同时第一次加载模型、建索引，加锁避免加载两遍
+chat_service = ChatService()      # T08-M1 单进程内存有界会话管理（按 scope 隔离）
 
 
 def embedder():
@@ -100,10 +104,13 @@ def get_index() -> BM25Index:
 
 @app.post("/index/reload")
 def reload_index() -> dict:
-    """入库以后调用，重建内存里的 BM25 索引。"""
-    global _index
-    _index = None
-    return {"chunks": len(get_index().chunk_ids)}
+    """入库以后调用，重建内存里的 BM25 索引并递增 index_epoch（使多轮会话旧追问失效）。"""
+    global _index, _index_epoch
+    with _lock:
+        _index = None
+        _index_epoch += 1
+        epoch = _index_epoch
+    return {"chunks": len(get_index().chunk_ids), "index_epoch": epoch}
 
 
 def has_embeddings(conn) -> bool:
@@ -283,6 +290,107 @@ def ask_stream(q: str = Query(..., min_length=1, description="问题，中英法
         media_type="text/event-stream; charset=utf-8",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+class ChatRequest(BaseModel):
+    message: str | None = Field(default=None, max_length=MAX_MESSAGE_CHARS)
+    session_id: str | None = None
+    as_of: date | None = None
+    k: int | None = Field(default=None, ge=1, le=10)
+    clarify_choice: str | None = None
+    pending_id: str | None = None
+    enable_clarify: bool = False
+
+
+class ChatDeleteRequest(BaseModel):
+    session_id: str | None = None
+
+
+def _reject_session_in_url(request: Request) -> None:
+    """硬约束：会话令牌绝不能出现在 URL 查询参数中。"""
+    for bad in ("session_id", "session", "token"):
+        if bad in request.query_params:
+            raise HTTPException(400, "会话令牌不允许放在 URL 中，请放在请求体或 X-Chat-Session 请求头")
+
+
+def _format_chat_response(out: ChatTurnOutput) -> dict:
+    base = {
+        "status": out.status,
+        "session_id": out.session_id,
+        "session_reset": out.session_reset,
+        "turn": out.turn,
+        "message": out.message,
+        "standalone": out.standalone,
+        "lang": out.lang,
+        "as_of": out.as_of.isoformat(),
+        "index_epoch": out.index_epoch,
+        "engine": "graph",
+        "slots": out.slots,
+        "slots_used": out.slots_used,
+        "uses_history": out.uses_history,
+        "resolution_mode": out.resolution_mode,
+        "cancelled_pending": out.cancelled_pending,
+    }
+    if out.status == "clarify":
+        return base | {"pending_id": out.pending_id, "clarify": out.clarify}
+    return base | {
+        "answer": out.answer,
+        "found": out.found,
+        "sources": out.sources,
+        "warnings": _sanitize_warnings(out.warnings),
+        "error": _sanitize_api_error(out.error),
+        "verify": out.verify,
+        "rewrite": out.rewrite,
+        "timing_ms": out.timing_ms,
+    }
+
+
+@app.post("/chat")
+def chat(req: ChatRequest, request: Request,
+         x_chat_session: str | None = Header(default=None, alias="X-Chat-Session")) -> dict:
+    """T08-M1 多轮会话接口：消息与会话令牌均在请求体/请求头中传递，不进入 URL；内部复用 G1。"""
+    _reject_session_in_url(request)
+    sid = req.session_id or x_chat_session
+    try:
+        with connect() as conn:
+            opts = AskOptions.from_settings(
+                k=req.k, has_vectors=has_embeddings(conn), as_of=req.as_of, engine="graph",
+            )
+            if req.clarify_choice is not None:
+                if not sid:
+                    raise HTTPException(400, "恢复追问必须提供会话令牌")
+                out = chat_service.resume_clarify(
+                    conn, get_index(), embedder, settings.embedding_model,
+                    session_id=sid, choice=req.clarify_choice, opts=opts,
+                    pending_id=req.pending_id, index_epoch=_index_epoch,
+                )
+            else:
+                if req.message is None:
+                    raise HTTPException(400, "提问内容不能为空")
+                out = chat_service.send_message(
+                    conn, get_index(), embedder, settings.embedding_model,
+                    req.message, opts, session_id=sid, index_epoch=_index_epoch,
+                    enable_clarify=req.enable_clarify,
+                )
+    except ChatError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+    return _format_chat_response(out)
+
+
+@app.delete("/chat")
+def delete_chat(request: Request,
+                body: ChatDeleteRequest | None = None,
+                x_chat_session: str | None = Header(default=None, alias="X-Chat-Session")) -> dict:
+    """显式删除当前实例范围内的会话并清理暂停线程；会话令牌只走请求头或请求体，不进入 URL。"""
+    _reject_session_in_url(request)
+    sid = x_chat_session or (body.session_id if body is not None else None)
+    if not sid:
+        raise HTTPException(400, "缺少会话令牌（请通过 X-Chat-Session 请求头或请求体传入）")
+    try:
+        deleted = chat_service.delete_session(include_private=settings.include_private, session_id=sid)
+    except ChatError as exc:
+        raise HTTPException(exc.status_code, exc.message) from exc
+    return {"deleted": deleted}
 
 
 @app.get("/versions")

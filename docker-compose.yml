@@ -40,6 +40,8 @@ services:
       QWEN_API_KEY: ${QWEN_API_KEY:-}
       QWEN_MODEL: ${QWEN_MODEL:-qwen3.7-flash}
       QWEN_BASE_URL: ${QWEN_BASE_URL:-https://maas.qianwenaiapi.com/compatible-mode/v1}
+      AGENT_ENGINE: ${AGENT_ENGINE:-graph}
+      LANGSMITH_TRACING: "false"
     ports:
       - "8001:8000"
     volumes:

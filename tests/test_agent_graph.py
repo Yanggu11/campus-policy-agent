@@ -287,9 +287,9 @@ def test_g1_invalid_retry_policy_raises():
         answer_graph("q", [H1], None, retry="bad")
 
 
-def test_run_engine_option_defaults_to_legacy_and_routes_graph(monkeypatch):
+def test_run_engine_option_defaults_to_graph_and_preserves_legacy_rollback(monkeypatch):
     opts_def = run_mod.AskOptions.from_settings()
-    assert opts_def.engine == "legacy"
+    assert opts_def.engine == "graph"
 
     called = {}
     rw = Rewrite("q", ["q"], "llm")
@@ -297,10 +297,19 @@ def test_run_engine_option_defaults_to_legacy_and_routes_graph(monkeypatch):
     monkeypatch.setattr(graph_mod, "answer_graph", lambda q, hits, more, **kw: (
         called.update(engine="graph", kw=kw) or Answer("ok [1]", True)
     ))
+    monkeypatch.setattr(run_mod, "answer_verified", lambda q, hits, more, **kw: (
+        called.update(engine="legacy", kw=kw) or Answer("ok-legacy [1]", True)
+    ))
 
-    opts = run_mod.AskOptions(k=6, include_private=False, has_vectors=True, engine="graph", retry="key")
-    res = run_mod.answer_question("c", "i", lambda: None, "m", "q", opts, rw=rw)
-    assert called["engine"] == "graph" and called["kw"]["retry"] == "key" and res.answer.text == "ok [1]"
+    # 默认走 G1 graph
+    opts_g1 = run_mod.AskOptions(k=6, include_private=False, has_vectors=True, retry="key")
+    res_g1 = run_mod.answer_question("c", "i", lambda: None, "m", "q", opts_g1, rw=rw)
+    assert called["engine"] == "graph" and called["kw"]["retry"] == "key" and res_g1.answer.text == "ok [1]"
+
+    # 显式指定 legacy 仍走独立原实现（回滚与历史基线对照）
+    opts_leg = run_mod.AskOptions(k=6, include_private=False, has_vectors=True, engine="legacy", retry="key")
+    res_leg = run_mod.answer_question("c", "i", lambda: None, "m", "q", opts_leg, rw=rw)
+    assert called["engine"] == "legacy" and called["kw"]["retry"] == "key" and res_leg.answer.text == "ok-legacy [1]"
 
     with pytest.raises(ValueError, match="未知的编排引擎"):
         run_mod.answer_question("c", "i", lambda: None, "m", "q",

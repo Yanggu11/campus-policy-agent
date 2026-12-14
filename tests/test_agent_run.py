@@ -14,7 +14,9 @@ def test_options_default_to_settings_and_none_means_settings(monkeypatch):
     monkeypatch.setattr(settings, "version_rules", False)
     monkeypatch.setattr(settings, "include_private", False)
     o = run.AskOptions.from_settings(retry=None, versions=None, v1=None)
-    assert (o.k, o.retry, o.versions, o.v1, o.include_private, o.has_vectors) == (6, "all", False, True, False, True)
+    assert (o.k, o.retry, o.versions, o.v1, o.include_private, o.has_vectors, o.engine) == (
+        6, "all", False, True, False, True, "graph"
+    )
     o = run.AskOptions.from_settings(k=3, retry="none", versions=True, v23=False, include_private=True,
                                      has_vectors=False, mode="bm25", dedupe=False, as_of=date(2025, 10, 1))
     assert (o.k, o.retry, o.versions, o.v23, o.include_private, o.has_vectors, o.mode, o.dedupe, o.as_of) == \
@@ -43,7 +45,7 @@ def test_answer_question_passes_options_through(monkeypatch):
     monkeypatch.setattr(run, "retrieve_more", fake_more)
     monkeypatch.setattr(run, "answer_verified", fake_verified)
     opts = run.AskOptions(k=6, include_private=True, has_vectors=True, versions=True, as_of=date(2026, 3, 1),
-                          v1=True, v23=False, retry="key", short_retry=False, dedupe=False)
+                          v1=True, v23=False, retry="key", short_retry=False, dedupe=False, engine="legacy")
     r = run.answer_question("conn", "idx", "emb", "m", "q", opts, rw=rw)
     assert seen["retrieve"] == ("q", 6, "hybrid", True, True, True,
                                 {"rw": rw, "dedupe": False, "versions": True, "as_of": date(2026, 3, 1)})
@@ -59,5 +61,6 @@ def test_ask_without_rewrite_lets_retrieve_rewrite_live(monkeypatch):
     monkeypatch.setattr(run, "retrieve", lambda *a, **kw: (kw["rw"] is None or (_ for _ in ()).throw(AssertionError()))
                         and Result([], "bm25", rw))
     monkeypatch.setattr(run, "answer_verified", lambda q, hits, more, **kw: Answer(text="", found=False))
-    r = run.answer_question("c", "i", "e", "m", "q", run.AskOptions(k=6, include_private=False, has_vectors=False))
+    r = run.answer_question("c", "i", "e", "m", "q",
+                            run.AskOptions(k=6, include_private=False, has_vectors=False, engine="legacy"))
     assert r.rewrite is rw and r.mode == "bm25"

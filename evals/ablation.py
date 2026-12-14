@@ -290,10 +290,14 @@ def main() -> None:
     ap.add_argument("--answer", action="store_true", help="对每组配置跑生成 + 评判（调大模型，慢）")
     ap.add_argument("--reviewed-only", action="store_true", help="只算本人核对过的题（对外报告时用）")
     ap.add_argument("--only", help="逗号分隔的配置名，只跑这几组：" + ",".join(c.key for c in CONFIGS))
+    ap.add_argument("--engine", choices=["legacy", "graph", "agent"],
+                    help="显式指定编排引擎（覆盖 AGENT_ENGINE；需要对照历史 legacy 基线时可传 --engine legacy）")
     ap.add_argument("--private", action="store_true", help="全量索引 + 非公开题；结果和改写缓存写到 evals/private/")
     runopts.add_args(ap, answer=True)
     args = ap.parse_args()
     runopts.apply(args)
+    if args.engine:
+        settings.agent_engine = args.engine
 
     configs = [c for c in CONFIGS if not args.only or c.key in args.only.split(",")]
     items = runopts.select([i for i in load(args.split, args.private) if i["reviewed"] or not args.reviewed_only],
@@ -347,8 +351,9 @@ def main() -> None:
                     print(f"\n回答层：{r['label']}")
                     gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4],
                                          retry=r["retry"], short_retry=r["short"], versions=r["versions"],
-                                         timing=args.timing)
+                                         timing=args.timing, engine=settings.agent_engine)
                     scores, summary = judge_and_score(items, gen)
+                    summary["engine"] = settings.agent_engine
                     all_rows += gen.values()
                     done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now.get(key[-1], {})) if (key[3] or key[4]) else None,
                                            "stages": stage_report(gen)}

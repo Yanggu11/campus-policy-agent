@@ -162,3 +162,137 @@ def rewrite(query: str, use_llm: bool = True, private: bool = False) -> Rewrite:
     if gl:
         return Rewrite(query, _dedupe(gl, query), "glossary")
     return Rewrite(query, [], "none(llm 失败)" if failed else "none")
+
+
+# ---------- T08-M2：带历史的查询改写（单独函数，绝不修改首轮 PROMPT，绝不走单轮 lru_cache） ----------
+
+PROMPT_WITH_HISTORY = """你是检索助手。把学生当前的对话提问补全为独立完整的问句，并改写成用于检索法国大学（Centrale Lille）规章制度的查询。
+要求：
+- 输出 JSON：{{"standalone": "补全后的完整问题", "uses_history": true 或 false, "queries": [{{"fr": "法语检索查询", "en": "英语检索查询"}}, ...]}}
+- 如果当前问题省略了主语、对象或条件（例如"那什么时候结束？""费用呢？"），结合下方对话上文补全为独立问句，uses_history 设为 true
+- 如果当前问题本身已经完整、或者已经切换了新话题，uses_history 设为 false，standalone 原样输出当前问题，不要加入上文内容或旧条件
+- queries 规则与单轮一致：问一件事写 1 项，同时问几件不同的事每件各写 1 项，最多 3 项；只保留核心概念与具体对象，不要回答问题，不要加学校总名
+- 如果问题涉及下面术语表里的概念，改写时使用表里的法语、英语用词
+术语表：
+{glossary}
+
+对话上文（只用来理解指代，不含回答正文）：
+上一问：{prev_standalone}
+已知条件：{slots}
+
+当前问题：{query}"""
+
+
+@dataclass
+class HistoryRewrite:
+    rewrite: Rewrite
+    standalone: str
+    uses_history: bool
+
+
+def history_rewrite_prompt(query: str, prev_standalone: str, slots_text: str) -> str:
+    """带历史的改写提示：仅附上一轮补全问句与已知条件（不含任何回答正文）。"""
+    # 术语提示同时看当前问题与上一问，避免省略追问漏掉关键术语
+    hint = glossary_hint(f"{prev_standalone} {query}")
+    return PROMPT_WITH_HISTORY.format(
+        glossary=hint,
+        prev_standalone=prev_standalone.strip(),
+        slots=slots_text.strip() or "无",
+        query=query.strip(),
+    )
+
+
+def check_history_rewrite(data: dict) -> str | None:
+    """校验带历史改写的输出：除 queries 外，还要求非空 standalone 字符串与布尔 uses_history。"""
+    base = check_rewrite(data)
+    if base:
+        return base
+    st = data.get("standalone")
+    if not isinstance(st, str) or not st.strip():
+        return "缺少非空 standalone"
+    if not isinstance(data.get("uses_history"), bool):
+        return "uses_history 不是布尔值"
+    return None
+
+
+def rewrite_uncached(query: str, use_llm: bool = True, private: bool = False) -> Rewrite:
+    """单轮提示的无缓存版改写：用于多轮规则替换后的 standalone 改写，绕过单轮 lru_cache 避免跨会话共享。"""
+    q = query.strip()
+    failed = False
+    if use_llm and has_key("rewrite"):
+        try:
+            data = chat_json(
+                rewrite_prompt(q),
+                role="rewrite",
+                max_tokens=REWRITE_MAX_TOKENS,
+                private=private,
+                check=check_rewrite,
+            )
+            reason = check_rewrite(data)
+            if reason:
+                raise LLMError(f"改写结果无效：{reason}")
+            raw_variants: list[str] = []
+            for it in data["queries"][:MAX_SUBQUERIES]:
+                if isinstance(it, dict):
+                    raw_variants += [
+                        v.strip() for v in (it.get("fr"), it.get("en")) if isinstance(v, str) and v.strip()
+                    ]
+            variants = _dedupe(raw_variants, q)
+            if variants:
+                return Rewrite(q, variants, "llm")
+        except LLMError:
+            failed = True
+    gl = glossary_variants(q)
+    if gl:
+        return Rewrite(q, _dedupe(gl, q), "glossary")
+    return Rewrite(q, [], "none(llm 失败)" if failed else "none")
+
+
+def rewrite_with_history(
+    query: str,
+    *,
+    prev_standalone: str,
+    slots_text: str = "无",
+    use_llm: bool = True,
+    private: bool = False,
+) -> HistoryRewrite:
+    """带历史的查询改写：复用原有改写模型调用，绕过单轮 llm_variants 的 lru_cache 避免跨会话串话。
+    private 按实例权限传递，走供应商白名单与非公开授权检查。"""
+    q = query.strip()
+    failed = False
+    if use_llm and has_key("rewrite"):
+        try:
+            prompt = history_rewrite_prompt(q, prev_standalone, slots_text)
+            data = chat_json(
+                prompt,
+                role="rewrite",
+                max_tokens=REWRITE_MAX_TOKENS,
+                private=private,
+                check=check_history_rewrite,
+            )
+            reason = check_history_rewrite(data)
+            if reason:
+                raise LLMError(f"带历史改写结果无效：{reason}")
+            uses_history = bool(data["uses_history"])
+            # 换话题（uses_history=False）时强制保持原问题，避免模型顺手带入无关上文
+            standalone = data["standalone"].strip() if uses_history else q
+            raw_variants: list[str] = []
+            for it in data["queries"][:MAX_SUBQUERIES]:
+                if isinstance(it, dict):
+                    raw_variants += [
+                        v.strip() for v in (it.get("fr"), it.get("en")) if isinstance(v, str) and v.strip()
+                    ]
+            variants = _dedupe(raw_variants, standalone)
+            if variants:
+                return HistoryRewrite(Rewrite(standalone, variants, "llm"), standalone=standalone, uses_history=uses_history)
+        except LLMError:
+            failed = True
+
+    gl = glossary_variants(q)
+    if gl:
+        return HistoryRewrite(Rewrite(q, _dedupe(gl, q), "glossary"), standalone=q, uses_history=False)
+    return HistoryRewrite(
+        Rewrite(q, [], "none(llm 失败)" if failed else "none"),
+        standalone=q,
+        uses_history=False,
+    )

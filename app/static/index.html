@@ -1081,10 +1081,10 @@
         <div class="asof-wrap">
           <label for="engine-select" id="engine-label">执行引擎：</label>
           <select id="engine-select" name="engine" aria-label="Execution engine">
-            <option value="" id="opt-engine-default">默认 (legacy)</option>
-            <option value="legacy" id="opt-engine-legacy">Legacy 基线流程</option>
+            <option value="" id="opt-engine-default">默认 (graph)</option>
             <option value="graph" id="opt-engine-graph">G1 · LangGraph 状态图</option>
-            <option value="agent" id="opt-engine-agent">G2 · 工具自主选择</option>
+            <option value="legacy" id="opt-engine-legacy">Legacy 独立基线（回滚）</option>
+            <option value="agent" id="opt-engine-agent">G2 · 工具自主选择（实验）</option>
           </select>
         </div>
       </div>
@@ -1183,10 +1183,10 @@ const I18N = {
     asofHint: "默认按今天判断文档适用性",
     asofActive: (d) => `当前按 ${d} 判断文档版本适用性`,
     engineLabel: "执行引擎：",
-    engineDefault: (eng) => `默认 (${eng || "legacy"})`,
-    engineLegacy: "Legacy 基线流程",
+    engineDefault: (eng) => `默认 (${eng || "graph"})`,
+    engineLegacy: "Legacy 独立基线（回滚）",
     engineGraph: "G1 · LangGraph 状态图",
-    engineAgent: "G2 · 工具自主选择",
+    engineAgent: "G2 · 工具自主选择（实验）",
     engineNames: { legacy: "Legacy", graph: "G1 状态图", agent: "G2 工具选择" },
     clarificationPill: "存在并行适用版本，请确认所属批次 / 学年",
     traceMetaCalls: (calls, rounds) => `模型调用 ${calls} 次 · 补查 ${rounds} 轮`,
@@ -1354,10 +1354,10 @@ const I18N = {
     asofHint: "Defaults to today's date for version validity",
     asofActive: (d) => `Evaluating version applicability as of ${d}`,
     engineLabel: "Engine:",
-    engineDefault: (eng) => `Default (${eng || "legacy"})`,
-    engineLegacy: "Legacy Baseline",
+    engineDefault: (eng) => `Default (${eng || "graph"})`,
+    engineLegacy: "Legacy Baseline (Rollback)",
     engineGraph: "G1 · LangGraph Baseline",
-    engineAgent: "G2 · Autonomous Tools",
+    engineAgent: "G2 · Autonomous Tools (Exp.)",
     engineNames: { legacy: "Legacy", graph: "G1 Graph", agent: "G2 Agent" },
     clarificationPill: "Parallel versions apply — confirm your cohort / year",
     traceMetaCalls: (calls, rounds) => `${calls} LLM call${calls === 1 ? "" : "s"} · ${rounds} tool round${rounds === 1 ? "" : "s"}`,
@@ -1525,10 +1525,10 @@ const I18N = {
     asofHint: "Par défaut, la validité est évaluée à la date du jour",
     asofActive: (d) => `Validité des versions évaluée au ${d}`,
     engineLabel: "Moteur :",
-    engineDefault: (eng) => `Défaut (${eng || "legacy"})`,
-    engineLegacy: "Legacy (référence)",
+    engineDefault: (eng) => `Défaut (${eng || "graph"})`,
+    engineLegacy: "Legacy (repli indépendant)",
     engineGraph: "G1 · Graphe LangGraph",
-    engineAgent: "G2 · Outils autonomes",
+    engineAgent: "G2 · Outils autonomes (exp.)",
     engineNames: { legacy: "Legacy", graph: "G1 Graphe", agent: "G2 Agent" },
     clarificationPill: "Versions parallèles — vérifiez votre promotion / année",
     traceMetaCalls: (calls, rounds) => `${calls} appel${calls > 1 ? "s" : ""} LLM · ${rounds} tour${rounds > 1 ? "s" : ""} d'outils`,
@@ -1741,7 +1741,7 @@ function applyLocale() {
   $("asof-label").textContent = L.asofLabel;
   $("asof-reset").textContent = L.asofReset;
   $("engine-label").textContent = L.engineLabel;
-  const defEng = (state.health && state.health.agent_engine) || "legacy";
+  const defEng = (state.health && state.health.agent_engine) || "graph";
   $("opt-engine-default").textContent = L.engineDefault(defEng);
   $("opt-engine-legacy").textContent = L.engineLegacy;
   $("opt-engine-graph").textContent = L.engineGraph;
@@ -1851,7 +1851,7 @@ function renderStatus() {
   box.replaceChildren(...pills);
   $("private-banner").hidden = !h.include_private;
   $("llm-banner").hidden = !!h.llm;
-  $("opt-engine-default").textContent = L.engineDefault(h.agent_engine || "legacy");
+  $("opt-engine-default").textContent = L.engineDefault(h.agent_engine || "graph");
 }
 
 async function loadStatus() {

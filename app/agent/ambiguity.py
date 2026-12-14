@@ -41,6 +41,17 @@ _HEADER_PREFIX_RE = re.compile(r"^\[[^\]]*\]\s*")
 _GROUP_AUTUMN_RE = re.compile(r"(?:\b(?:AUTUMN|FALL)\s+SEMESTER\b|SEMESTRE\s+D['’]AUTOMNE)", re.I)
 _GROUP_SPRING_RE = re.compile(r"(?:\bSPRING\s+SEMESTER\b|SEMESTRE\s+DE\s+PRINTEMPS)", re.I)
 _CHUNK_SEQ_RE = re.compile(r":(\d+)$")
+_INAPPLICABLE_VERSION_STATUSES = frozenset({
+    "other_year",
+    "superseded",
+    "older_edition",
+    "expired",
+    "stale",
+    "archived",
+    "unpublished",
+    "not_effective",
+    "upcoming",
+})
 
 _TYPED_ALL_RE = re.compile(
     r"^(?:请)?(?:全部列出|全部|都列出|都要|全都要|全列出来|"
@@ -55,6 +66,31 @@ _TYPED_REPLY_FILLER_RE = re.compile(
     r"[\s!！,，.。:：()（）\-/]+)",
     re.I,
 )
+_NEW_QUESTION_TOPIC_RE = re.compile(
+    r"(?:地址|电话|联系方式|截止|提名|申请|报名|开学|开课|结课|结束|考试|学分|学费|奖学金|宿舍|住宿|医保|签证|实验室|图书馆|换个|重新|取消|"
+    r"\b(?:address|phone|contact|deadline|nomination|application|start|begin|end|exam|credit|tuition|scholarship|housing|insurance|visa|lab|library|cancel)\b|"
+    r"\b(?:adresse|t[ée]l[ée]phone|date\s+limite|candidature|d[ée]but|rentr[ée]e|fin|examen|cr[ée]dit|frais|bourse|logement|assurance|visa|annuler)\b)",
+    re.I,
+)
+
+# 表格行事项分类（用于 T 规则在学年/学期过滤后再按用户实际询问事项过滤，避免无关行误触发追问）
+_TABLE_ITEM_ROW_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("nomination", re.compile(r"(?:nomination|提名)", re.I)),
+    ("application", re.compile(r"(?:application|candidature|申请|报名)", re.I)),
+    ("confirmation", re.compile(r"(?:confirmation|确认|录取通知)", re.I)),
+    ("start", re.compile(r"(?:\bstart\b|\bbegin\w*|\bd[ée]but\b|\brentr[ée]e\b|开学|开课|开始)", re.I)),
+    ("end", re.compile(r"(?:\bend\b|\bfin\b|结束|结课)", re.I)),
+    ("exam", re.compile(r"(?:\bexam\w*|\bexamen\w*|考试)", re.I)),
+]
+_TABLE_ITEM_QUERY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("nomination", re.compile(r"(?:nomination|nominat\w*|提名)", re.I)),
+    ("application", re.compile(r"(?:application|apply|candidature|postul\w*|申请|报名)", re.I)),
+    ("confirmation", re.compile(r"(?:confirmation|confirm\w*|录取确认|确认通知)", re.I)),
+    ("start", re.compile(r"(?:\bstart\w*|\bbegin\w*|\bcommenc\w*|\bd[ée]but\w*|\brentr[ée]e\b|开学|开课|开始)", re.I)),
+    ("end", re.compile(r"(?:\bend(?:s|ing)?\b|\bfinish\w*|\bfin\b|\bfini(?:t|r|ssent)\b|\btermin\w*|结束|结课)", re.I)),
+    ("exam", re.compile(r"(?:\bexam\w*|\bexamen\w*|考试|期末考)", re.I)),
+]
+_GENERIC_DEADLINE_RE = re.compile(r"(?:截止|deadline|date\s+limite)", re.I)
 
 
 @dataclass
@@ -66,6 +102,7 @@ class GateDecision:
     triggered_rule: Literal["V", "T", "C"] | None = None
     boundary_note: str | None = None
     row_semesters: dict[str, str | None] = field(default_factory=dict)
+    row_hints: dict[str, str] = field(default_factory=dict)
 
 
 # ---------- 1. 中英法追问模板（0 次模型调用） ----------
@@ -123,6 +160,47 @@ def build_clarify_payload(slot: str, values: list[str], lang: str, *, rule: str 
 
 
 # ---------- 2. 等待追问期间的严格打字解析（Codex A.5 第 1 条） ----------
+
+def is_full_new_question(message: str) -> bool:
+    """判断用户输入是否为完整的新问题/换题请求（而非等待追问时的简短选项回复）。"""
+    text = message.strip()
+    if not text:
+        return False
+    if text.endswith(("?", "？")) or _QUESTION_WORD_RE.search(text):
+        return True
+    words = [w for w in re.split(r"\s+", re.sub(r"[!！,，.。]", " ", text)) if w]
+    compact = re.sub(r"[\s!！,，.。]+", "", text)
+    if len(compact) > 12 and len(words) > 4:
+        return True
+    if _NEW_QUESTION_TOPIC_RE.search(text):
+        return True
+    return False
+
+
+def detect_row_table_item(row_label: str) -> str | None:
+    """识别表格行标签对应的规范事项类别（nomination/application/confirmation/start/end/exam）。"""
+    label = (row_label or "").strip()
+    if not label:
+        return None
+    for item, pat in _TABLE_ITEM_ROW_PATTERNS:
+        if pat.search(label):
+            return item
+    return None
+
+
+def detect_asked_table_items(standalone: str) -> set[str]:
+    """识别用户当前问题实际询问的表格事项集合；无法可靠判断时返回空集。"""
+    text = (standalone or "").strip()
+    if not text:
+        return set()
+    found: set[str] = set()
+    for item, pat in _TABLE_ITEM_QUERY_PATTERNS:
+        if pat.search(text):
+            found.add(item)
+    if not found and _GENERIC_DEADLINE_RE.search(text):
+        found.update(("nomination", "application"))
+    return found
+
 
 def parse_typed_clarify_reply(message: str, slot: str, allowed_values: set[str]) -> str | None:
     """只有非问句、简短且可完整解析为单个合法选项的回复才返回该选项值，否则返回 None（取消旧追问）。"""
@@ -327,15 +405,30 @@ def _hit_academic_year(h: Hit) -> str | None:
     return target_year(h.title)
 
 
+def _row_hint(r: ParsedTableRow) -> str:
+    """生成表格行的简短定位说明（行标签 + 首列取值片段），用于将学期精确对应到具体行。"""
+    parts: list[str] = []
+    if r.row_label:
+        parts.append(r.row_label)
+    if r.cells:
+        first_sc, first_val = next(iter(r.cells.items()))
+        val_short = first_val if len(first_val) <= 48 else first_val[:45] + "..."
+        parts.append(f"{first_sc}: {val_short}")
+    return "｜".join(parts)
+
+
 def _extract_rows_from_hits(
     conn: psycopg.Connection | None,
     hits: list[Hit],
     doc_years: dict[str, str | None],
+    *,
+    max_hits: int | None = 6,
 ) -> list[ParsedTableRow]:
-    """从首轮前 6 条命中的表格行中提取结构化行；对合并多块命中的每一行单独解析并做分组行回查。"""
+    """从命中的表格行中提取结构化行；对合并多块命中的每一行单独解析并做分组行回查。"""
     rows: list[ParsedTableRow] = []
     seen_cids: set[str] = set()
-    for h in hits[:6]:
+    target_hits = hits if max_hits is None else hits[:max_hits]
+    for h in target_hits:
         doc_ay = doc_years.get(h.doc_id) or _hit_academic_year(h)
         cids = list(h.chunk_ids) if h.chunk_ids else ([h.chunk_id] if h.chunk_id else [])
         # 若合并块且有数据库连接，按实际 chunk_id 分别读取行正文与 seq，确保每个行精确回查自己的分组行
@@ -385,6 +478,65 @@ def _extract_rows_from_hits(
     return rows
 
 
+_SEMESTER_ZH: dict[str, str] = {
+    "autumn": "AUTUMN SEMESTER（秋季学期）",
+    "spring": "SPRING SEMESTER（春季学期）",
+}
+
+
+def collect_row_semesters(
+    conn: psycopg.Connection | None,
+    hits: list[Hit],
+) -> tuple[dict[str, Literal["autumn", "spring"] | None], dict[str, str]]:
+    """对最终传给生成环节的全部命中块回查表格行学期（未确认保持 None，绝不推断）。"""
+    rows = _extract_rows_from_hits(conn, hits, {}, max_hits=None)
+    sem_map: dict[str, Literal["autumn", "spring"] | None] = {}
+    hint_map: dict[str, str] = {}
+    for r in rows:
+        sem_map[r.chunk_id] = r.semester
+        hint = _row_hint(r)
+        if hint:
+            hint_map[r.chunk_id] = hint
+    return sem_map, hint_map
+
+
+def format_row_semester_note(
+    hits: list[Hit],
+    row_semesters: dict[str, str | None],
+    *,
+    row_hints: dict[str, str] | None = None,
+) -> str:
+    """按生成上下文的实际编号 [1]..[N] 生成每条表格资料行对应的学期说明；未确认行保持未知。"""
+    if not hits or not row_semesters:
+        return ""
+    lines: list[str] = []
+    hints = row_hints or {}
+    for idx, h in enumerate(hits, 1):
+        cids = list(h.chunk_ids) if h.chunk_ids else ([h.chunk_id] if h.chunk_id else [])
+        matched = [cid for cid in cids if cid in row_semesters]
+        if not matched:
+            continue
+        for cid in matched:
+            sem = row_semesters[cid]
+            sem_label = _SEMESTER_ZH[sem] if sem in _SEMESTER_ZH else "学期未确认（未知）"
+            hint = hints.get(cid, "")
+            if not hint and len(matched) == 1:
+                pr = parse_table_row(h.text or "", doc_id=h.doc_id, section_id=h.section_id, chunk_id=cid, seq=h.seq)
+                if pr is not None:
+                    hint = _row_hint(pr)
+            desc = f"{cid}，{hint}" if hint else cid
+            if len(matched) == 1:
+                lines.append(f"- 资料 [{idx}]（{desc}）：{sem_label}")
+            else:
+                lines.append(f"- 资料 [{idx}] 内行（{desc}）：{sem_label}")
+    if not lines:
+        return ""
+    return (
+        "表格分组行与资料对应关系（按当前资料编号 [i] 逐行核对；未确认学期的资料行保持未知，不要自行推断）：\n"
+        + "\n".join(lines)
+    )
+
+
 # ---------- 4. 主入口：evaluate_gate（V → T → C，0 次模型调用） ----------
 
 def evaluate_gate(
@@ -412,6 +564,19 @@ def evaluate_gate(
 
     working_hits = list(hits)
     doc_years: dict[str, str | None] = {}
+    doc_statuses: dict[str, str] = {}
+
+    def _record_lv(lv: dict[str, Any]) -> None:
+        if not lv.get("found"):
+            return
+        for v in lv.get("versions") or []:
+            did = v.get("doc_id")
+            if not did:
+                continue
+            if v.get("academic_year"):
+                doc_years[did] = v["academic_year"]
+            if v.get("status"):
+                doc_statuses[did] = str(v["status"])
 
     # 1) 用户明确给出了学年槽位 → 调用 versions_for 补入对应学年段落（不依赖 VERSION_RULES，设计稿 5.4）
     missing_requested_year = False
@@ -429,15 +594,12 @@ def evaluate_gate(
         try:
             lv = lookup_versions(conn, doc_id=working_hits[0].doc_id, as_of=as_of,
                                  academic_year=str(known_ay), include_private=include_private)
-            if lv.get("found"):
-                for v in lv.get("versions") or []:
-                    if v.get("doc_id") and v.get("academic_year"):
-                        doc_years[v["doc_id"]] = v["academic_year"]
-                if not lv.get("applicable"):
-                    missing_requested_year = True
-                    dec.extra_notes.append(
-                        f"版本核查：资料库中尚未收录 {known_ay} 学年的适用版本，请明确说明资料不足，不要将其他学年的日期当作 {known_ay} 学年的答案。"
-                    )
+            _record_lv(lv)
+            if lv.get("found") and not lv.get("applicable"):
+                missing_requested_year = True
+                dec.extra_notes.append(
+                    f"版本核查：资料库中尚未收录 {known_ay} 学年的适用版本，请明确说明资料不足，不要将其他学年的日期当作 {known_ay} 学年的答案。"
+                )
         except Exception:  # noqa: BLE001
             pass
 
@@ -453,74 +615,82 @@ def evaluate_gate(
                                      academic_year=None, include_private=include_private)
             except Exception:  # noqa: BLE001
                 continue
-            if lv.get("found"):
-                for v in lv.get("versions") or []:
-                    if v.get("doc_id") and v.get("academic_year"):
-                        doc_years[v["doc_id"]] = v["academic_year"]
-                if lv.get("needs_clarification"):
-                    parallel_years = sorted({
-                        str(v["academic_year"])
-                        for v in (lv.get("versions") or [])
-                        if v.get("status") == "parallel" and v.get("academic_year")
-                    })
-                    if len(parallel_years) >= 2:
-                        dec.clarify_payload = build_clarify_payload("academic_year", parallel_years, lang, rule="V")
-                        dec.triggered_rule = "V"
-                        return dec
+            _record_lv(lv)
+            if lv.get("found") and lv.get("needs_clarification"):
+                parallel_years = sorted({
+                    str(v["academic_year"])
+                    for v in (lv.get("versions") or [])
+                    if v.get("status") == "parallel" and v.get("academic_year")
+                })
+                if len(parallel_years) >= 2:
+                    dec.clarify_payload = build_clarify_payload("academic_year", parallel_years, lang, rule="V")
+                    dec.triggered_rule = "V"
+                    return dec
 
-    # 为 T 规则补全前 6 条文档的学年元数据（若数据库有版本表）
+    # 为 T 规则补全前 6 条文档的学年与版本适用状态（若数据库有版本表）
     if conn is not None:
+        req_ay = str(known_ay) if known_ay else None
         for h in working_hits[:6]:
-            if h.doc_id and h.doc_id not in doc_years:
+            if h.doc_id and h.doc_id not in doc_statuses:
                 try:
                     lv = lookup_versions(conn, doc_id=h.doc_id, as_of=as_of,
-                                         academic_year=None, include_private=include_private)
-                    if lv.get("found"):
-                        for v in lv.get("versions") or []:
-                            if v.get("doc_id") and v.get("academic_year"):
-                                doc_years[v["doc_id"]] = v["academic_year"]
+                                         academic_year=req_ay, include_private=include_private)
+                    _record_lv(lv)
                 except Exception:  # noqa: BLE001
                     pass
 
     # 3) T 规则：先按学年和学期定位表格行，再比较取值（Codex A.5 第 2、3、5 条）
     all_rows = _extract_rows_from_hits(conn, working_hits, doc_years)
     if all_rows and not missing_requested_year:
-        # 3a) 先按学年定位
+        # 3a) 先按适用学年与适用版本定位（设计稿 5.1 / 5.4）：
+        #     学年由用户明确指定的学年槽位或 as_of 决定；绝不因当前学年无表格而回退到旧学年/非适用版本表格
         target_ay = str(known_ay) if known_ay else academic_year_of(as_of)
-        ay_matched = [r for r in all_rows if r.academic_year == target_ay]
-        if known_ay:
-            # 用户明确指定了学年：只统计该学年的行
-            year_rows = ay_matched
-        else:
-            # 未指定学年：如果前 6 条中存在当前学年的表，优先用当前学年的行，避免旧存档干扰
-            year_rows = ay_matched if ay_matched else all_rows
+        hit_validity = {h.doc_id: h.validity for h in working_hits[:6] if h.doc_id}
 
-        for r in year_rows:
+        def _is_applicable_row(r: ParsedTableRow) -> bool:
+            if doc_statuses.get(r.doc_id) in _INAPPLICABLE_VERSION_STATUSES:
+                return False
+            if r.academic_year is not None:
+                return r.academic_year == target_ay
+            if known_ay:
+                return False
+            return hit_validity.get(r.doc_id) != "archived"
+
+        applicable_rows = [r for r in all_rows if _is_applicable_row(r)]
+        ay_matched = [r for r in applicable_rows if r.academic_year == target_ay]
+        year_rows = ay_matched if ay_matched else applicable_rows
+
+        for r in all_rows:
             dec.row_semesters[r.chunk_id] = r.semester
+            hint = _row_hint(r)
+            if hint:
+                dec.row_hints[r.chunk_id] = hint
 
         # 3b) 再按学期过滤：已知学期时，只统计分组行回查结果与 known_sem 一致的行；未知分组行不参与计数
         if known_sem in ("autumn", "spring"):
-            eligible_rows = [r for r in year_rows if r.semester == known_sem]
+            sem_rows = [r for r in year_rows if r.semester == known_sem]
         else:
-            eligible_rows = year_rows
+            sem_rows = year_rows
 
-        # 附带明确回查到的学期分组说明给生成模型（未知不推断、不加说明）
-        sem_labels = sorted({r.semester for r in eligible_rows if r.semester is not None})
-        if sem_labels:
-            sem_zh = {"autumn": "AUTUMN SEMESTER（秋季学期）", "spring": "SPRING SEMESTER（春季学期）"}
-            dec.extra_notes.append(
-                "表格分组行核对：" + "、".join(sem_zh[s] for s in sem_labels) + "。"
-            )
+        # 3c) 再按用户实际询问事项过滤（nomination / application / confirmation / start / end / exam）
+        #     只比较当前用户询问事项的取值；无法可靠判断询问事项时，不凭其他无关行强行追问
+        asked_items = detect_asked_table_items(standalone)
+        if asked_items:
+            eligible_rows = [r for r in sem_rows if detect_row_table_item(r.row_label) in asked_items]
+        else:
+            eligible_rows = []
 
-        # 3c) EC-Lille 缺失保护（Codex A.5 第 5 条）：不放进选项，用户问 EC-Lille 时明确提示资料不足
-        if known_school == "EC-Lille" and eligible_rows and any(r.has_ec_lille_label_col for r in eligible_rows):
+        note_rows = eligible_rows if eligible_rows else sem_rows
+
+        # 3d) EC-Lille 缺失保护（Codex A.5 第 5 条）：不放进选项，用户问 EC-Lille 时明确提示资料不足
+        if known_school == "EC-Lille" and note_rows and any(r.has_ec_lille_label_col for r in note_rows):
             dec.extra_notes.append(
                 "资料说明：当前 Fact Sheet 表格仅列出 ENSCL、ITEEM、IG2I 与 Master 项目的日期，"
                 "未收录 École Centrale de Lille（EC-Lille）的对应日期；请明确说明资料不足，不要套用其他学院或项目的日期。"
             )
             return dec
 
-        # 3d) 比较取值决定是否暂停
+        # 3e) 比较取值决定是否暂停
         if eligible_rows:
             if not known_school:
                 # 查找按学院存在真正分歧的行

@@ -1005,6 +1005,395 @@
     flex-wrap: wrap;
   }
 
+  /* Mode switcher (Single-turn vs Multi-turn Chat) */
+  .mode-bar {
+    margin-bottom: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .mode-switch {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--line);
+    gap: 2px;
+  }
+  .mode-btn {
+    border: 0;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 8px;
+    transition: background .15s, color .15s;
+  }
+  .mode-btn[aria-pressed="true"] {
+    background: var(--panel);
+    color: var(--brand);
+    box-shadow: var(--shadow-sm);
+  }
+  .mode-hint {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+
+  /* Multi-turn Chat Mode */
+  .chat-shell {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+    overflow: hidden;
+  }
+  .chat-toolbar {
+    padding: 14px 20px;
+    background: #faf9f6;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .chat-toolbar-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .chat-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .chat-action-btn {
+    border: 1px solid var(--line-strong);
+    background: #fff;
+    color: var(--ink-soft);
+    border-radius: var(--radius-sm);
+    padding: 5px 11px;
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: border-color .15s, color .15s, background .15s;
+  }
+  .chat-action-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .chat-action-btn.danger:hover:not(:disabled) {
+    border-color: var(--bad);
+    color: var(--bad);
+    background: var(--bad-soft);
+  }
+  .chat-action-btn:disabled { opacity: .5; cursor: default; }
+
+  .chat-slots-bar {
+    padding: 10px 20px;
+    background: #f5f7fb;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+  }
+  .chat-slots-label {
+    color: var(--muted);
+    font-weight: 600;
+    margin-right: 2px;
+  }
+  .slot-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #fff;
+    border: 1px solid #c9d9fa;
+    color: var(--brand);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .slot-pill.is-correction {
+    background: var(--info-soft);
+    border-color: var(--info-line);
+    color: var(--info);
+  }
+  .slot-pill.is-clarify {
+    background: var(--ok-soft);
+    border-color: var(--ok-line);
+    color: var(--ok);
+  }
+  .slot-src {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(23, 32, 42, .07);
+    color: var(--ink-soft);
+  }
+
+  .chat-thread {
+    padding: 18px 20px;
+    display: grid;
+    gap: 16px;
+    min-height: 220px;
+    background: #fcfcfb;
+  }
+  .chat-empty {
+    padding: 16px 4px;
+    display: grid;
+    gap: 12px;
+  }
+  .chat-empty-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--brand);
+  }
+  .chat-empty-desc {
+    font-size: 13.5px;
+    color: var(--ink-soft);
+    line-height: 1.6;
+  }
+
+  .chat-turn {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 15px 17px;
+    box-shadow: var(--shadow-sm);
+    display: grid;
+    gap: 11px;
+  }
+  .chat-turn.is-pending {
+    border-color: var(--warn-line);
+    box-shadow: 0 0 0 2px rgba(243, 210, 153, .35);
+  }
+  .turn-user-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .turn-user-main {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .turn-num {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--brand);
+    color: #fff;
+    flex: none;
+  }
+  .turn-user-msg {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink);
+    word-break: break-word;
+  }
+  .turn-understood {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    padding: 7px 11px;
+    border-radius: var(--radius-sm);
+    background: var(--brand-soft);
+    border: 1px solid #d4e1f5;
+    font-size: 13px;
+    color: var(--brand);
+    word-break: break-word;
+  }
+  .turn-understood-label {
+    font-weight: 700;
+    flex: none;
+  }
+
+  .clarify-box {
+    padding: 13px 15px;
+    border-radius: var(--radius-md);
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-line);
+    display: grid;
+    gap: 10px;
+  }
+  .clarify-box.is-resolved {
+    background: #f5f9f6;
+    border-color: var(--ok-line);
+  }
+  .clarify-box.is-cancelled {
+    background: var(--neutral-soft);
+    border-color: var(--neutral-line);
+  }
+  .clarify-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .clarify-q {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .clarify-opts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .clarify-opt-btn {
+    border: 1.5px solid var(--accent);
+    background: #fff;
+    color: var(--brand);
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .clarify-opt-btn:hover:not(:disabled) {
+    background: var(--accent);
+    color: #fff;
+  }
+  .clarify-opt-btn.is-chosen {
+    background: var(--ok);
+    border-color: var(--ok);
+    color: #fff;
+  }
+  .clarify-opt-btn:disabled {
+    opacity: .65;
+    cursor: default;
+  }
+  .clarify-tip {
+    font-size: 12px;
+    color: var(--ink-soft);
+  }
+
+  .turn-answer-text {
+    font-size: 15px;
+    line-height: 1.72;
+    color: var(--ink);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .turn-answer-text.notfound {
+    color: var(--ink-soft);
+    background: #faf9f5;
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+  }
+
+  .turn-sources-panel {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: #faf9f6;
+    overflow: hidden;
+  }
+  .turn-sources-panel > summary {
+    list-style: none;
+    padding: 9px 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ink-soft);
+    user-select: none;
+  }
+  .turn-sources-panel > summary::-webkit-details-marker { display: none; }
+  .turn-sources-panel[open] .trace-chevron { transform: rotate(90deg); }
+  .turn-sources-body {
+    border-top: 1px solid var(--line);
+    padding: 12px;
+    background: #fff;
+  }
+
+  .chat-composer-wrap {
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    padding: 14px 20px 16px;
+    display: grid;
+    gap: 10px;
+  }
+  .chat-pending-bar {
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--warn-soft);
+    border: 1px solid var(--warn-line);
+    color: var(--warn);
+    font-size: 12.5px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  #chat-form {
+    display: flex;
+    gap: 10px;
+    align-items: stretch;
+  }
+  #chat-input {
+    width: 100%;
+    padding: 12px 40px 12px 14px;
+    font-size: 15.5px;
+    border: 1.5px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    background: #fcfcfb;
+    transition: border-color .15s, background .15s, box-shadow .15s;
+  }
+  #chat-input:focus {
+    outline: none;
+    background: #fff;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  #chat-send {
+    padding: 0 22px;
+    min-height: 46px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--brand);
+    color: #fff;
+    font-weight: 600;
+    white-space: nowrap;
+    transition: background .15s;
+  }
+  #chat-send:hover:not(:disabled) { background: var(--accent-hover); }
+  #chat-send:disabled { opacity: .55; cursor: default; }
+
+  #chat-as-of {
+    padding: 3px 8px;
+    font-size: 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: #fff;
+    color: var(--ink);
+  }
+
   /* Responsive mobile layout */
   @media (max-width: 640px) {
     .topbar { position: static; }
@@ -1022,6 +1411,13 @@
     .src-actions { gap: 8px; }
     .src-btn { padding: 6px 10px; }
     .v-head { flex-direction: column; }
+    .mode-switch { width: 100%; }
+    .mode-btn { flex: 1; text-align: center; padding: 7px 10px; }
+    .chat-toolbar, .chat-slots-bar, .chat-thread, .chat-composer-wrap { padding-left: 12px; padding-right: 12px; }
+    .chat-turn { padding: 12px; }
+    #chat-form { flex-direction: column; gap: 8px; }
+    #chat-send { width: 100%; min-height: 44px; }
+    .clarify-opt-btn { padding: 8px 13px; }
   }
 </style>
 </head>
@@ -1054,6 +1450,15 @@
     没有配置大模型 key：只能看到检索到的原文，不会生成回答。
   </div>
 
+  <div class="mode-bar">
+    <div class="mode-switch" id="mode-switch" role="group" aria-label="Interaction mode">
+      <button type="button" class="mode-btn" id="mode-single-btn" data-mode="single" aria-pressed="true">单轮问答</button>
+      <button type="button" class="mode-btn" id="mode-chat-btn" data-mode="chat" aria-pressed="false">多轮会话</button>
+    </div>
+    <span class="mode-hint" id="mode-hint">支持单轮流式进度与多轮主动追问</span>
+  </div>
+
+  <div id="single-panel">
   <section class="hero-card" aria-label="Ask a campus policy question">
     <div class="hero-lead">
       <span id="hero-desc">基于 Centrale Lille 公开制度文档回答，每条结论附带可溯源引用与版本核查。</span>
@@ -1155,6 +1560,55 @@
       <span id="sources-count" style="font-size:12px;color:var(--muted);"></span>
     </div>
     <div id="source-list"></div>
+  </section>
+  </div>
+
+  <section class="chat-shell" id="chat-panel" hidden aria-label="Multi-turn policy conversation">
+    <div class="chat-toolbar">
+      <div class="chat-toolbar-left">
+        <span class="pill neutral" id="chat-session-badge">新会话</span>
+        <span class="pill warn" id="chat-pending-pill" hidden>等待追问确认</span>
+        <div class="asof-wrap">
+          <label for="chat-as-of" id="chat-asof-label">基准日：</label>
+          <input type="date" id="chat-as-of" name="chat_as_of">
+        </div>
+      </div>
+      <div class="chat-toolbar-right">
+        <button type="button" class="chat-action-btn" id="chat-new-btn">新建会话</button>
+        <button type="button" class="chat-action-btn danger" id="chat-clear-btn">清空会话</button>
+      </div>
+    </div>
+
+    <div class="chat-slots-bar" id="chat-slots-bar" hidden>
+      <span class="chat-slots-label" id="chat-slots-label">当前条件：</span>
+      <div id="chat-slots-list" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+    </div>
+
+    <div class="chat-thread" id="chat-thread" aria-live="polite"></div>
+
+    <div class="chat-composer-wrap">
+      <div id="chat-notice" class="note warn" hidden></div>
+      <div id="chat-loading" class="loading-card" hidden aria-live="polite">
+        <div class="loading-left">
+          <span class="spinner" aria-hidden="true"></span>
+          <div>
+            <div class="loading-title" id="chat-loading-text">正在处理多轮对话…</div>
+            <div class="loading-sub" id="chat-loading-sub">启用主动追问与条件记忆，完成后仅显示本轮关联出处</div>
+          </div>
+        </div>
+        <button type="button" class="cancel-btn" id="chat-cancel-req">取消</button>
+      </div>
+      <div id="chat-pending-bar" class="chat-pending-bar" hidden>
+        <span id="chat-pending-bar-text">当前正在等待追问回复：可直接点击选项、输入简短选项，或输入完整新问题取消追问</span>
+      </div>
+      <form id="chat-form" autocomplete="off">
+        <div class="input-wrap">
+          <input id="chat-input" name="chat_message" placeholder="输入问题开始多轮会话，例如：交换生春季学期什么时候开学？" required maxlength="500">
+          <button type="button" class="clear-btn" id="chat-clear-input" aria-label="Clear input" hidden>×</button>
+        </div>
+        <button id="chat-send" type="submit">发送</button>
+      </form>
+    </div>
   </section>
 
   <footer>
@@ -1340,6 +1794,71 @@ const I18N = {
       { tag: "中文 · 版本", q: "2026-27 学年秋季学期什么时候开学？" },
       { tag: "拒答示例", q: "里尔哪家火锅最好吃？" },
     ],
+    modeSingle: "单轮问答",
+    modeChat: "多轮会话",
+    modeHintSingle: "支持单轮流式进度、引擎切换与完整核查轨迹",
+    modeHintChat: "支持多轮条件记忆、条件纠正与主动追问（默认开启追问）",
+    chatNewBtn: "新建会话",
+    chatClearBtn: "清空会话",
+    chatAsofLabel: "基准日：",
+    chatSessionNew: "新会话",
+    chatSessionActive: (turns, asOf) => `会话进行中 · 第 ${turns} 轮${asOf ? ` · 基准日 ${asOf}` : ""}`,
+    chatPendingPill: "等待追问确认",
+    chatResumedPill: "已恢复回答",
+    chatCancelledPill: "已取消上一条待回复追问",
+    chatSlotsLabel: "已记住条件：",
+    chatSlotNames: {
+      school: "学院",
+      year_of_study: "年级",
+      semester: "学期",
+      academic_year: "学年",
+      campus: "校区",
+    },
+    chatSlotValues: {
+      autumn: "秋季",
+      spring: "春季",
+      Master: "硕士项目",
+    },
+    chatSlotSources: {
+      question: "提问",
+      clarify: "追问确认",
+      correction: "已纠正",
+    },
+    chatCorrectionTag: "条件已纠正",
+    chatUnderstoodLabel: "理解为：",
+    chatResModes: {
+      first_turn: "首轮独立问题",
+      rule: "规则条件补全",
+      llm_history: "结合上下文改写",
+    },
+    chatClarifyPaused: (rule) => `暂停追问${rule ? `（规则 ${rule}）` : ""} · 0 次模型生成`,
+    chatClarifyResolved: (choiceLabel) => `已恢复 · 选择：${choiceLabel}`,
+    chatClarifyCancelled: "已由新问题取消",
+    chatClarifyTip: "点击上方选项，或在下方输入框直接输入简短选项（如 IG2I / 全部列出）；输入完整新问题将自动取消当前追问。",
+    chatPendingBarText: "正在等待追问回复：可直接点击选项、打字输入简短选项（自动附带待答编号），或输入完整新问题取消追问",
+    chatInputPlaceholder: "输入问题开始多轮会话，例如：交换生春季学期什么时候开学？",
+    chatInputPlaceholderPending: "输入选项（如 ITEEM / 全部列出）回复追问，或输入完整新问题…",
+    chatSendBtn: "发送",
+    chatLoadingText: (sec) => sec > 0 ? `正在处理多轮对话… 已等待 ${sec} 秒` : "正在处理多轮对话…",
+    chatLoadingSub: "已启用主动追问与条件记忆，出处仅关联当前轮次",
+    chatEmptyTitle: "开始一段多轮校园制度对话",
+    chatEmptyDesc: "系统会自动记住学院、年级、学期、学年与校区条件；遇到跨学院或并行批次歧义时会先暂停追问，确认后再生成带本轮独立出处的回答。",
+    chatTurnSources: (n) => `本轮引用出处（${n} 条）`,
+    chatTurnTrace: "本轮执行信息与核查轨迹",
+    chatCallsMeta: (c) => `改写 ${c.rewrite || 0} 次 · 追问 ${c.clarify || 0} 次 · 生成 ${c.generate || 0} 次`,
+    chatRulePill: (r) => `触发规则 ${r}`,
+    chatBoundaryNote: "已知学院仅剩 3 个年级，已直接分条列出",
+    chatStaleEpoch: "旧索引快照",
+    chatSessionResetNotice: "原会话已过期或失效，已为您自动开启新会话。",
+    chatClearedNotice: "已清空当前会话并清理服务端暂停状态。",
+    chatNewNotice: "已开启新会话。",
+    chatErrPrefix: (status, detail) => `请求未完成（HTTP ${status}）：${detail}`,
+    chatExamples: [
+      { tag: "主动追问 · 表格", q: "交换生春季学期什么时候开学？" },
+      { tag: "追问衔接 · 学期", q: "2026-27 学年秋季学期什么时候开学？" },
+      { tag: "条件纠正 · 学院", q: "ITEEM 秋季什么时候开学？" },
+      { tag: "双校区 · 规则 C", q: "校园里有人受伤该打什么电话？" },
+    ],
   },
   en: {
     brandTitle: "Campus Policy Agent",
@@ -1510,6 +2029,71 @@ const I18N = {
       { tag: "FR · Mobilité", q: "Est-ce obligatoire de partir à l’étranger pendant la formation ?" },
       { tag: "中文 · 补办", q: "学生卡丢了去哪里补办？" },
       { tag: "Refusal", q: "What is the best hotpot restaurant in Lille?" },
+    ],
+    modeSingle: "Single-turn Q&A",
+    modeChat: "Multi-turn Chat",
+    modeHintSingle: "Live SSE progress, engine switcher & full verification trace",
+    modeHintChat: "Slot memory, user corrections & active clarification (enabled)",
+    chatNewBtn: "New session",
+    chatClearBtn: "Clear session",
+    chatAsofLabel: "As of:",
+    chatSessionNew: "New session",
+    chatSessionActive: (turns, asOf) => `Active · Turn ${turns}${asOf ? ` · as of ${asOf}` : ""}`,
+    chatPendingPill: "Awaiting clarification",
+    chatResumedPill: "Resumed",
+    chatCancelledPill: "Previous clarification cancelled",
+    chatSlotsLabel: "Active conditions:",
+    chatSlotNames: {
+      school: "School",
+      year_of_study: "Year",
+      semester: "Semester",
+      academic_year: "Academic year",
+      campus: "Campus",
+    },
+    chatSlotValues: {
+      autumn: "Autumn",
+      spring: "Spring",
+      Master: "Master's",
+    },
+    chatSlotSources: {
+      question: "asked",
+      clarify: "clarified",
+      correction: "corrected",
+    },
+    chatCorrectionTag: "Condition corrected",
+    chatUnderstoodLabel: "Understood as:",
+    chatResModes: {
+      first_turn: "Standalone turn 1",
+      rule: "Rule slot carry-over",
+      llm_history: "Contextual rewrite",
+    },
+    chatClarifyPaused: (rule) => `Paused for clarification${rule ? ` (Rule ${rule})` : ""} · 0 LLM generate`,
+    chatClarifyResolved: (choiceLabel) => `Resumed · Choice: ${choiceLabel}`,
+    chatClarifyCancelled: "Cancelled by new question",
+    chatClarifyTip: "Click an option above, type a short reply (e.g. IG2I / List all), or ask a full new question to cancel.",
+    chatPendingBarText: "Awaiting clarification: click an option, type a short option (pending ID attached automatically), or ask a full new question",
+    chatInputPlaceholder: "Start a multi-turn conversation — e.g. When does the spring semester start?",
+    chatInputPlaceholderPending: "Type an option (e.g. ITEEM / List all) or ask a full new question…",
+    chatSendBtn: "Send",
+    chatLoadingText: (sec) => sec > 0 ? `Processing conversation turn… ${sec}s elapsed` : "Processing conversation turn…",
+    chatLoadingSub: "Clarification & condition tracking enabled; citations stay scoped to this turn",
+    chatEmptyTitle: "Start a multi-turn campus policy conversation",
+    chatEmptyDesc: "Tracks school, year, semester, academic year, and campus across turns. Pauses to clarify ambiguous multi-school tables or parallel cohorts before generating grounded answers.",
+    chatTurnSources: (n) => `Sources for this turn (${n})`,
+    chatTurnTrace: "Turn execution & verification trace",
+    chatCallsMeta: (c) => `Rewrite ${c.rewrite || 0} · Clarify ${c.clarify || 0} · Generate ${c.generate || 0}`,
+    chatRulePill: (r) => `Rule ${r}`,
+    chatBoundaryNote: "Known school has 3 years left — listed directly without pausing",
+    chatStaleEpoch: "Earlier index snapshot",
+    chatSessionResetNotice: "Previous session expired; started a fresh session automatically.",
+    chatClearedNotice: "Session cleared and pending server state cleaned up.",
+    chatNewNotice: "Started a new session.",
+    chatErrPrefix: (status, detail) => `Request rejected (HTTP ${status}): ${detail}`,
+    chatExamples: [
+      { tag: "Clarify · Table", q: "When does the spring semester start for exchange students?" },
+      { tag: "Follow-up · Term", q: "When do classes start in the 2026-27 autumn semester?" },
+      { tag: "Correction · School", q: "When does ITEEM start in autumn?" },
+      { tag: "2 Campuses · Rule C", q: "What number should I call if someone is injured on campus?" },
     ],
   },
   fr: {
@@ -1682,11 +2266,77 @@ const I18N = {
       { tag: "中文 · 住宿", q: "校内学生宿舍怎么申请？" },
       { tag: "Hors sujet", q: "Quel est le meilleur restaurant de fondue à Lille ?" },
     ],
+    modeSingle: "Question unique",
+    modeChat: "Conversation",
+    modeHintSingle: "Progression SSE en direct, choix du moteur et trace complète",
+    modeHintChat: "Mémoire des conditions, corrections et clarification active",
+    chatNewBtn: "Nouvelle session",
+    chatClearBtn: "Effacer",
+    chatAsofLabel: "Date :",
+    chatSessionNew: "Nouvelle session",
+    chatSessionActive: (turns, asOf) => `En cours · Tour ${turns}${asOf ? ` · au ${asOf}` : ""}`,
+    chatPendingPill: "En attente de précision",
+    chatResumedPill: "Repris",
+    chatCancelledPill: "Clarification précédente annulée",
+    chatSlotsLabel: "Conditions actives :",
+    chatSlotNames: {
+      school: "École",
+      year_of_study: "Année",
+      semester: "Semestre",
+      academic_year: "Année univ.",
+      campus: "Campus",
+    },
+    chatSlotValues: {
+      autumn: "Automne",
+      spring: "Printemps",
+      Master: "Master",
+    },
+    chatSlotSources: {
+      question: "question",
+      clarify: "précisé",
+      correction: "corrigé",
+    },
+    chatCorrectionTag: "Condition corrigée",
+    chatUnderstoodLabel: "Compris comme :",
+    chatResModes: {
+      first_turn: "Question initiale",
+      rule: "Complétion par règle",
+      llm_history: "Reformulation contextuelle",
+    },
+    chatClarifyPaused: (rule) => `En pause pour clarification${rule ? ` (Règle ${rule})` : ""} · 0 génération LLM`,
+    chatClarifyResolved: (choiceLabel) => `Repris · Choix : ${choiceLabel}`,
+    chatClarifyCancelled: "Annulé par une nouvelle question",
+    chatClarifyTip: "Cliquez sur une option, saisissez un choix court (ex. IG2I / Tout afficher), ou posez une nouvelle question complète.",
+    chatPendingBarText: "Clarification en attente : cliquez une option, saisissez un choix court (identifiant joint automatiquement), ou posez une nouvelle question",
+    chatInputPlaceholder: "Démarrez une conversation — ex. Quand commence le semestre de printemps ?",
+    chatInputPlaceholderPending: "Saisissez une option (ex. ITEEM / Tout afficher) ou une nouvelle question…",
+    chatSendBtn: "Envoyer",
+    chatLoadingText: (sec) => sec > 0 ? `Traitement du tour… ${sec} s` : "Traitement du tour…",
+    chatLoadingSub: "Clarification et mémoire des conditions activées ; sources limitées à ce tour",
+    chatEmptyTitle: "Démarrer une conversation multi-tours",
+    chatEmptyDesc: "Mémorise l'école, l'année, le semestre, l'année universitaire et le campus. Demande une précision avant de répondre si les règles diffèrent selon l'école ou la promotion.",
+    chatTurnSources: (n) => `Sources de ce tour (${n})`,
+    chatTurnTrace: "Exécution et trace de vérification",
+    chatCallsMeta: (c) => `Reformul. ${c.rewrite || 0} · Clarif. ${c.clarify || 0} · Génér. ${c.generate || 0}`,
+    chatRulePill: (r) => `Règle ${r}`,
+    chatBoundaryNote: "3 années restantes pour cette école — listées directement",
+    chatStaleEpoch: "Ancien instantané d'index",
+    chatSessionResetNotice: "La session précédente a expiré ; nouvelle session créée.",
+    chatClearedNotice: "Session effacée et état en attente nettoyé côté serveur.",
+    chatNewNotice: "Nouvelle session démarrée.",
+    chatErrPrefix: (status, detail) => `Requête refusée (HTTP ${status}) : ${detail}`,
+    chatExamples: [
+      { tag: "Clarification · Tableau", q: "Quand commence le semestre de printemps pour les étudiants d'échange ?" },
+      { tag: "Suivi · Semestre", q: "Quand commence le semestre d'automne 2026-27 ?" },
+      { tag: "Correction · École", q: "Quand commence l'ITEEM à l'automne ?" },
+      { tag: "2 Campus · Règle C", q: "Quel numéro appeler en cas d'accident sur le campus ?" },
+    ],
   },
 };
 
 const state = {
   lang: "zh",
+  mode: "single",   // "single" | "chat"
   health: null,
   lastQuery: "",
   lastAsOf: "",
@@ -1701,6 +2351,22 @@ const state = {
   inFlight: false,
   liveStages: [],
   versionCache: new Map(),
+  chat: {
+    sessionId: null,     // 仅保存在内存，绝不写入 URL
+    asOf: "",
+    latestIndexEpoch: 0,
+    slots: {},
+    pending: null,       // {pending_id, turn, slot, question, options, itemUid}
+    items: [],           // [{uid, turn, message, standalone, ...}]
+    nextUid: 1,
+    inFlight: false,
+    abortCtrl: null,
+    timer: null,
+    reqId: 0,
+    notice: "",
+    noticeKey: "",
+    noticeKind: "warn",
+  },
 };
 
 function t() { return I18N[state.lang] || I18N.zh; }
@@ -1758,6 +2424,19 @@ function applyLocale() {
   $("notfound-tag").textContent = L.notFoundTag;
   $("trace-title").textContent = L.traceTitle;
   $("footer-disclaimer").textContent = L.footerDisclaimer;
+  $("mode-single-btn").textContent = L.modeSingle;
+  $("mode-chat-btn").textContent = L.modeChat;
+  $("mode-hint").textContent = state.mode === "chat" ? L.modeHintChat : L.modeHintSingle;
+  $("chat-new-btn").textContent = L.chatNewBtn;
+  $("chat-clear-btn").textContent = L.chatClearBtn;
+  $("chat-asof-label").textContent = L.chatAsofLabel;
+  $("chat-slots-label").textContent = L.chatSlotsLabel;
+  $("chat-pending-pill").textContent = L.chatPendingPill;
+  $("chat-pending-bar-text").textContent = L.chatPendingBarText;
+  $("chat-send").textContent = L.chatSendBtn;
+  $("chat-loading-sub").textContent = L.chatLoadingSub;
+  $("chat-cancel-req").textContent = L.cancelBtn;
+  $("chat-input").placeholder = state.chat.pending ? L.chatInputPlaceholderPending : L.chatInputPlaceholder;
 
   document.querySelectorAll(".lang-btn").forEach((btn) => {
     btn.setAttribute("aria-pressed", btn.dataset.lang === state.lang ? "true" : "false");
@@ -1770,6 +2449,7 @@ function applyLocale() {
   } else if (state.lastError) {
     renderError(state.lastError);
   }
+  renderChat();
 }
 
 function updateAsOfHint() {
@@ -1865,8 +2545,7 @@ async function loadStatus() {
   renderStatus();
 }
 
-function renderAnswerText(text, found, nSources) {
-  const box = $("answer-text");
+function renderCitedText(box, text, found, nSources, onCiteClick) {
   box.replaceChildren();
   box.classList.toggle("notfound", !found);
   const re = /\[(\d+)\]/g;
@@ -1879,7 +2558,7 @@ function renderAnswerText(text, found, nSources) {
       b.type = "button";
       b.title = `[${n}]`;
       b.setAttribute("aria-label", `Source ${n}`);
-      b.addEventListener("click", () => showSource(n));
+      b.addEventListener("click", () => onCiteClick(n));
       box.append(b);
     } else {
       box.append(m[0]);
@@ -1889,12 +2568,29 @@ function renderAnswerText(text, found, nSources) {
   box.append(text.slice(last));
 }
 
+function renderAnswerText(text, found, nSources) {
+  renderCitedText($("answer-text"), text, found, nSources, showSource);
+}
+
 function showSource(n) {
   const card = $("src-" + n);
   if (!card) return;
   const more = card.querySelector("[data-more]");
   if (more && more.dataset.more === "collapsed") more.click();
   card.scrollIntoView({ behavior: "smooth", block: "start" });
+  card.classList.remove("flash");
+  void card.offsetWidth;
+  card.classList.add("flash");
+}
+
+function showTurnSource(turnUid, n) {
+  const panel = $("chat-sources-" + turnUid);
+  if (panel && !panel.open) panel.open = true;
+  const card = $("chat-src-" + turnUid + "-" + n);
+  if (!card) return;
+  const more = card.querySelector("[data-more]");
+  if (more && more.dataset.more === "collapsed") more.click();
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
   card.classList.remove("flash");
   void card.offsetWidth;
   card.classList.add("flash");
@@ -1915,91 +2611,98 @@ function sourceStatusBadge(s) {
   return null;
 }
 
+function buildSourceCard(s, opts = {}) {
+  const L = t();
+  const card = el("article", "src");
+  card.id = opts.idPrefix ? `${opts.idPrefix}${s.n}` : `src-${s.n}`;
+
+  const head = el("div", "src-head");
+  head.append(el("span", "src-n", "[" + s.n + "]"), el("span", "src-cite", s.citation || s.doc_id || ""));
+
+  const badge = sourceStatusBadge(s);
+  if (badge) head.append(el("span", "badge " + badge.cls, badge.label));
+  if (s.access && s.access !== "public") {
+    head.append(el("span", "badge private", L.privateDoc));
+  }
+  card.append(head);
+
+  if (s.version_note) {
+    const isNeutral = s.version === "parallel" || s.version === "upcoming" || s.version === "current";
+    card.append(el("div", "src-version-note" + (isNeutral ? " neutral-note" : ""), s.version_note));
+  }
+
+  const full = s.text || "";
+  const isLong = full.length > PREVIEW;
+  const body = el("div", "src-text", isLong ? full.slice(0, PREVIEW) + "…" : full);
+  card.append(body);
+
+  const actions = el("div", "src-actions");
+  if (isLong) {
+    const more = el("button", "src-btn", L.expandText);
+    more.type = "button";
+    more.dataset.more = "collapsed";
+    more.addEventListener("click", () => {
+      const open = more.dataset.more === "collapsed";
+      body.textContent = open ? full : full.slice(0, PREVIEW) + "…";
+      more.textContent = open ? L.collapseText : L.expandText;
+      more.dataset.more = open ? "open" : "collapsed";
+    });
+    actions.append(more);
+  }
+
+  // Version lineage lookup for public documents with doc_id
+  if (s.doc_id && (!s.access || s.access === "public")) {
+    const vBtn = el("button", "src-btn", L.checkVersions);
+    vBtn.type = "button";
+    vBtn.dataset.open = "false";
+    vBtn.addEventListener("click", () => toggleVersionDrawer(card, vBtn, s.doc_id, "", opts.asOf || ""));
+    actions.append(vBtn);
+  }
+
+  const url = safeUrl(s.source_url);
+  if (url) {
+    const a = el("a", "src-btn primary-link", L.openUrl);
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    actions.append(a);
+  }
+
+  if (opts.backTargetId !== null) {
+    const targetId = opts.backTargetId || "answer";
+    const backBtn = el("button", "src-btn", L.backToAnswer);
+    backBtn.type = "button";
+    backBtn.addEventListener("click", () => {
+      const target = $(targetId);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    actions.append(backBtn);
+  }
+
+  card.append(actions);
+
+  if (Array.isArray(s.also_in) && s.also_in.length) {
+    card.append(el("div", "also", L.alsoIn + s.also_in.join("；")));
+  }
+
+  const drawer = el("div", "version-drawer");
+  drawer.hidden = true;
+  card.append(drawer);
+  return card;
+}
+
 function renderSources(sources) {
   const L = t();
   const list = $("source-list");
   list.replaceChildren();
   $("sources-count").textContent = sources.length ? L.sourcesCount(sources.length) : "";
-
   for (const s of sources) {
-    const card = el("article", "src");
-    card.id = "src-" + s.n;
-
-    const head = el("div", "src-head");
-    head.append(el("span", "src-n", "[" + s.n + "]"), el("span", "src-cite", s.citation || s.doc_id || ""));
-
-    const badge = sourceStatusBadge(s);
-    if (badge) head.append(el("span", "badge " + badge.cls, badge.label));
-    if (s.access && s.access !== "public") {
-      head.append(el("span", "badge private", L.privateDoc));
-    }
-    card.append(head);
-
-    if (s.version_note) {
-      const isNeutral = s.version === "parallel" || s.version === "upcoming" || s.version === "current";
-      card.append(el("div", "src-version-note" + (isNeutral ? " neutral-note" : ""), s.version_note));
-    }
-
-    const full = s.text || "";
-    const isLong = full.length > PREVIEW;
-    const body = el("div", "src-text", isLong ? full.slice(0, PREVIEW) + "…" : full);
-    card.append(body);
-
-    const actions = el("div", "src-actions");
-    if (isLong) {
-      const more = el("button", "src-btn", L.expandText);
-      more.type = "button";
-      more.dataset.more = "collapsed";
-      more.addEventListener("click", () => {
-        const open = more.dataset.more === "collapsed";
-        body.textContent = open ? full : full.slice(0, PREVIEW) + "…";
-        more.textContent = open ? L.collapseText : L.expandText;
-        more.dataset.more = open ? "open" : "collapsed";
-      });
-      actions.append(more);
-    }
-
-    // Version lineage lookup for public documents with doc_id
-    let drawer = null;
-    if (s.doc_id && (!s.access || s.access === "public")) {
-      const vBtn = el("button", "src-btn", L.checkVersions);
-      vBtn.type = "button";
-      vBtn.dataset.open = "false";
-      vBtn.addEventListener("click", () => toggleVersionDrawer(card, vBtn, s.doc_id));
-      actions.append(vBtn);
-    }
-
-    const url = safeUrl(s.source_url);
-    if (url) {
-      const a = el("a", "src-btn primary-link", L.openUrl);
-      a.href = url;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      actions.append(a);
-    }
-
-    const backBtn = el("button", "src-btn", L.backToAnswer);
-    backBtn.type = "button";
-    backBtn.addEventListener("click", () => {
-      $("answer").scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-    actions.append(backBtn);
-
-    card.append(actions);
-
-    if (Array.isArray(s.also_in) && s.also_in.length) {
-      card.append(el("div", "also", L.alsoIn + s.also_in.join("；")));
-    }
-
-    drawer = el("div", "version-drawer");
-    drawer.hidden = true;
-    card.append(drawer);
-    list.append(card);
+    list.append(buildSourceCard(s, { idPrefix: "src-", asOf: state.lastAsOf, backTargetId: "answer" }));
   }
   $("sources").hidden = sources.length === 0;
 }
 
-async function toggleVersionDrawer(card, btn, docId, academicYear = "") {
+async function toggleVersionDrawer(card, btn, docId, academicYear = "", asOfOverride = "") {
   const L = t();
   const drawer = card.querySelector(".version-drawer");
   if (!drawer) return;
@@ -2017,8 +2720,9 @@ async function toggleVersionDrawer(card, btn, docId, academicYear = "") {
   btn.textContent = L.hideVersions;
   drawer.replaceChildren(el("div", "v-meta", L.versionsLoading));
 
+  const asOfUse = asOfOverride || state.lastAsOf;
   const params = new URLSearchParams({ doc_id: docId });
-  if (state.lastAsOf) params.set("as_of", state.lastAsOf);
+  if (asOfUse) params.set("as_of", asOfUse);
   if (academicYear) params.set("academic_year", academicYear);
   const cacheKey = params.toString();
 
@@ -2030,13 +2734,13 @@ async function toggleVersionDrawer(card, btn, docId, academicYear = "") {
       data = await resp.json();
       state.versionCache.set(cacheKey, data);
     }
-    renderVersionDrawerContent(card, drawer, btn, docId, data, academicYear);
+    renderVersionDrawerContent(card, drawer, btn, docId, data, academicYear, asOfUse);
   } catch (e) {
     drawer.replaceChildren(el("div", "v-alert error", L.versionsError(e.message || String(e))));
   }
 }
 
-function renderVersionDrawerContent(card, drawer, btn, currentDocId, data, selectedYear) {
+function renderVersionDrawerContent(card, drawer, btn, currentDocId, data, selectedYear, asOfUse = "") {
   const L = t();
   drawer.replaceChildren();
 
@@ -2072,7 +2776,7 @@ function renderVersionDrawerContent(card, drawer, btn, currentDocId, data, selec
   }
   sel.addEventListener("change", () => {
     btn.dataset.open = "reload";
-    toggleVersionDrawer(card, btn, currentDocId, sel.value);
+    toggleVersionDrawer(card, btn, currentDocId, sel.value, asOfUse);
   });
   controls.append(lbl, sel);
   head.append(titleWrap, controls);
@@ -2715,6 +3419,550 @@ async function ask(q, asOf = "", engine = "", force = false) {
   }
 }
 
+// ---------- Multi-turn Chat Mode (T08-M4, POST/DELETE /chat, 令牌不进 URL) ----------
+
+function switchMode(nextMode) {
+  const m = nextMode === "chat" ? "chat" : "single";
+  state.mode = m;
+  $("single-panel").hidden = m !== "single";
+  $("chat-panel").hidden = m !== "chat";
+  $("mode-single-btn").setAttribute("aria-pressed", m === "single" ? "true" : "false");
+  $("mode-chat-btn").setAttribute("aria-pressed", m === "chat" ? "true" : "false");
+  $("mode-hint").textContent = m === "chat" ? t().modeHintChat : t().modeHintSingle;
+  if (m === "chat") {
+    renderChat();
+    $("chat-input").focus();
+  }
+}
+
+function formatSlotLabel(slotKey, entry) {
+  const L = t();
+  const kLabel = (L.chatSlotNames && L.chatSlotNames[slotKey]) || slotKey;
+  const rawVal = entry && entry.value !== undefined ? String(entry.value) : "";
+  const vLabel = (L.chatSlotValues && L.chatSlotValues[rawVal]) || rawVal;
+  return `${kLabel}: ${vLabel}`;
+}
+
+function renderChatSlots() {
+  const L = t();
+  const bar = $("chat-slots-bar");
+  const list = $("chat-slots-list");
+  const entries = Object.entries(state.chat.slots || {}).filter(([, v]) => v && v.value);
+  if (!entries.length) {
+    bar.hidden = true;
+    list.replaceChildren();
+    return;
+  }
+  bar.hidden = false;
+  list.replaceChildren();
+  for (const [k, v] of entries) {
+    const src = v.source || "question";
+    const pillCls = src === "correction" ? "slot-pill is-correction" : (src === "clarify" ? "slot-pill is-clarify" : "slot-pill");
+    const pill = el("span", pillCls);
+    pill.append(el("span", "", formatSlotLabel(k, v)));
+    const srcLabel = (L.chatSlotSources && L.chatSlotSources[src]) || src;
+    pill.append(el("span", "slot-src", srcLabel));
+    list.append(pill);
+  }
+}
+
+function buildTurnTracePanel(item) {
+  const L = t();
+  const v = item.verify && typeof item.verify === "object" ? item.verify : null;
+  const rw = item.rewrite && typeof item.rewrite === "object" ? item.rewrite : null;
+  const timing = item.timing_ms && typeof item.timing_ms === "object" ? item.timing_ms : {};
+  const calls = item.calls && typeof item.calls === "object" ? item.calls : null;
+
+  const details = el("details", "trace-panel");
+  const sum = el("summary");
+  const left = el("span", "trace-summary-left");
+  left.append(el("span", "trace-chevron", "▶"), el("span", "", L.chatTurnTrace));
+  if (calls) left.append(el("span", "pill neutral", L.chatCallsMeta(calls)));
+  if (item.triggered_rule) left.append(el("span", "pill info", L.chatRulePill(item.triggered_rule)));
+  sum.append(left);
+  const hasTiming = typeof timing.retrieve === "number" || typeof timing.generate === "number";
+  if (hasTiming) {
+    sum.append(el("span", "step-time", L.timingSummary(fmtSec(timing.retrieve, true), fmtSec(timing.generate, true))));
+  }
+  details.append(sum);
+
+  const body = el("div", "trace-body");
+  if (rw && Array.isArray(rw.queries) && rw.queries.length) {
+    const row = el("div", "step-detail");
+    const srcKey = rw.source || "none";
+    row.textContent = L.stepRetrieveDetail(L.rwSourceMap[srcKey] || srcKey);
+    const chips = el("div", "chip-row");
+    for (const q of rw.queries) chips.append(el("span", "query-chip", q));
+    body.append(row, chips);
+  }
+
+  if (v && v.v1 && v.sufficiency) {
+    const suffLabel = L.suffMap[v.sufficiency] || v.sufficiency;
+    body.append(el("div", "step-detail", `${L.stepGen1}：${L.stepGen1Detail(suffLabel, !!v.missing_core)}`));
+  }
+  if (v && v.retrieval_retry) {
+    const added = typeof v.retry_added === "number" ? v.retry_added : 0;
+    const afterLabel = v.sufficiency_after ? (L.suffMap[v.sufficiency_after] || v.sufficiency_after) : "";
+    body.append(el("div", "step-detail", `${L.stepRetry}：${L.stepRetryDetail(added, afterLabel, !!v.used_retry)}`));
+  }
+  if (v && v.v23 && Array.isArray(v.issues_first)) {
+    const leftCount = Array.isArray(v.issues_left) ? v.issues_left.length : 0;
+    const checkMsg = v.issues_first.length === 0
+      ? L.stepCheckClean
+      : (v.rewritten ? L.stepRewriteDone(leftCount) : L.stepCheckIssues(v.issues_first.length));
+    body.append(el("div", "step-detail", `${L.stepCheck}：${checkMsg}`));
+  }
+  if (item.boundary_note === "known_school_3_years_listed") {
+    body.append(el("div", "step-detail", L.chatBoundaryNote));
+  }
+
+  details.append(body);
+  return details;
+}
+
+function renderChatTurn(item) {
+  const L = t();
+  const isActivePending = Boolean(
+    state.chat.pending && item.status === "clarify" && state.chat.pending.pending_id === item.pending_id
+  );
+  const card = el("article", "chat-turn" + (isActivePending ? " is-pending" : ""));
+  card.id = "chat-turn-" + item.uid;
+
+  // 1) User message header
+  const userRow = el("div", "turn-user-row");
+  const userMain = el("div", "turn-user-main");
+  userMain.append(el("span", "turn-num", `#${item.turn}`), el("span", "turn-user-msg", item.message));
+  userRow.append(userMain);
+
+  const userRight = el("div", "");
+  userRight.style.display = "flex";
+  userRight.style.gap = "6px";
+  userRight.style.flexWrap = "wrap";
+  if (item.cancelled_pending) {
+    userRight.append(el("span", "pill neutral", L.chatCancelledPill));
+  }
+  if (item.resumedFromClarify) {
+    userRight.append(el("span", "pill ok", L.chatResumedPill));
+  }
+  const hasCorrection = Object.values(item.slots_used || {}).some((v) => v && v.source === "correction");
+  if (hasCorrection) {
+    userRight.append(el("span", "pill info", L.chatCorrectionTag));
+  }
+  if (userRight.childNodes.length) userRow.append(userRight);
+  card.append(userRow);
+
+  // 2) "理解为…" standalone bar (shown when completed/rewritten or uses_history or standalone differs from raw message)
+  const standalone = item.standalone || item.message;
+  const showUnderstood = Boolean(
+    standalone !== item.message || item.uses_history || (item.resolution_mode && item.resolution_mode !== "first_turn")
+  );
+  if (showUnderstood) {
+    const uBar = el("div", "turn-understood");
+    uBar.append(el("span", "turn-understood-label", L.chatUnderstoodLabel), el("span", "", standalone));
+    if (item.resolution_mode) {
+      const mLabel = (L.chatResModes && L.chatResModes[item.resolution_mode]) || item.resolution_mode;
+      uBar.append(el("span", "pill neutral", mLabel));
+    }
+    card.append(uBar);
+  }
+
+  // 3) Clarification box (active pause, resolved, or cancelled)
+  if (item.clarify && Array.isArray(item.clarify.options)) {
+    const cState = item.clarifyState || (item.status === "clarify" ? "pending" : "resolved");
+    const cBox = el("div", "clarify-box" + (cState === "resolved" ? " is-resolved" : (cState === "cancelled" ? " is-cancelled" : "")));
+    const cHead = el("div", "clarify-head");
+    if (cState === "pending") {
+      cHead.append(el("span", "pill warn", L.chatClarifyPaused(item.triggered_rule || item.clarify.rule || "")));
+    } else if (cState === "resolved") {
+      cHead.append(el("span", "pill ok", L.chatClarifyResolved(item.chosenLabel || item.chosenValue || "")));
+    } else {
+      cHead.append(el("span", "pill neutral", L.chatClarifyCancelled));
+    }
+    cBox.append(cHead);
+    cBox.append(el("div", "clarify-q", item.clarify.question || ""));
+
+    const optsWrap = el("div", "clarify-opts");
+    for (const opt of item.clarify.options) {
+      const isChosen = cState === "resolved" && item.chosenValue === opt.value;
+      const btn = el("button", "clarify-opt-btn" + (isChosen ? " is-chosen" : ""), opt.label || opt.value);
+      btn.type = "button";
+      btn.disabled = !isActivePending || state.chat.inFlight;
+      btn.dataset.choice = opt.value;
+      btn.addEventListener("click", () => {
+        if (!isActivePending || state.chat.inFlight) return;
+        resumeChatClarify(opt.value, opt.label || opt.value, item.pending_id);
+      });
+      optsWrap.append(btn);
+    }
+    cBox.append(optsWrap);
+    if (cState === "pending") {
+      cBox.append(el("div", "clarify-tip", L.chatClarifyTip));
+    }
+    card.append(cBox);
+  }
+
+  // 4) Completed answer, per-turn citations & per-turn isolated sources
+  if (item.status === "completed") {
+    const outcome = el("div", "outcome-row");
+    const v = item.verify && typeof item.verify === "object" ? item.verify : null;
+    const finalSuff = v ? (v.used_retry && v.sufficiency_after ? v.sufficiency_after : v.sufficiency) : null;
+    if (!item.error) {
+      if (finalSuff === "full") outcome.append(el("span", "pill ok", L.pillFull));
+      else if (finalSuff === "partial") outcome.append(el("span", "pill warn", L.pillPartial));
+      else if (finalSuff === "none" || item.found === false) outcome.append(el("span", "pill neutral", L.pillNone));
+    }
+    if (item.triggered_rule) outcome.append(el("span", "pill info", L.chatRulePill(item.triggered_rule)));
+    if (item.boundary_note === "known_school_3_years_listed") {
+      outcome.append(el("span", "pill info", L.chatBoundaryNote));
+    }
+    if (typeof item.index_epoch === "number" && item.index_epoch < state.chat.latestIndexEpoch) {
+      outcome.append(el("span", "pill warn", L.chatStaleEpoch));
+    }
+    if (outcome.childNodes.length) card.append(outcome);
+
+    const sources = Array.isArray(item.sources) ? item.sources : [];
+    const found = item.found !== false && Boolean(item.answer);
+    const ansBox = el("div", "turn-answer-text");
+    const ansText = item.answer || (item.error ? "" : L.noAnswerFallback);
+    if (ansText) {
+      renderCitedText(ansBox, ansText, found, sources.length, (n) => showTurnSource(item.uid, n));
+      card.append(ansBox);
+    }
+
+    for (const w of (Array.isArray(item.warnings) ? item.warnings : [])) {
+      card.append(el("div", "note warn", w));
+    }
+    if (item.error) {
+      card.append(el("div", "note error", item.error));
+    }
+
+    if (sources.length) {
+      const srcPanel = el("details", "turn-sources-panel");
+      srcPanel.id = "chat-sources-" + item.uid;
+      const sum = el("summary");
+      const left = el("span", "trace-summary-left");
+      left.append(el("span", "trace-chevron", "▶"), el("span", "", L.chatTurnSources(sources.length)));
+      sum.append(left);
+      srcPanel.append(sum);
+      const body = el("div", "turn-sources-body");
+      for (const s of sources) {
+        body.append(buildSourceCard(s, {
+          idPrefix: `chat-src-${item.uid}-`,
+          asOf: item.as_of || state.chat.asOf,
+          backTargetId: `chat-turn-${item.uid}`,
+        }));
+      }
+      srcPanel.append(body);
+      card.append(srcPanel);
+    }
+
+    card.append(buildTurnTracePanel(item));
+  }
+
+  return card;
+}
+
+function renderChat() {
+  const L = t();
+  const c = state.chat;
+  const completedCount = c.items.filter((x) => x.status === "completed").length;
+  const turnLabel = c.sessionId
+    ? L.chatSessionActive(Math.max(completedCount, c.items.length), c.asOf)
+    : L.chatSessionNew;
+  $("chat-session-badge").textContent = turnLabel;
+  $("chat-session-badge").className = "pill " + (c.sessionId ? "ok" : "neutral");
+  $("chat-pending-pill").hidden = !c.pending;
+  $("chat-pending-bar").hidden = !c.pending;
+  $("chat-as-of").disabled = Boolean(c.sessionId) || c.inFlight;
+  $("chat-new-btn").disabled = c.inFlight;
+  $("chat-clear-btn").disabled = c.inFlight || (!c.sessionId && c.items.length === 0);
+  $("chat-input").placeholder = c.pending ? L.chatInputPlaceholderPending : L.chatInputPlaceholder;
+
+  const noticeBox = $("chat-notice");
+  const noticeMsg = c.noticeKey && typeof L[c.noticeKey] === "string" ? L[c.noticeKey] : c.notice;
+  if (noticeMsg) {
+    noticeBox.className = "note " + (c.noticeKind || "warn");
+    noticeBox.textContent = noticeMsg;
+    noticeBox.hidden = false;
+  } else {
+    noticeBox.hidden = true;
+    noticeBox.textContent = "";
+  }
+
+  renderChatSlots();
+
+  const thread = $("chat-thread");
+  thread.replaceChildren();
+  if (!c.items.length) {
+    const empty = el("div", "chat-empty");
+    empty.append(el("div", "chat-empty-title", L.chatEmptyTitle));
+    empty.append(el("div", "chat-empty-desc", L.chatEmptyDesc));
+    const chips = el("div", "examples");
+    for (const ex of L.chatExamples) {
+      const b = el("button", "example-chip");
+      b.type = "button";
+      b.append(el("span", "example-tag", ex.tag), el("span", "", ex.q));
+      b.addEventListener("click", () => {
+        $("chat-input").value = ex.q;
+        $("chat-clear-input").hidden = false;
+        sendChatMessage(ex.q);
+      });
+      chips.append(b);
+    }
+    empty.append(chips);
+    thread.append(empty);
+    return;
+  }
+
+  for (const item of c.items) {
+    thread.append(renderChatTurn(item));
+  }
+}
+
+function setChatLoading(loading) {
+  const c = state.chat;
+  c.inFlight = loading;
+  $("chat-loading").hidden = !loading;
+  $("chat-send").disabled = loading;
+  $("chat-new-btn").disabled = loading;
+  $("chat-clear-btn").disabled = loading || (!c.sessionId && c.items.length === 0);
+  $("chat-as-of").disabled = loading || Boolean(c.sessionId);
+  if (!loading) {
+    clearInterval(c.timer);
+    c.timer = null;
+  }
+  renderChat();
+}
+
+function applyChatResponse(data, meta = {}) {
+  const c = state.chat;
+  if (data.session_id) c.sessionId = data.session_id;
+  if (data.as_of) {
+    c.asOf = data.as_of;
+    $("chat-as-of").value = data.as_of;
+  }
+  if (typeof data.index_epoch === "number") {
+    c.latestIndexEpoch = Math.max(c.latestIndexEpoch, data.index_epoch);
+  }
+  c.slots = (data.slots && typeof data.slots === "object") ? data.slots : c.slots;
+  if (data.session_reset) {
+    c.notice = "";
+    c.noticeKey = "chatSessionResetNotice";
+    c.noticeKind = "warn";
+  } else {
+    c.notice = "";
+    c.noticeKey = "";
+  }
+
+  if (data.status === "clarify") {
+    // 若上一条仍处于待追问状态（被本轮新问题取消），标记旧卡片为已取消
+    if (c.pending) {
+      const oldItem = c.items.find((x) => x.uid === c.pending.itemUid);
+      if (oldItem && oldItem.clarifyState === "pending") oldItem.clarifyState = "cancelled";
+    }
+    const uid = `t${c.nextUid++}`;
+    const item = Object.assign({}, data, {
+      uid,
+      clarifyState: "pending",
+    });
+    c.items.push(item);
+    c.pending = {
+      pending_id: data.pending_id,
+      turn: data.turn,
+      slot: data.clarify && data.clarify.slot,
+      question: data.clarify && data.clarify.question,
+      options: (data.clarify && data.clarify.options) || [],
+      itemUid: uid,
+    };
+    renderChat();
+    const cardEl = $("chat-turn-" + uid);
+    if (cardEl) cardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    return;
+  }
+
+  // status === "completed"
+  if (c.pending) {
+    const oldItem = c.items.find((x) => x.uid === c.pending.itemUid);
+    if (data.cancelled_pending) {
+      if (oldItem && oldItem.clarifyState === "pending") oldItem.clarifyState = "cancelled";
+      c.pending = null;
+      const uid = `t${c.nextUid++}`;
+      c.items.push(Object.assign({}, data, { uid }));
+      renderChat();
+      const cardEl = $("chat-turn-" + uid);
+      if (cardEl) cardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    // 合法恢复（点击按钮或打字回复）：就地更新暂停中的卡片为已恢复 + 展示回答与本轮独立出处
+    if (oldItem) {
+      const chosenVal = meta.chosenValue || (
+        data.slots_used && c.pending.slot && data.slots_used[c.pending.slot]
+          ? data.slots_used[c.pending.slot].value
+          : (meta.rawMessage || "")
+      );
+      const optObj = (c.pending.options || []).find((o) => o.value === chosenVal);
+      const chosenLabel = meta.chosenLabel || (optObj ? optObj.label : chosenVal);
+      Object.assign(oldItem, data, {
+        uid: oldItem.uid,
+        clarify: oldItem.clarify,
+        clarifyState: "resolved",
+        chosenValue: chosenVal,
+        chosenLabel,
+        resumedFromClarify: true,
+      });
+      c.pending = null;
+      renderChat();
+      const cardEl = $("chat-turn-" + oldItem.uid);
+      if (cardEl) cardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      return;
+    }
+    c.pending = null;
+  }
+
+  const uid = `t${c.nextUid++}`;
+  c.items.push(Object.assign({}, data, { uid }));
+  renderChat();
+  const cardEl = $("chat-turn-" + uid);
+  if (cardEl) cardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function postChatRequest(payload, meta = {}) {
+  const c = state.chat;
+  if (c.inFlight) return;
+  const reqId = ++c.reqId;
+  const ctrl = new AbortController();
+  c.abortCtrl = ctrl;
+  c.notice = "";
+  c.noticeKey = "";
+  setChatLoading(true);
+
+  const t0 = Date.now();
+  $("chat-loading-text").textContent = t().chatLoadingText(0);
+  c.timer = setInterval(() => {
+    if (reqId !== c.reqId) return;
+    $("chat-loading-text").textContent = t().chatLoadingText(Math.floor((Date.now() - t0) / 1000));
+  }, 500);
+
+  try {
+    // 会话令牌严格走 JSON 请求体，绝不进入 URL
+    const resp = await fetch("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: ctrl.signal,
+    });
+    if (reqId !== c.reqId) return;
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const detail = (body && (body.detail || body.error)) || ("HTTP " + resp.status);
+      const detailStr = String(detail);
+      c.notice = t().chatErrPrefix(resp.status, detail);
+      c.noticeKind = resp.status === 409 ? "warn" : "error";
+      // 服务端明确指示会话不存在或已过期：取消旧追问卡片、禁用过期按钮并重置失效会话令牌与槽位
+      if (resp.status === 409 && /会话不存在|已过期/.test(detailStr)) {
+        if (c.pending) {
+          const oldItem = c.items.find((x) => x.uid === c.pending.itemUid);
+          if (oldItem && oldItem.clarifyState === "pending") oldItem.clarifyState = "cancelled";
+          c.pending = null;
+        }
+        c.sessionId = null;
+        c.slots = {};
+      } else if (resp.status === 409 && /索引已更新|执行线程已失效|没有待回复|该追问已失效/.test(detailStr)) {
+        // 服务端明确已清除或该待答追问已失效：同步清除前端 pending，禁用旧追问按钮
+        if (c.pending) {
+          const oldItem = c.items.find((x) => x.uid === c.pending.itemUid);
+          if (oldItem && oldItem.clarifyState === "pending") oldItem.clarifyState = "cancelled";
+          c.pending = null;
+        }
+      }
+      renderChat();
+      return;
+    }
+    applyChatResponse(body, meta);
+  } catch (e) {
+    if (reqId !== c.reqId) return;
+    if (e && e.name === "AbortError") {
+      c.notice = t().cancelledMsg;
+      c.noticeKind = "warn";
+    } else {
+      c.notice = t().requestFailed(e && e.message ? e.message : String(e));
+      c.noticeKind = "error";
+    }
+    renderChat();
+  } finally {
+    if (reqId === c.reqId) {
+      c.abortCtrl = null;
+      setChatLoading(false);
+    }
+  }
+}
+
+async function sendChatMessage(rawMsg) {
+  const msg = String(rawMsg || "").trim();
+  if (!msg || state.chat.inFlight) return;
+  const c = state.chat;
+  const payload = {
+    message: msg,
+    enable_clarify: true,
+  };
+  if (c.sessionId) payload.session_id = c.sessionId;
+  // 等待追问时发送文字也自动携带当前 pending_id，保证打字恢复与按钮恢复走统一校验
+  if (c.pending && c.pending.pending_id) {
+    payload.pending_id = c.pending.pending_id;
+  }
+  const asOfVal = $("chat-as-of").value.trim();
+  if (!c.sessionId && asOfVal) payload.as_of = asOfVal;
+
+  $("chat-input").value = "";
+  $("chat-clear-input").hidden = true;
+  await postChatRequest(payload, { rawMessage: msg });
+}
+
+async function resumeChatClarify(choiceValue, choiceLabel, pendingId) {
+  const c = state.chat;
+  if (!c.sessionId || !pendingId || c.inFlight) return;
+  const payload = {
+    session_id: c.sessionId,
+    pending_id: pendingId,
+    clarify_choice: choiceValue,
+    enable_clarify: true,
+  };
+  await postChatRequest(payload, { chosenValue: choiceValue, chosenLabel: choiceLabel });
+}
+
+async function deleteServerChatSession(sid) {
+  if (!sid) return;
+  try {
+    // 严格通过 X-Chat-Session 请求头传递会话令牌，绝不放进 URL
+    await fetch("/chat", {
+      method: "DELETE",
+      headers: { "X-Chat-Session": sid },
+    });
+  } catch {
+    // 清理失败不影响本地新建/清空体验
+  }
+}
+
+async function clearChatSession(noticeKey) {
+  const c = state.chat;
+  if (c.abortCtrl) c.abortCtrl.abort();
+  const oldSid = c.sessionId;
+  c.sessionId = null;
+  c.asOf = "";
+  c.latestIndexEpoch = 0;
+  c.slots = {};
+  c.pending = null;
+  c.items = [];
+  c.notice = "";
+  c.noticeKey = noticeKey || "";
+  c.noticeKind = "warn";
+  $("chat-as-of").value = "";
+  $("chat-input").value = "";
+  $("chat-clear-input").hidden = true;
+  renderChat();
+  if (oldSid) await deleteServerChatSession(oldSid);
+}
+
 // Event bindings
 $("ask-form").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -2758,6 +4006,28 @@ document.querySelectorAll(".lang-btn").forEach((btn) => {
   });
 });
 
+document.querySelectorAll(".mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchMode(btn.dataset.mode));
+});
+
+$("chat-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  sendChatMessage($("chat-input").value);
+});
+$("chat-input").addEventListener("input", () => {
+  $("chat-clear-input").hidden = !$("chat-input").value;
+});
+$("chat-clear-input").addEventListener("click", () => {
+  $("chat-input").value = "";
+  $("chat-clear-input").hidden = true;
+  $("chat-input").focus();
+});
+$("chat-cancel-req").addEventListener("click", () => {
+  if (state.chat.abortCtrl) state.chat.abortCtrl.abort();
+});
+$("chat-new-btn").addEventListener("click", () => clearChatSession("chatNewNotice"));
+$("chat-clear-btn").addEventListener("click", () => clearChatSession("chatClearedNotice"));
+
 // Initialize
 applyLocale();
 loadStatus();
@@ -2767,9 +4037,14 @@ if (initLang && I18N[initLang]) {
   state.lang = initLang;
   applyLocale();
 }
+const initMode = initParams.get("mode");
+if (initMode === "chat") {
+  switchMode("chat");
+}
 const initAsOf = initParams.get("as_of") || "";
 if (initAsOf) {
   $("as-of").value = initAsOf;
+  $("chat-as-of").value = initAsOf;
   updateAsOfHint();
 }
 const initEngine = initParams.get("engine") || "";
@@ -2777,7 +4052,7 @@ if (initEngine && ["legacy", "graph", "agent"].includes(initEngine)) {
   $("engine-select").value = initEngine;
 }
 const initQ = initParams.get("q");
-if (initQ) {
+if (initQ && state.mode === "single") {
   $("q").value = initQ;
   $("clear-q").hidden = false;
   ask(initQ, initAsOf, $("engine-select").value);

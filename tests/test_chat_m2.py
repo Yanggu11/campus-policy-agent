@@ -78,10 +78,13 @@ def test_extract_slots_five_categories_and_negatives(text, expected):
 
 @pytest.mark.parametrize("text,slot,new_val", [
     ("不是 ITEEM，我是 IG2I", "school", "IG2I"),
+    ("不对，我是 IG2I", "school", "IG2I"),
     ("说错了，我是四年级", "year_of_study", "4"),
     ("不是 Lens，其实是 Villeneuve d'Ascq", "campus", "Villeneuve d'Ascq"),
     ("Not ITEEM, I'm in ENSCL", "school", "ENSCL"),
+    ("No, I'm IG2I", "school", "IG2I"),
     ("Pas automne, mais printemps", "semester", "spring"),
+    ("Non, je suis IG2I", "school", "IG2I"),
     ("改成 2025-26 学年", "academic_year", "2025-26"),
 ])
 def test_extract_slots_correction_ignores_negated_old_value(text, slot, new_val):

@@ -372,8 +372,8 @@ def chat(req: ChatRequest, request: Request,
                     raise HTTPException(400, "提问内容不能为空")
                 out = chat_service.send_message(
                     conn, get_index(), embedder, settings.embedding_model,
-                    req.message, opts, session_id=sid, index_epoch=_index_epoch,
-                    enable_clarify=req.enable_clarify,
+                    req.message, opts, session_id=sid, pending_id=req.pending_id,
+                    index_epoch=_index_epoch, enable_clarify=req.enable_clarify,
                 )
     except ChatError as exc:
         raise HTTPException(exc.status_code, exc.message) from exc

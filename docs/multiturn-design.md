@@ -524,3 +524,40 @@ boundary 轮按类型：{'简单省略': 1, '无需追问': 1}
 **这次整理时发现的问题**
 - **并行批次没有开发集一侧的数据。** cl-128/129 在非公开测试集候选池里，所以第 3 版原计划的非公开并行批次对话不能做。V 规则只用临时库里构造的并行文档族来测（第 7 节）。非公开部分改用防疫规定族（cl-106、cl-107、cl-109，属于开发集一侧），做一段跨学年对话。
 - **第 3 版附录的统计有误。** 实际是 40 轮，不是 41 轮；文档清单漏了 cl-004。现在这些数字都由脚本给出。
+
+### A.6 多轮评测运行程序与指标口径
+
+> 实现文件：`evals/run_multiturn.py`（主入口）、`evals/multiturn_score.py`（逐轮判定与汇总）、`evals/multiturn_offline.py`（网络闸门、只读缓存、确定性模拟模型）、`tests/test_run_multiturn.py`。
+
+**运行方式（默认 `--mode replay --phase rewrite`，0 元）**
+
+```bash
+uv run python -m evals.run_multiturn --estimate                                # 只估费用，不连库、不调模型
+uv run python -m evals.run_multiturn --mode sim                                # 确定性模拟模型（仅验证流程和指标计算，不作质量结论）
+uv run python -m evals.run_multiturn --mode replay [--phase full]              # 只读回放已有调用缓存，未命中在 httpx.post 层拦截并记数
+uv run python -m evals.run_multiturn --mode live --llm dev --phase rewrite     # 付费改写评测（需负责人确认后执行）
+uv run python -m evals.run_multiturn --mode live --llm dev --phase full --judge # 付费回答+评判评测（需负责人确认后执行）
+```
+
+加 `--private` 时使用全量索引并合并非公开对话，结果写入 `evals/private/results/`；已有结果文件绝不覆盖（需换 `--tag`）。
+
+**执行原则**
+- 每段对话创建独立会话，按顺序调用真实的 `ChatService`（显式 `enable_clarify=True`，固定数据集 `as_of`，内部引擎固定 `graph`），结束后删除会话并核查 `InMemorySaver` 残留线程数为 0。
+- `session_id` 与 `pending_id` 一律采用系统实际返回值，不写入结果文件；不写会话槽位、不篡改检索结果、不复制追问判断逻辑。
+- 结果区分本轮直接错误（`direct_error`）、前序偏离导致的受影响轮次（`affected_by`）以及不可评轮次（`unevaluable` / `not_run`）。主比率 `rate = ok / (ok + fail)` 不剔除受影响轮次；同时报告 `lower_bound = ok / (ok + fail + unevaluable)` 和 `rate_excl_affected`。无有效样本（分母为 0）时返回 `None`（报告输出 `N/A`），不当作 0 或 1。
+
+**指标定义（`core` 正式计分，`boundary` 单独报告，`out_v1` 仅观察记录不计分）**
+
+| 指标 | 适用范围 | 分子 / 分母 | 说明 |
+|---|---|---|---|
+| 补全正确率 | `t > 1` 且 `action == "ask"` 且含补全类标签（简单省略/复杂指代/用户纠正/跨学年） | `standalone` 覆盖全部 `standalone_must` 且不含 `must_not_carry` / 已执行轮次 | 另报 `lower_bound` 与 `rate_excl_affected` |
+| 条件召回 / 精确 | 标注 `slots` 或系统 `slots_used` 非空的轮次 | 召回：值匹配的槽位数 / 应使用槽位数（细分 `extracted`/`inherited`/`clarify`/`correction`）；精确：正确使用的槽位数 / 系统使用槽位数 | 另统计 `source_match` |
+| 追问精确率 / 召回率 | 非恢复轮（`pending != "resume"`） | 精确率：应追问且暂停 / 实际暂停数；召回率：应追问且暂停 / 应追问数 | 另报 `slot_correct` 和 `options_complete` |
+| 跨话题污染率 | 含换题/污染标签且有 `must_not_carry` 的轮次 | `1 - 未带入旧条件比例`（检查 `standalone` 与 `slots_used`） | 越低越好 |
+| 追问恢复成功率 | `pending == "resume"` 轮次 | 成功完成且非 `all` 时写入 `source="clarify"` 槽位 / 有效样本 | 系统缺失目标选项计为恢复失败（`fail`）；前序未暂停计为 `unevaluable` |
+| 换题取消正确率 | `pending == "cancel"` 轮次 | `cancelled_pending == True` / 前序确有暂停且本轮已执行 | 前序未暂停计为 `unevaluable` |
+| 逐轮 Hit@6（实际） | `evidence` 非空的轮次 | 系统本轮（恢复轮沿用暂停轮）前 6 条命中全部证据组 / 有效轮次 | 同时报告 `recall6_mean` |
+| 检索对照 A / B / C | 非 `out_v1`、有证据、非恢复的提问轮（单列“追问轮”与“全部提问轮”） | A 原始问句、B 系统 `standalone`、C 人工标准完整问句，同索引同日期同单轮改写路径的 Hit@6 | C 组仅接受独立标注（`standalone_gold` 或 `evals/multiturn-dev-standalone-gold.json`）；B/C 对比只在同时具有有效 B 与 C 的同分母配对子集（`bc_paired`）上计算；缺全部标注时输出 `N/A` |
+| 回答质量（`full` 阶段） | `core`/`boundary` 中 `expect in ("answer","insufficient")` 且系统有回答的轮次 | 复用 `evals/run_answer.py` 的 `judge_and_score` 与 `summarize` | 未加 `--judge` 时仅报代码层误拒率与证据引用率，其余为 `N/A`；加 `--judge` 时固定分母为全部有参考要点的应答轮次计算 `point_coverage_lower_bound`（生成失败、评判失败、意外暂停、未执行按 0 计并分别报告失败数；无要点的 `insufficient` 不进分母） |
+| 验收判定（`acceptance`） | 全量且质量结论可用（非 `sim`、回放无缺失、`partial_run=False`）时判定 | 按第 9 节通过条件逐项判定；质量结论不可用或无有效样本时全部 `pass=None` | 保留实际诊断指标并在 JSON 与终端报告同步给出不可用原因；含不可评样本导致下界不达标时不判通过 |
+| 调用次数、耗时与费用 | 全量轮次 | 分开统计接口报告的 `rewrite`/`clarify`/`generate` 与实际观察值，按 `session`/`arms`/`judge`/`probe` 分段用 `evals/cost.py` 计费 | `--estimate` 按 `attach_arms` 实际范围（公开 34 轮、全量 36 轮）给出默认缓存与 `--no-cache` 两种调用次数上界；预计金额按 `pricing.json` 历史平均用量预估，不构成严格金额上限；E2 误触发审计复用入口见 `evals/audit_clarify.py` |

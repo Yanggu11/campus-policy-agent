@@ -40,7 +40,10 @@ from langgraph.types import Command, interrupt  # noqa: E402
 
 from app.agent.ambiguity import (  # noqa: E402
     GateDecision,
+    collect_row_semesters,
     evaluate_gate,
+    format_row_semester_note,
+    is_full_new_question,
     parse_typed_clarify_reply,
 )
 from app.agent.run import AskOptions, AskResult, Prepared, answer_prepared, prepare_question  # noqa: E402
@@ -440,6 +443,8 @@ class _C1State(TypedDict, total=False):
     calls_rewrite: int
     calls_generate: int
     extra_notes: list[str]
+    row_semesters: dict[str, str | None]
+    row_hints: dict[str, str]
     triggered_rule: str | None
     boundary_note: str | None
     clarified: bool
@@ -615,9 +620,12 @@ def _c1_gate(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
     rw = dict_to_rewrite(state["rewrite_data"]) if state.get("rewrite_data") else Rewrite(state["standalone"])
 
     extra_notes: list[str] = []
+    row_semesters: dict[str, str | None] = {}
+    row_hints: dict[str, str] = {}
     triggered_rule: str | None = None
     boundary_note: str | None = None
     payload: dict[str, Any] | None = None
+    hits_changed = False
 
     gate_fn: GateFn | None = cfg.get("gate_fn")
     if gate_fn is not None:
@@ -644,15 +652,32 @@ def _c1_gate(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
         if dec.added_hits:
             added_ids = {h.chunk_id for h in dec.added_hits}
             hits = list(dec.added_hits) + [h for h in hits if h.chunk_id not in added_ids]
+            hits_changed = True
         extra_notes.extend(dec.extra_notes)
+        row_semesters.update(dec.row_semesters)
+        row_hints.update(dec.row_hints)
         triggered_rule = dec.triggered_rule
         boundary_note = dec.boundary_note
         payload = dec.clarify_payload
 
+    def _ensure_row_semesters(cur_hits: list[Hit], force: bool = False) -> None:
+        if not cur_hits:
+            return
+        if not force and not hits_changed and row_semesters and len(cur_hits) <= 6:
+            return
+        extra_sem, extra_hints = collect_row_semesters(cfg.get("conn"), cur_hits)
+        for cid, sem in extra_sem.items():
+            row_semesters.setdefault(cid, sem)
+        for cid, hint in extra_hints.items():
+            row_hints.setdefault(cid, hint)
+
     if not payload:
+        _ensure_row_semesters(hits)
         return {
             "hits_data": [hit_to_dict(h) for h in hits],
             "extra_notes": extra_notes,
+            "row_semesters": row_semesters,
+            "row_hints": row_hints,
             "triggered_rule": triggered_rule,
             "boundary_note": boundary_note,
         }
@@ -677,16 +702,20 @@ def _c1_gate(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
             if v_res.hits:
                 added_ids = {h.chunk_id for h in v_res.hits}
                 hits = list(v_res.hits) + [h for h in hits if h.chunk_id not in added_ids]
+                hits_changed = True
         elif slot == "school":
             extra_notes.append(f"按用户追问选择：学院/项目={value}；如有多个年级请分别列出，不再追问。")
     elif value == "all":
         extra_notes.append("用户选择全部列出，请清晰分条列出资料中的全部适用情况。")
 
+    _ensure_row_semesters(hits, force=hits_changed or not row_semesters)
     return {
         "hits_data": [hit_to_dict(h) for h in hits],
         "slots": slots,
         "slots_used": slots_used,
         "extra_notes": extra_notes,
+        "row_semesters": row_semesters,
+        "row_hints": row_hints,
         "triggered_rule": triggered_rule,
         "boundary_note": boundary_note,
         "clarified": True,
@@ -727,7 +756,45 @@ def _c1_answer(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
     if clar and clar.get("slot") and clar.get("chosen") and clar.get("chosen") != "all":
         q_for_answer = f"{q_for_answer}\n（用户补充条件：{clar['slot']}={clar['chosen']}）"
 
-    notes_text = "\n".join(n for n in (state.get("extra_notes") or []) if n)
+    base_notes = [n for n in (state.get("extra_notes") or []) if n]
+    row_semesters = dict(state.get("row_semesters") or {})
+    row_hints = dict(state.get("row_hints") or {})
+    if cfg.get("enable_clarify"):
+        # 按每次实际送入生成的上下文动态补查新增表格行（如补检索新加入的表格行或首轮无表、补检索首次出现表格）
+        # 并按当前 [1]..[N] 编号绑定学期说明；已检查过的首轮 chunk 不重复查库
+        inspected_cids: set[str] = {
+            cid
+            for h in hits
+            for cid in (h.chunk_ids if h.chunk_ids else ([h.chunk_id] if h.chunk_id else []))
+        }
+
+        def _build_note(cur_hits: list[Hit]) -> str:
+            unseen = [
+                h for h in cur_hits
+                if any(
+                    cid not in inspected_cids
+                    for cid in (h.chunk_ids if h.chunk_ids else ([h.chunk_id] if h.chunk_id else []))
+                )
+            ]
+            if unseen:
+                new_sem, new_hints = collect_row_semesters(cfg.get("conn"), unseen)
+                for cid, sem in new_sem.items():
+                    row_semesters.setdefault(cid, sem)
+                for cid, hint in new_hints.items():
+                    row_hints.setdefault(cid, hint)
+                for h in unseen:
+                    for cid in (h.chunk_ids if h.chunk_ids else ([h.chunk_id] if h.chunk_id else [])):
+                        inspected_cids.add(cid)
+            parts = list(base_notes)
+            sem_note = format_row_semester_note(cur_hits, row_semesters, row_hints=row_hints)
+            if sem_note:
+                parts.append(sem_note)
+            return "\n".join(parts)
+
+        extra_note_arg: str | Callable[[list[Hit]], str] = _build_note
+    else:
+        extra_note_arg = "\n".join(base_notes)
+
     res: AskResult = answer_prepared(
         cfg["conn"],
         cfg["index"],
@@ -736,7 +803,7 @@ def _c1_answer(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
         prepared,
         opts,
         question=q_for_answer,
-        extra_note=notes_text,
+        extra_note=extra_note_arg,
         clock=cfg.get("clock"),
     )
     ans: Answer = res.answer
@@ -758,10 +825,12 @@ def _c1_answer(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
 
 
 def _c1_commit(state: _C1State) -> dict[str, Any]:
-    # 立即清空暂存检索结果，不把原文正文留存在状态中
+    # 立即清空暂存检索结果与行片段，不把原文正文留存在状态中
     return {
         "hits_data": [],
         "rewrite_data": None,
+        "row_semesters": {},
+        "row_hints": {},
     }
 
 
@@ -856,6 +925,38 @@ class ChatService:
     def delete_session(self, *, include_private: bool, session_id: str) -> bool:
         return self.store.delete(scope_for(include_private), session_id)
 
+    def _validate_pending_for_resume(
+        self,
+        rec: SessionRecord,
+        *,
+        pending_id: str | None,
+        index_epoch: int,
+        choice: str | None,
+    ) -> tuple[PendingTurn, str]:
+        """统一校验按钮恢复与打字恢复：pending 存在性、pending_id 绑定、线程存活、索引代数与合法选项。
+
+        任何校验失败都不触发模型生成；pending_mismatch(409) 与 invalid_option(400) 保留当前合法待答问题。
+        """
+        pending = rec.pending
+        if pending is None:
+            raise InvalidResumeError("no_pending_clarify", "当前没有待回复的追问，请直接提问", status_code=409)
+        clean_pid = pending_id.strip() if isinstance(pending_id, str) else ""
+        if not clean_pid or clean_pid != pending.pending_id:
+            raise InvalidResumeError("pending_mismatch", "缺少或错配待答问题编号，该追问已失效", status_code=409)
+        if pending.turn_thread_id not in self.checkpointer.storage:
+            rec.pending = None
+            raise InvalidResumeError("thread_expired", "该待答问题的执行线程已失效，请重新提问", status_code=409)
+        if pending.index_epoch != index_epoch:
+            # 索引刷新后废弃旧证据与旧暂停线程，提示重新提问，不自动重跑
+            self._delete_thread_safe(pending.turn_thread_id)
+            rec.pending = None
+            raise InvalidResumeError("stale_index", "资料索引已更新，原追问已失效，请重新提问", status_code=409)
+        allowed = pending.allowed_values()
+        clean_choice = choice.strip() if isinstance(choice, str) else ""
+        if not clean_choice or (allowed and clean_choice not in allowed):
+            raise InvalidResumeError("invalid_option", "所选选项不在允许范围内", status_code=400)
+        return pending, clean_choice
+
     def send_message(
         self,
         conn: psycopg.Connection,
@@ -866,6 +967,7 @@ class ChatService:
         opts: AskOptions,
         *,
         session_id: str | None = None,
+        pending_id: str | None = None,
         index_epoch: int = 0,
         enable_clarify: bool = False,
         gate_fn: GateFn | None = None,
@@ -886,28 +988,35 @@ class ChatService:
         cancelled_pending = False
         thread_id = ""
         keep_thread = False
+        discard_empty_session = False
         try:
-            # 等待追问期间收到纯文本消息：仅当能完整解析为单个合法选项时才恢复，否则取消旧追问并处理新问题
+            clean_pid = pending_id.strip() if isinstance(pending_id, str) else ""
+            is_new_q = is_full_new_question(clean_msg)
+
+            # 等待追问期间收到纯文本消息：打字回复与按钮恢复走统一的 pending_id / 索引 / 合法选项校验
             if rec.pending is not None:
                 typed_choice = parse_typed_clarify_reply(clean_msg, rec.pending.slot, rec.pending.allowed_values())
-                if typed_choice is not None:
-                    pending = rec.pending
-                    if pending.turn_thread_id not in self.checkpointer.storage:
-                        rec.pending = None
-                        raise InvalidResumeError("thread_expired", "该待答问题的执行线程已失效，请重新提问", status_code=409)
-                    if pending.index_epoch != index_epoch:
-                        thread_id = pending.turn_thread_id
-                        rec.pending = None
-                        raise InvalidResumeError("stale_index", "资料索引已更新，原追问已失效，请重新提问", status_code=409)
+                if typed_choice is not None or (clean_pid and not is_new_q):
+                    pending, valid_choice = self._validate_pending_for_resume(
+                        rec, pending_id=pending_id, index_epoch=index_epoch, choice=typed_choice,
+                    )
                     thread_id = pending.turn_thread_id
                     return self._execute_resume_locked(
                         rec, pending, conn, index, get_embedder, model,
-                        choice=typed_choice, opts=opts, index_epoch=index_epoch, gate_fn=gate_fn,
+                        choice=valid_choice, opts=opts, index_epoch=index_epoch, gate_fn=gate_fn,
                     )
                 # 完整问句或带新事项的消息：直接取消旧追问并清理线程，绝不自动生成旧答案
                 self._delete_thread_safe(rec.pending.turn_thread_id)
                 rec.pending = None
                 cancelled_pending = True
+            elif clean_pid and not is_new_q:
+                # 携带 pending_id 的简短打字回复，但会话已过期或不存在待答追问 → 返回 409，不触发生成
+                if session_reset:
+                    discard_empty_session = True
+                    raise InvalidResumeError("session_not_found", "会话不存在或已过期，请重新提问", status_code=409)
+                if session_id is None:
+                    discard_empty_session = True
+                raise InvalidResumeError("no_pending_clarify", "当前没有待回复的追问，请直接提问", status_code=409)
 
             # C1 内层固定复用 G1（graph），并将 as_of 固定为会话创建时的基准日
             g1_opts = AskOptions(
@@ -1010,6 +1119,8 @@ class ChatService:
             if thread_id and not keep_thread:
                 self._delete_thread_safe(thread_id)
             rec.lock.release()
+            if discard_empty_session:
+                self.store.delete(scope, rec.session_id)
 
     def resume_clarify(
         self,
@@ -1032,26 +1143,9 @@ class ChatService:
         thread_id = ""
         should_delete = False
         try:
-            pending = rec.pending
-            if pending is None:
-                raise InvalidResumeError("no_pending_clarify", "当前没有待回复的追问，请直接提问", status_code=409)
-            clean_pid = pending_id.strip() if isinstance(pending_id, str) else ""
-            if not clean_pid or clean_pid != pending.pending_id:
-                raise InvalidResumeError("pending_mismatch", "缺少或错配待答问题编号，该追问已失效", status_code=409)
-            if pending.turn_thread_id not in self.checkpointer.storage:
-                rec.pending = None
-                raise InvalidResumeError("thread_expired", "该待答问题的执行线程已失效，请重新提问", status_code=409)
-            if pending.index_epoch != index_epoch:
-                # 索引刷新后废弃旧证据与旧暂停线程，提示重新提问，不自动重跑
-                thread_id = pending.turn_thread_id
-                rec.pending = None
-                should_delete = True
-                raise InvalidResumeError("stale_index", "资料索引已更新，原追问已失效，请重新提问", status_code=409)
-            allowed = pending.allowed_values()
-            clean_choice = choice.strip()
-            if not clean_choice or (allowed and clean_choice not in allowed):
-                raise InvalidResumeError("invalid_option", "所选选项不在允许范围内", status_code=400)
-
+            pending, clean_choice = self._validate_pending_for_resume(
+                rec, pending_id=pending_id, index_epoch=index_epoch, choice=choice,
+            )
             thread_id = pending.turn_thread_id
             should_delete = True
             return self._execute_resume_locked(

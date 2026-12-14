@@ -63,3 +63,63 @@ def test_page_supports_sse_progress_fallback_and_agent_trace():
     for key in ("tool_calls", "stop_reason", "needs_clarification", "trace-meta"):
         assert key in src
     assert "reasoning_content" not in src
+
+
+def test_page_supports_multiturn_chat_clarify_isolation_and_safe_token_transport():
+    src = INDEX_HTML.read_text(encoding="utf-8")
+    # 保留单轮面板并新增多轮会话模式、新建/清空会话
+    for marker in (
+        'id="mode-switch"',
+        'id="single-panel"',
+        'id="chat-panel"',
+        'id="chat-new-btn"',
+        'id="chat-clear-btn"',
+        'id="chat-slots-bar"',
+        'id="chat-thread"',
+        'id="chat-form"',
+    ):
+        assert marker in src
+    # 多轮接口走 POST /chat 与 DELETE /chat（X-Chat-Session 头），显式开启主动追问，打字与按钮均带 pending_id
+    assert 'fetch("/chat"' in src
+    assert '"X-Chat-Session"' in src
+    assert "enable_clarify: true" in src
+    assert "payload.pending_id = c.pending.pending_id" in src
+    assert "clarify_choice: choiceValue" in src
+    # 展示“理解为”、条件与纠正、暂停/恢复状态以及按轮隔离的引用出处
+    for marker in (
+        "chatUnderstoodLabel",
+        "chatCorrectionTag",
+        "chatPendingPill",
+        "chatResumedPill",
+        "chat-src-",
+        "chat-sources-",
+    ):
+        assert marker in src
+    # 会话令牌绝不进入 URL 查询参数
+    assert 'params.set("session_id"' not in src
+    assert "session_id=" not in src
+
+
+def test_page_clears_expired_session_and_pending_on_session_not_found():
+    import re
+    from app.agent.chat import SessionStore, InvalidResumeError
+
+    src = INDEX_HTML.read_text(encoding="utf-8")
+    # 后端 session_not_found 的真实错误文案必须能被前端 409 清理分支命中
+    store = SessionStore()
+    try:
+        store.acquire_existing("pub", "expired-session-token")
+    except InvalidResumeError as exc:
+        backend_msg = exc.message
+    else:
+        raise AssertionError("acquire_existing 应抛出 session_not_found")
+
+    m = re.search(r"resp\.status === 409 && /([^/]+)/\.test\(detailStr\)", src)
+    assert m is not None, "前端缺少 409 session_not_found 清理分支"
+    assert re.search(m.group(1), backend_msg), f"前端正则 /{m.group(1)}/ 未匹配后端消息：{backend_msg!r}"
+    # 命中会话过期后必须取消旧追问卡片、清空 pending、sessionId 与 slots，避免保留过期按钮
+    block = src[m.start():m.start() + 500]
+    assert 'oldItem.clarifyState = "cancelled"' in block
+    assert "c.pending = null" in block
+    assert "c.sessionId = null" in block
+    assert "c.slots = {}" in block

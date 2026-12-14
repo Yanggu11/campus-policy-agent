@@ -17,8 +17,12 @@ import app.answer as ans_mod
 import app.main as main
 from app.agent.ambiguity import (
     build_clarify_payload,
+    detect_asked_table_items,
     detect_grouping_semester,
+    detect_row_table_item,
     evaluate_gate,
+    format_row_semester_note,
+    is_full_new_question,
     parse_typed_clarify_reply,
 )
 from app.agent.chat import ChatService
@@ -348,23 +352,36 @@ def test_temp_db_m3_end_to_end_parallel_v_priority_and_fact_sheet_flow(test_db, 
     assert "May 20, 2028" in llm_prompts[-1]   # versions_for 补入了 2027-28 段落
     assert svc.checkpoint_stats() == {"threads": 0, "checkpoints": 0, "writes": 0, "blobs": 0}
 
-    # B. mt-09 打字简短回复恢复（"IG2I 的"）：不重新检索，0 次追问/改写调用
+    # B. mt-09 打字简短回复恢复（"IG2I 的"）：携带当前 pending_id 正常恢复，不重新检索，0 次追问/改写调用
     r_t = client.post("/chat", json={"message": "交换生春季学期什么时候开学？", "as_of": "2026-12-11", "enable_clarify": True}).json()
     assert r_t["status"] == "clarify" and r_t["triggered_rule"] == "T"
     ret_before = len(retrieve_calls)
-    r_typed = client.post("/chat", json={"message": "IG2I 的", "session_id": r_t["session_id"], "enable_clarify": True}).json()
+    r_typed = client.post(
+        "/chat",
+        json={
+            "message": "IG2I 的",
+            "session_id": r_t["session_id"],
+            "pending_id": r_t["pending_id"],
+            "enable_clarify": True,
+        },
+    ).json()
     assert r_typed["status"] == "completed"
     assert len(retrieve_calls) == ret_before    # 恢复不重新检索
     assert r_typed["calls"]["rewrite"] == 0 and r_typed["calls"]["clarify"] == 0 and r_typed["calls"]["generate"] == 1
     assert r_typed["slots"]["school"] == {"value": "IG2I", "source": "clarify", "turn": 1}
     assert svc.checkpoint_stats() == {"threads": 0, "checkpoints": 0, "writes": 0, "blobs": 0}
 
-    # C. mt-13 等待追问时发含选项值的完整新问题 → 必须取消旧追问，回答新问题
+    # C. mt-13 等待追问时发含选项值的完整新问题（即便前端带当前 pending_id）→ 必须取消旧追问，回答新问题
     r_p13 = client.post("/chat", json={"message": "交换生春季学期什么时候开学？", "as_of": "2026-12-11", "enable_clarify": True}).json()
     assert r_p13["status"] == "clarify"
     r_cancel = client.post(
         "/chat",
-        json={"message": "IG2I 在 Lens 的地址是什么？", "session_id": r_p13["session_id"], "enable_clarify": True},
+        json={
+            "message": "IG2I 在 Lens 的地址是什么？",
+            "session_id": r_p13["session_id"],
+            "pending_id": r_p13["pending_id"],
+            "enable_clarify": True,
+        },
     ).json()
     assert r_cancel["status"] == "completed" and r_cancel["cancelled_pending"] is True
     assert "13 rue Jean Souvraz" in llm_prompts[-1]
@@ -385,3 +402,526 @@ def test_temp_db_m3_end_to_end_parallel_v_priority_and_fact_sheet_flow(test_db, 
     ).json()
     assert r_16["status"] == "completed"
     assert "2027-28" in llm_prompts[-1] and "资料不足" in llm_prompts[-1]
+
+
+# ---------- 4. M3 复核回归：P0 打字恢复 pending_id 统一校验 & P1 表格事项过滤 ----------
+
+@pytest.mark.parametrize("query,expected", [
+    ("交换生春季学期的提名截止是哪天？", {"nomination"}),
+    ("When is the nomination deadline for exchange students?", {"nomination"}),
+    ("交换生春季学期的申请截止时间是什么？", {"application"}),
+    ("Quelle est la date limite de candidature ?", {"application"}),
+    ("交换生春季学期什么时候开学？", {"start"}),
+    ("Quand commence le semestre de printemps ?", {"start"}),
+    ("IG2I 交换生春季学期什么时候结束？", {"end"}),
+    ("When does the examination period take place?", {"exam"}),
+    ("交换生春季学期有什么需要注意的？", set()),
+])
+def test_detect_asked_table_items_trilingual(query, expected):
+    assert detect_asked_table_items(query) == expected
+
+
+@pytest.mark.parametrize("label,expected", [
+    ("Nomination deadline", "nomination"),
+    ("Application deadline", "application"),
+    ("Confirmation to students", "confirmation"),
+    ("Start of the semester", "start"),
+    ("End of the semester", "end"),
+    ("Examination period", "exam"),
+    ("General remarks", None),
+])
+def test_detect_row_table_item(label, expected):
+    assert detect_row_table_item(label) == expected
+
+
+def test_temp_db_p1_table_topic_filtering_both_orders(test_db):  # noqa: F811
+    """P1 回归：同批次检索同时包含春季提名截止行和春季开学行，且无论顺序如何：
+    - 问提名截止 → 不追问；
+    - 问开学时间 → 触发 T 规则追问学院；
+    - 问无法可靠判断事项的泛问题 → 不凭无关行强行追问。
+    """
+    _seed_fact_sheet_db(test_db)
+    h_nom_spr = _make_hit("cl-002", "cl-002#tbl", 8, FS_26_CHUNKS[4][1], version="2026-27")
+    h_spr_start = _make_hit("cl-002", "cl-002#tbl", 11, FS_26_CHUNKS[5][1], version="2026-27")
+    spr_slot = {"semester": {"value": "spring", "source": "question", "turn": 1}}
+
+    for hits_order in ([h_nom_spr, h_spr_start], [h_spr_start, h_nom_spr]):
+        # 1) 问提名截止 → 只比较提名截止行（全为 Oct 15, 2026）→ 不追问
+        d_nom = evaluate_gate(
+            test_db, hits_order,
+            standalone="交换生春季学期的提名截止是哪天？",
+            lang="zh", slots_used=spr_slot, as_of=AS_OF, include_private=False,
+        )
+        assert d_nom.clarify_payload is None
+
+        # 2) 问开学 → 只比较开学行（9 种取值）→ 触发 T 规则追问学院
+        d_start = evaluate_gate(
+            test_db, hits_order,
+            standalone="交换生春季学期什么时候开学？",
+            lang="zh", slots_used=spr_slot, as_of=AS_OF, include_private=False,
+        )
+        assert d_start.triggered_rule == "T" and d_start.clarify_payload is not None
+        assert d_start.clarify_payload["slot"] == "school"
+
+        # 3) 无法可靠判断具体事项 → 不凭无关行强行追问
+        d_vague = evaluate_gate(
+            test_db, hits_order,
+            standalone="交换生春季学期有什么需要注意的？",
+            lang="zh", slots_used=spr_slot, as_of=AS_OF, include_private=False,
+        )
+        assert d_vague.clarify_payload is None
+
+
+def test_p0_typed_resume_requires_valid_pending_id_and_preserves_pending(test_db, monkeypatch):  # noqa: F811
+    """P0 回归（复现 Codex 反例）：
+    春季暂停(pid_spring) → 换秋季暂停(pid_autumn) →
+    1) message="ITEEM" + 旧 pid_spring → 409，0 次生成，保留秋季追问；
+    2) message="ITEEM" 缺 pending_id → 409，0 次生成，保留秋季追问；
+    3) message="EC-Lille"（非法选项）+ 正确 pid_autumn → 400，0 次生成，保留秋季追问；
+    4) message="EC-Lille" + 旧 pid_spring → 409，0 次生成，保留秋季追问；
+    5) message="ITEEM" + 正确 pid_autumn → 200 合法恢复，不重新检索，仅 1 次生成；
+    6) 恢复完成后再发 message="ITEEM" + 已失效 pid_autumn → 409，0 次生成；
+    7) 索引更新后发 message="ITEEM" + 对应 pending_id → 409 并清理旧线程，0 次生成。
+    """
+    _seed_fact_sheet_db(test_db)
+    idx = build_index(test_db, include_private=False)
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(settings, "version_rules", False)
+    monkeypatch.setattr(main, "connect", fake_connect)
+    monkeypatch.setattr(main, "get_index", lambda: idx)
+    monkeypatch.setattr(main, "has_embeddings", lambda conn: True)
+    monkeypatch.setattr(main, "_index_epoch", 0)
+
+    h_spr_26 = _make_hit("cl-002", "cl-002#tbl", 11, FS_26_CHUNKS[5][1], version="2026-27")
+    h_aut_25 = _make_hit("cl-152", "cl-152#tbl", 4, FS_25_CHUNKS[1][1], version="2025-26")
+
+    retrieve_calls: list[str] = []
+
+    def fake_retrieve(conn, index, emb, model, q, *a, **kw):
+        retrieve_calls.append(q)
+        if "2025-26" in q or "秋季" in q:
+            return Result([h_aut_25], "bm25", Rewrite(q, [q], "none"))
+        return Result([h_spr_26], "bm25", Rewrite(q, [q], "none"))
+
+    monkeypatch.setattr(run_mod, "retrieve", fake_retrieve)
+    monkeypatch.setattr(run_mod, "retrieve_more", lambda *a, **kw: [])
+
+    gen_prompts: list[str] = []
+
+    def fake_llm(prompt, **kw):
+        gen_prompts.append(prompt)
+        return {"found": True, "answer": "Grounded answer [1].", "sufficiency": "full", "missing": []}
+
+    monkeypatch.setattr(ans_mod, "chat_json", fake_llm)
+    svc = ChatService()
+    monkeypatch.setattr(main, "chat_service", svc)
+    client = TestClient(main.app)
+
+    # 1) 春季问题触发第一次暂停
+    r1 = client.post("/chat", json={"message": "交换生春季学期什么时候开学？", "as_of": "2026-12-11", "enable_clarify": True})
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["status"] == "clarify"
+    sid = d1["session_id"]
+    pid_spring = d1["pending_id"]
+
+    # 2) 用户换成 2025-26 秋季问题，取消春季暂停并触发新的秋季暂停
+    r2 = client.post(
+        "/chat",
+        json={"session_id": sid, "message": "2025-26 学年秋季学期交换生什么时候开学？", "as_of": "2026-12-11", "enable_clarify": True},
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["status"] == "clarify" and d2["cancelled_pending"] is True
+    pid_autumn = d2["pending_id"]
+    assert pid_autumn != pid_spring
+    assert len(gen_prompts) == 0
+
+    # 3) Codex 复现：发 message="ITEEM" + 旧 pid_spring → 必须 409，0 次生成，保留 pid_autumn
+    r_stale = client.post(
+        "/chat",
+        json={"session_id": sid, "pending_id": pid_spring, "message": "ITEEM", "enable_clarify": True},
+    )
+    assert r_stale.status_code == 409
+    assert len(gen_prompts) == 0
+    snap = svc.store.get_snapshot("pub", sid)
+    assert snap is not None and snap.pending is not None and snap.pending.pending_id == pid_autumn
+
+    # 4) 发 message="ITEEM" 缺失 pending_id → 必须 409，0 次生成，保留 pid_autumn
+    r_missing = client.post(
+        "/chat",
+        json={"session_id": sid, "message": "ITEEM", "enable_clarify": True},
+    )
+    assert r_missing.status_code == 409
+    assert len(gen_prompts) == 0
+    assert svc.store.get_snapshot("pub", sid).pending.pending_id == pid_autumn  # type: ignore[union-attr]
+
+    # 5) 发非法选项 "EC-Lille" + 错配 pid_spring → 409，0 次生成，保留 pid_autumn
+    r_bad_stale = client.post(
+        "/chat",
+        json={"session_id": sid, "pending_id": pid_spring, "message": "EC-Lille", "enable_clarify": True},
+    )
+    assert r_bad_stale.status_code == 409
+    assert len(gen_prompts) == 0
+
+    # 6) 发非法选项 "EC-Lille" + 正确 pid_autumn → 400，0 次生成，保留 pid_autumn
+    r_invalid = client.post(
+        "/chat",
+        json={"session_id": sid, "pending_id": pid_autumn, "message": "EC-Lille", "enable_clarify": True},
+    )
+    assert r_invalid.status_code == 400
+    assert len(gen_prompts) == 0
+    assert svc.store.get_snapshot("pub", sid).pending.pending_id == pid_autumn  # type: ignore[union-attr]
+
+    # 7) 发 message="ITEEM" + 正确 pid_autumn → 200 合法恢复秋季问题，不重新检索，仅 1 次生成
+    ret_before = len(retrieve_calls)
+    r_ok = client.post(
+        "/chat",
+        json={"session_id": sid, "pending_id": pid_autumn, "message": "ITEEM", "enable_clarify": True},
+    )
+    assert r_ok.status_code == 200
+    d_ok = r_ok.json()
+    assert d_ok["status"] == "completed"
+    assert len(retrieve_calls) == ret_before
+    assert len(gen_prompts) == 1
+    assert "2025-26" in d_ok["standalone"] and "ITEEM" in gen_prompts[0]
+    assert d_ok["slots"]["school"] == {"value": "ITEEM", "source": "clarify", "turn": 1}
+    assert svc.checkpoint_stats() == {"threads": 0, "checkpoints": 0, "writes": 0, "blobs": 0}
+
+    # 8) 追问已消耗后再带旧 pid_autumn 发 "ITEEM" → 409，不误当新问题触发生成
+    r_consumed = client.post(
+        "/chat",
+        json={"session_id": sid, "pending_id": pid_autumn, "message": "ITEEM", "enable_clarify": True},
+    )
+    assert r_consumed.status_code == 409
+    assert len(gen_prompts) == 1
+
+    # 9) 索引刷新后带匹配 pending_id 发打字恢复 → 409 并清理旧线程，0 次生成
+    r3 = client.post(
+        "/chat",
+        json={"message": "交换生春季学期什么时候开学？", "as_of": "2026-12-11", "enable_clarify": True},
+    ).json()
+    assert r3["status"] == "clarify"
+    monkeypatch.setattr(main, "_index_epoch", 1)
+    r_epoch = client.post(
+        "/chat",
+        json={"session_id": r3["session_id"], "pending_id": r3["pending_id"], "message": "ITEEM", "enable_clarify": True},
+    )
+    assert r_epoch.status_code == 409
+    assert len(gen_prompts) == 1
+    assert svc.checkpoint_stats() == {"threads": 0, "checkpoints": 0, "writes": 0, "blobs": 0}
+    assert is_full_new_question("IG2I 在 Lens 的地址是什么？") is True
+    assert is_full_new_question("ITEEM") is False
+
+
+def test_temp_db_p1_row_semester_mapping_in_generation_prompt_direct_and_resumed(test_db, monkeypatch):  # noqa: F811
+    """P1 回归：验证真正传入生成模型的 prompt 明确包含具体资料行 [i] 与学期的对应关系：
+    1) 春秋同一事项、不同日期 + 未知学期行，交换检索顺序后，直接回答的 prompt 编号与学期始终一一对应；
+    2) 触发追问暂停并恢复后，交换检索顺序，恢复生成时的 prompt 编号与学期同样一一对应；
+    3) 原始资料正文、引用编号和返回的 sources 保持原样不变；未确认学期的资料行保持未知；
+    4) 合并多行单条命中与 G1 补检索重排（generate_2）下，[i] 对应关系依然准确不漂移。
+    """
+    _seed_fact_sheet_db(test_db)
+    idx = build_index(test_db, include_private=False)
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(settings, "version_rules", False)
+    monkeypatch.setattr(main, "connect", fake_connect)
+    monkeypatch.setattr(main, "get_index", lambda: idx)
+    monkeypatch.setattr(main, "has_embeddings", lambda conn: True)
+    monkeypatch.setattr(main, "_index_epoch", 0)
+
+    h_aut_nom = _make_hit("cl-002", "cl-002#tbl", 1, FS_26_CHUNKS[1][1], version="2026-27")
+    h_spr_nom = _make_hit("cl-002", "cl-002#tbl", 8, FS_26_CHUNKS[4][1], version="2026-27")
+    h_aut_start = _make_hit("cl-002", "cl-002#tbl", 4, FS_26_CHUNKS[2][1], version="2026-27")
+    h_spr_start = _make_hit("cl-002", "cl-002#tbl", 11, FS_26_CHUNKS[5][1], version="2026-27")
+    h_unk = _make_hit(
+        "cl-unk", "cl-unk#tbl", 1,
+        f"{FS_26_PREFIX} École Centrale de Lille: Start of the semester | ENSCL: Date A | ITEEM: Date B | IG2I: Date C | Master’s programmes: Date D",
+        version="2026-27",
+    )
+    h_extra = _make_hit("cl-091", "cl-091#h1", 0, "[Lens] Extra campus note.")
+
+    current_hits: list[Hit] = []
+    more_hits: list[Hit] = []
+
+    def fake_retrieve(conn, index, emb, model, q, *a, **kw):
+        return Result(list(current_hits), "bm25", Rewrite(q, [q], "none"))
+
+    monkeypatch.setattr(run_mod, "retrieve", fake_retrieve)
+    monkeypatch.setattr(run_mod, "retrieve_more", lambda *a, **kw: list(more_hits))
+
+    captured_prompts: list[str] = []
+    llm_mode = {"retry_once": False}
+
+    def fake_llm(prompt, **kw):
+        captured_prompts.append(prompt)
+        if llm_mode["retry_once"] and len(captured_prompts) == 1:
+            return {
+                "found": True,
+                "answer": "仅看到一条日期 [2]。",
+                "sufficiency": "partial",
+                "missing": ["补充信息"],
+                "missing_queries": ["extra campus note"],
+            }
+        return {"found": True, "answer": "已核对春秋学期日期 [1][2]。", "sufficiency": "full", "missing": []}
+
+    monkeypatch.setattr(ans_mod, "chat_json", fake_llm)
+    svc = ChatService()
+    monkeypatch.setattr(main, "chat_service", svc)
+    client = TestClient(main.app)
+
+    def _note_line(prompt: str, idx_num: int) -> str:
+        note_sec = prompt.split("【补充说明", 1)[1]
+        for line in note_sec.splitlines():
+            if line.startswith(f"- 资料 [{idx_num}]"):
+                return line
+        raise AssertionError(f"未在补充说明中找到资料 [{idx_num}] 的对应行:\n{note_sec}")
+
+    # 1) 直接回答：春秋同一事项（Nomination deadline，April 15 vs October 15）+ 未知学期行，交换顺序两次均准确
+    for hits_order, exp1, exp2 in (
+        ([h_spr_nom, h_aut_nom, h_unk], ("cl-002#tbl:8", "SPRING SEMESTER（春季学期）"), ("cl-002#tbl:1", "AUTUMN SEMESTER（秋季学期）")),
+        ([h_aut_nom, h_spr_nom, h_unk], ("cl-002#tbl:1", "AUTUMN SEMESTER（秋季学期）"), ("cl-002#tbl:8", "SPRING SEMESTER（春季学期）")),
+    ):
+        current_hits[:] = hits_order
+        captured_prompts.clear()
+        resp = client.post(
+            "/chat",
+            json={"message": "交换生的提名截止日期是哪天？", "as_of": "2026-12-11", "enable_clarify": True},
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "completed"
+        assert len(captured_prompts) == 1
+        p = captured_prompts[0]
+        # 原始资料正文与编号顺序保持原样
+        assert hits_order[0].text in p.split("【补充说明", 1)[0]
+        assert data["sources"][0]["text"] == hits_order[0].text
+        assert data["sources"][1]["text"] == hits_order[1].text
+        # 补充说明中的 [1]、[2]、[3] 精确对应每条资料行的学期；未知行保持未知
+        l1, l2, l3 = _note_line(p, 1), _note_line(p, 2), _note_line(p, 3)
+        assert exp1[0] in l1 and exp1[1] in l1
+        assert exp2[0] in l2 and exp2[1] in l2
+        assert "cl-unk#tbl:1" in l3 and "学期未确认（未知）" in l3
+        assert "AUTUMN" not in l3 and "SPRING" not in l3
+
+    # 2) 追问暂停并恢复后的回答：春秋同一事项（Start of the semester）+ 未知学期行，交换顺序两次均准确
+    for hits_order, exp1, exp2 in (
+        ([h_spr_start, h_aut_start, h_unk], ("cl-002#tbl:11", "SPRING SEMESTER（春季学期）"), ("cl-002#tbl:4", "AUTUMN SEMESTER（秋季学期）")),
+        ([h_aut_start, h_spr_start, h_unk], ("cl-002#tbl:4", "AUTUMN SEMESTER（秋季学期）"), ("cl-002#tbl:11", "SPRING SEMESTER（春季学期）")),
+    ):
+        current_hits[:] = hits_order
+        captured_prompts.clear()
+        r_pause = client.post(
+            "/chat",
+            json={"message": "交换生春季学期什么时候开学？", "as_of": "2026-12-11", "enable_clarify": True},
+        ).json()
+        assert r_pause["status"] == "clarify" and len(captured_prompts) == 0
+
+        r_res = client.post(
+            "/chat",
+            json={"session_id": r_pause["session_id"], "pending_id": r_pause["pending_id"], "clarify_choice": "ITEEM"},
+        ).json()
+        assert r_res["status"] == "completed" and len(captured_prompts) == 1
+        p = captured_prompts[0]
+        l1, l2, l3 = _note_line(p, 1), _note_line(p, 2), _note_line(p, 3)
+        assert exp1[0] in l1 and exp1[1] in l1
+        assert exp2[0] in l2 and exp2[1] in l2
+        assert "cl-unk#tbl:1" in l3 and "学期未确认（未知）" in l3
+        assert "AUTUMN" not in l3 and "SPRING" not in l3
+
+    # 3) 合并多块单条命中：同一 [1] 包含春秋两行时，分别标明两行的 chunk_id、日期片段与学期
+    merged_hit = _make_hit("cl-002", "cl-002#tbl", 1, FS_26_CHUNKS[1][1] + "\n" + FS_26_CHUNKS[4][1], version="2026-27")
+    merged_hit.chunk_ids = ["cl-002#tbl:1", "cl-002#tbl:8"]
+    current_hits[:] = [merged_hit]
+    captured_prompts.clear()
+    r_merged = client.post(
+        "/chat",
+        json={"message": "交换生的提名截止日期是哪天？", "as_of": "2026-12-11", "enable_clarify": True},
+    ).json()
+    assert r_merged["status"] == "completed" and len(captured_prompts) == 1
+    note_sec = captured_prompts[0].split("【补充说明", 1)[1]
+    assert "资料 [1] 内行（cl-002#tbl:1" in note_sec and "April 15, 2026" in note_sec and "AUTUMN SEMESTER（秋季学期）" in note_sec
+    assert "资料 [1] 内行（cl-002#tbl:8" in note_sec and "October 15, 2026" in note_sec and "SPRING SEMESTER（春季学期）" in note_sec
+
+    # 4) G1 补检索重排（generate_2）：第 1 轮仅引用 [2]（秋季），第 2 轮 [2] 变成 [1] 后，编号对应自动同步不漂移
+    current_hits[:] = [h_spr_nom, h_aut_nom]
+    more_hits[:] = [h_extra]
+    captured_prompts.clear()
+    llm_mode["retry_once"] = True
+    r_retry = client.post(
+        "/chat",
+        json={"message": "交换生的提名截止日期是哪天？", "as_of": "2026-12-11", "enable_clarify": True},
+    ).json()
+    assert r_retry["status"] == "completed" and len(captured_prompts) == 2
+    assert "cl-002#tbl:8" in _note_line(captured_prompts[0], 1) and "SPRING" in _note_line(captured_prompts[0], 1)
+    assert "cl-002#tbl:1" in _note_line(captured_prompts[0], 2) and "AUTUMN" in _note_line(captured_prompts[0], 2)
+    # 第 2 轮 merged = [h_aut_nom, h_extra]，原本的 [2]（cl-002#tbl:1）成为新的 [1]
+    g2_l1 = _note_line(captured_prompts[1], 1)
+    assert "cl-002#tbl:1" in g2_l1 and "AUTUMN SEMESTER（秋季学期）" in g2_l1
+    assert "资料 [2]" not in captured_prompts[1].split("【补充说明", 1)[1]
+
+    # 5) Codex P1 复现：首轮只有秋季提名截止行，补检索新增春季提名截止行 → generate_2 两条行均有精确学期说明
+    def fake_llm_keep_first(prompt, **kw):
+        captured_prompts.append(prompt)
+        if len(captured_prompts) == 1:
+            return {
+                "found": True,
+                "answer": "仅看到一条信息 [1]。",
+                "sufficiency": "partial",
+                "missing": ["春季提名截止日期"],
+                "missing_queries": ["spring nomination deadline"],
+            }
+        return {"found": True, "answer": "已核对全部提名截止日期 [1][2]。", "sufficiency": "full", "missing": []}
+
+    monkeypatch.setattr(ans_mod, "chat_json", fake_llm_keep_first)
+    current_hits[:] = [h_aut_nom]
+    more_hits[:] = [h_spr_nom]
+    captured_prompts.clear()
+    r_add_tbl = client.post(
+        "/chat",
+        json={"message": "交换生的提名截止日期是哪天？", "as_of": "2026-12-11", "enable_clarify": True},
+    ).json()
+    assert r_add_tbl["status"] == "completed" and len(captured_prompts) == 2
+    assert "cl-002#tbl:1" in _note_line(captured_prompts[0], 1) and "AUTUMN SEMESTER（秋季学期）" in _note_line(captured_prompts[0], 1)
+    # generate_2：merged = [h_aut_nom, h_spr_nom]，原有秋季行与补检索新增春季行均有对应学期说明
+    g2_aut = _note_line(captured_prompts[1], 1)
+    g2_spr = _note_line(captured_prompts[1], 2)
+    assert "cl-002#tbl:1" in g2_aut and "AUTUMN SEMESTER（秋季学期）" in g2_aut
+    assert "cl-002#tbl:8" in g2_spr and "SPRING SEMESTER（春季学期）" in g2_spr
+
+    # 6) 首轮完全没有表格行、补检索首次出现表格行（含春秋 + 未知学期行）→ generate_1 无表格说明，generate_2 完整补齐
+    current_hits[:] = [h_extra]
+    more_hits[:] = [h_spr_nom, h_aut_nom, h_unk]
+    captured_prompts.clear()
+    r_first_tbl = client.post(
+        "/chat",
+        json={"message": "交换生的提名截止日期是哪天？", "as_of": "2026-12-11", "enable_clarify": True},
+    ).json()
+    assert r_first_tbl["status"] == "completed" and len(captured_prompts) == 2
+    assert "表格分组行与资料对应关系" not in captured_prompts[0]
+    # generate_2：merged = [h_extra, h_spr_nom, h_aut_nom, h_unk] → 编号 [2]/[3]/[4] 精确对应春季/秋季/未知
+    assert "资料 [1]" not in captured_prompts[1].split("【补充说明", 1)[1]
+    l2 = _note_line(captured_prompts[1], 2)
+    l3 = _note_line(captured_prompts[1], 3)
+    l4 = _note_line(captured_prompts[1], 4)
+    assert "cl-002#tbl:8" in l2 and "SPRING SEMESTER（春季学期）" in l2
+    assert "cl-002#tbl:1" in l3 and "AUTUMN SEMESTER（秋季学期）" in l3
+    assert "cl-unk#tbl:1" in l4 and "学期未确认（未知）" in l4
+    assert "AUTUMN" not in l4 and "SPRING" not in l4
+    assert format_row_semester_note([], {}) == ""
+
+
+def test_temp_db_dev003_no_old_year_table_fallback_and_keeps_explicit_historical_year(test_db, monkeypatch):  # noqa: F811
+    """E2 回归（dev-003 旧学年表格回退误追问）：
+    1) as_of=2026-12-11（2026-27 学年），未指定学年，Hit #1 已命中 2026-27 非表格标准答案，
+       Hit #4 混入旧学年 cl-152（2025-26 秋季多学院开学表）→ 不得回退到旧学年表格，不得误追问学院；
+    2) 无数据库连接（conn=None）时，凭旧学年 version="2025-26" 同样不得误追问；
+    3) 明确指定历史学年 2025-26 或 as_of 落在 2025-26 学年时，仍正常基于 cl-152 触发 T 追问；
+    4) 无学年标注但 validity="archived" 的表格同样不得在未指定学年时误触发追问。
+    """
+    _seed_fact_sheet_db(test_db)
+    h_cal_26 = _make_hit("cl-cal26", "cl-cal26#h1", 0, "[Calendar 2026-27] G1 autumn classes start on September 7, 2026.", version="2026-27")
+    h_fill_2 = _make_hit("cl-fill2", "cl-fill2#h1", 0, "[Campus Guide] General campus orientation details.", version="2026-27")
+    h_fill_3 = _make_hit("cl-fill3", "cl-fill3#h1", 0, "[Campus Guide] Welcome week schedule.", version="2026-27")
+    h_aut_25 = _make_hit("cl-152", "cl-152#tbl", 4, FS_25_CHUNKS[1][1], version="2025-26")
+
+    aut_slot = {"semester": {"value": "autumn", "source": "question", "turn": 1}}
+    hits_with_old_tbl = [h_cal_26, h_fill_2, h_fill_3, h_aut_25]
+
+    # 1) dev-003（连真实临时库）：当前学年无表格，Hit #4 为 2025-26 旧学年表格 → 绝不回退，不追问
+    d_db = evaluate_gate(
+        test_db, hits_with_old_tbl,
+        standalone="G1 秋季学期哪天开始上课？",
+        lang="zh", slots_used=aut_slot, as_of=AS_OF, include_private=False,
+    )
+    assert d_db.clarify_payload is None and d_db.triggered_rule is None
+
+    # 2) 无数据库连接：仅凭 Hit.version="2025-26" 与 target_ay="2026-27" 不匹配 → 同样绝不回退
+    h_aut_25_inline = _make_hit(
+        "cl-152", "cl-152#tbl", 4,
+        FS_25_CHUNKS[0][1] + "\n" + FS_25_CHUNKS[1][1],
+        version="2025-26",
+    )
+    d_nodb = evaluate_gate(
+        None, [h_cal_26, h_fill_2, h_fill_3, h_aut_25_inline],
+        standalone="G1 秋季学期哪天开始上课？",
+        lang="zh", slots_used=aut_slot, as_of=AS_OF, include_private=False,
+    )
+    assert d_nodb.clarify_payload is None and d_nodb.triggered_rule is None
+
+    # 3a) 明确询问历史学年 2025-26 → 保留历史学年追问能力（触发 T 规则追问学院）
+    d_hist_explicit = evaluate_gate(
+        test_db, hits_with_old_tbl,
+        standalone="2025-26 学年秋季学期交换生什么时候开学？",
+        lang="zh",
+        slots_used={
+            "academic_year": {"value": "2025-26", "source": "question", "turn": 1},
+            "semester": {"value": "autumn", "source": "question", "turn": 1},
+        },
+        as_of=AS_OF, include_private=False,
+    )
+    assert d_hist_explicit.triggered_rule == "T" and d_hist_explicit.clarify_payload is not None
+    assert d_hist_explicit.clarify_payload["slot"] == "school"
+
+    # 3b) 基准日 as_of 落在 2025-26 学年 → 2025-26 即为当前适用学年，正常触发 T 追问
+    d_hist_asof = evaluate_gate(
+        test_db, hits_with_old_tbl,
+        standalone="交换生秋季学期什么时候开学？",
+        lang="zh", slots_used=aut_slot, as_of=date(2025, 11, 1), include_private=False,
+    )
+    assert d_hist_asof.triggered_rule == "T" and d_hist_asof.clarify_payload is not None
+    assert d_hist_asof.clarify_payload["slot"] == "school"
+
+    # 4) 无学年标注但 validity="archived" 的表格 → 未指定学年时不误触发追问
+    h_arch = _make_hit("cl-arch", "cl-arch#tbl", 4, FS_25_CHUNKS[0][1] + "\n" + FS_25_CHUNKS[1][1], version=None)
+    h_arch.validity = "archived"
+    d_arch = evaluate_gate(
+        None, [h_cal_26, h_arch],
+        standalone="G1 秋季学期哪天开始上课？",
+        lang="zh", slots_used=aut_slot, as_of=AS_OF, include_private=False,
+    )
+    assert d_arch.clarify_payload is None and d_arch.triggered_rule is None
+
+    # 5) 端到端 /chat 验证：dev-003 启用主动追问直接作答，不误暂停
+    idx = build_index(test_db, include_private=False)
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(settings, "version_rules", False)
+    monkeypatch.setattr(main, "connect", fake_connect)
+    monkeypatch.setattr(main, "get_index", lambda: idx)
+    monkeypatch.setattr(main, "has_embeddings", lambda conn: True)
+    monkeypatch.setattr(main, "_index_epoch", 0)
+    monkeypatch.setattr(run_mod, "retrieve", lambda *a, **kw: Result(list(hits_with_old_tbl), "bm25", Rewrite("G1 秋季学期哪天开始上课？", ["G1 秋季学期哪天开始上课？"], "none")))
+    monkeypatch.setattr(run_mod, "retrieve_more", lambda *a, **kw: [])
+    monkeypatch.setattr(ans_mod, "chat_json", lambda prompt, **kw: {"found": True, "answer": "G1 秋季学期于 2026 年 9 月 7 日开始上课 [1]。", "sufficiency": "full", "missing": []})
+    svc = ChatService()
+    monkeypatch.setattr(main, "chat_service", svc)
+    client = TestClient(main.app)
+
+    resp = client.post(
+        "/chat",
+        json={"message": "G1 秋季学期哪天开始上课？", "as_of": "2026-12-11", "enable_clarify": True},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "completed"
+    assert body["triggered_rule"] is None
+    assert body["calls"]["clarify"] == 0 and body["calls"]["generate"] == 1
+    assert "2026 年 9 月 7 日" in body["answer"]

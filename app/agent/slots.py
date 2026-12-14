@@ -49,12 +49,12 @@ _AY_SPAN_RE = re.compile(r"(?:\b20\d{2}\s*[-/]\s*(?:20)?\d{2}\b)(?:\s*(?:学年|
 # 用户纠正语句：将"否定旧值"片段剥离，只从肯定新值部分提取槽位并标记 source="correction"
 _CORRECTION_SPLIT_RES = (
     re.compile(r"不是[^，,。;；!?！？]*(?:[，,、]\s*(?:而是|我是|是|改成|换成|改为)?|而是|我是|改成|换成)(.+)$", re.I),
-    re.compile(r"^(?:其实|抱歉|不好意思|说错了|搞错了|打错了)?[，,\s]*(?:我是|我说的是|改成|换成|改为)\s*(.+)$", re.I),
+    re.compile(r"^(?:其实|抱歉|不好意思|说错了|搞错了|打错了|不对)?[，,\s]*(?:我是|我说的是|改成|换成|改为)\s*(.+)$", re.I),
     re.compile(r"\bnot\s+[^,.;!?]+(?:,\s*(?:but|actually|it'?s|i'?m|i\s+am|for)?|\s+but)\s*(.+)$", re.I),
-    re.compile(r"^(?:actually|sorry)[,\s]+(?:i'?m|i\s+am|it'?s|for)\s+(.+)$", re.I),
+    re.compile(r"^(?:actually|sorry|no|nope)[,\s]+(?:i'?m|i\s+am|it'?s|for)\s+(.+)$", re.I),
     re.compile(r"\bchange\s+to\s+(.+)$", re.I),
     re.compile(r"\bpas\s+[^,.;!?]+(?:,\s*(?:mais|en\s+fait|c'est|je\s+suis)?|\s+mais)\s*(.+)$", re.I),
-    re.compile(r"^(?:en\s+fait|pardon)[,\s]+(?:je\s+suis|c'est|pour)\s+(.+)$", re.I),
+    re.compile(r"^(?:en\s+fait|pardon|non)[,\s]+(?:je\s+suis|c'est|pour)\s+(.+)$", re.I),
 )
 
 _QUESTION_WORD_RE = re.compile(
@@ -74,13 +74,13 @@ _FOLLOWUP_MARKER_RE = re.compile(
 
 _SLOT_FILLER_RE = re.compile(
     r"(?:如果换成|那如果|那么|换成|改成|改查|改问|改为|如果是|"
-    r"不是|而是|其实是|其实|我说的是|说错了|不好意思|抱歉|我是|我选|就是|是|"
+    r"不是|不对|而是|其实是|其实|我说的是|说错了|搞错了|打错了|不好意思|抱歉|我是|我选|就是|是|"
     r"的话|怎么样|怎么算|那|呢|啊|吧|呀|吗|的|在|"
     r"学年|校区|学院|学期|年级|"
     r"\b(?:what\s+about|how\s+about|and\s+for|and\s+in|and\s+at|and\s+on|change\s+to|switch\s+to|"
     r"academic\s+year|year|campus|school|semester|"
-    r"actually|sorry|not|but|it'?s|i'?m|i\s+am|and|for|in|at|on|of|the|"
-    r"et\s+pour|et\s+[àa]|et\s+en|et\s+le|et\s+la|et\s+l'|en\s+fait|pardon|"
+    r"actually|sorry|nope|no|not|but|it'?s|i'?m|i\s+am|and|for|in|at|on|of|the|"
+    r"et\s+pour|et\s+[àa]|et\s+en|et\s+le|et\s+la|et\s+l'|en\s+fait|pardon|non|"
     r"ann[ée]e\s+universitaire|ann[ée]e|[ée]cole|semestre|"
     r"pas|mais|c'est|je\s+suis|et|pour|[àa]|en|au|aux|de|du|la|le|l')\b|"
     r"[\s?？!！,，.。:：;；、()（）\-/]+)",

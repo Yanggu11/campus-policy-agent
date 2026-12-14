@@ -128,7 +128,7 @@ def prepare_question(conn: psycopg.Connection, index: BM25Index, get_embedder: C
 def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
                     prepared: Prepared, opts: AskOptions, *,
                     question: str | None = None, hits: list[Hit] | None = None,
-                    extra_note: str = "",
+                    extra_note: str | Callable[[list[Hit]], str] = "",
                     prior_llm_calls: int | None = None, clock: Callable[[], float] | None = None,
                     on_event: Callable[[dict], None] | None = None) -> AskResult:
     """第二阶段：基于 prepare_question 的检索结果调用指定编排引擎生成并核查回答。"""

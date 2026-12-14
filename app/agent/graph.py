@@ -113,10 +113,14 @@ def _run_stage(state: _G1State, name: str, fn: Callable[[], Any]) -> tuple[Any, 
     return out, timing, usage, round(elapsed * 1000)
 
 
+def _resolve_extra_note(extra_note: str | Callable[[list[Hit]], str], hits: list[Hit]) -> str:
+    return extra_note(hits) if callable(extra_note) else (extra_note or "")
+
+
 def _g1_generate_1(state: _G1State, config: RunnableConfig) -> dict:
     cfg = config["configurable"]
     v1: bool = cfg["v1"]
-    extra_note: str = cfg.get("extra_note") or ""
+    extra_note = _resolve_extra_note(cfg.get("extra_note") or "", state["hits"])
     _emit(config, {"stage": "generate", "status": "start", "round": 1})
     gen_kw = {"extra_note": extra_note} if extra_note else {}
     a, timing, usage, ms = _run_stage(
@@ -175,7 +179,7 @@ def _g1_generate_2(state: _G1State, config: RunnableConfig) -> dict:
     a: Answer = state["answer"]  # type: ignore[assignment]
     ctx = state["ctx"]
     merged = list(state.get("keep") or []) + list(state.get("new_hits") or [])
-    extra_note: str = cfg.get("extra_note") or ""
+    extra_note = _resolve_extra_note(cfg.get("extra_note") or "", merged)
     gen_kw = {"extra_note": extra_note} if extra_note else {}
     _emit(config, {"stage": "generate", "status": "start", "round": 2})
     b, timing, usage, ms = _run_stage(
@@ -222,7 +226,7 @@ def _g1_rewrite(state: _G1State, config: RunnableConfig) -> dict:
     cfg = config["configurable"]
     a: Answer = state["answer"]  # type: ignore[assignment]
     issues = state.get("issues") or []
-    extra_note: str = cfg.get("extra_note") or ""
+    extra_note = _resolve_extra_note(cfg.get("extra_note") or "", state["ctx"])
     gen_kw = {"extra_note": extra_note} if extra_note else {}
     _emit(config, {"stage": "rewrite", "status": "start"})
     c, timing, usage, ms = _run_stage(
@@ -309,7 +313,7 @@ def answer_graph(
     v23: bool = True,
     retry: str = "all",
     short_retry: bool = False,
-    extra_note: str = "",
+    extra_note: str | Callable[[list[Hit]], str] = "",
     on_event: Callable[[dict], None] | None = None,
 ) -> Answer:
     """S2 基线图 G1 入口：签名和返回值与 app/answer.py 的 answer_verified 一致。"""

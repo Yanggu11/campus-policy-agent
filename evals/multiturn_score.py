@@ -28,6 +28,11 @@ COMPLETION_TAGS = {"简单省略", "复杂指代", "用户纠正", "跨学年"} 
 POLLUTION_TAGS = {"跨话题污染", "等待追问时换题"}                    # 换了话题，旧条件不能带过来
 K = 6
 
+# 严格等价同义词（仅收录与标注词语义完全等价、不放宽标准的表达，避免明显漏判；不修改冻结的数据集文件）
+STRICT_COMPLETION_EQUIVALENTS: dict[str, tuple[str, ...]] = {
+    "非欧盟": ("不是欧盟", "不属于欧盟"),
+}
+
 
 def rec(status: str, reason: str = "", **extra) -> dict:
     return {"status": status, "reason": reason, **extra}
@@ -59,8 +64,17 @@ def carried_values(turn: dict, standalone: str, slots_used: dict) -> list[dict]:
     return out
 
 
+def expand_must_group(group: Iterable[str]) -> list[str]:
+    out = list(group)
+    for term in group:
+        for eq in STRICT_COMPLETION_EQUIVALENTS.get(term, ()):
+            if eq not in out:
+                out.append(eq)
+    return out
+
+
 def missing_must_groups(turn: dict, text: str) -> list[list[str]]:
-    return [g for g in turn["standalone_must"] if not has_text(text, g)]
+    return [g for g in turn["standalone_must"] if not has_text(text, expand_must_group(g))]
 
 
 def is_completion_turn(turn: dict) -> bool:
@@ -203,12 +217,16 @@ def _check_cancel(res: dict, prev_paused: bool) -> dict:
 
 # ---------- 一段对话 ----------
 
-def diverge_reason(turn: dict, res: dict) -> str | None:
-    """这一轮之后，会话状态是否已经偏离标注假定的路径（后面的轮次因此受影响）。质量上的错（补全错、检索差）不算偏离。"""
+def diverge_reason(turn: dict, res: dict, *, prev_paused: bool = True) -> str | None:
+    """这一轮本身是否引发了新的会话状态偏离（首次/直接错误）。
+    前序未追问导致的被动跳过（skip_kind='no_pending'）和未发生追问导致的取消不可评（not prev_paused）
+    不重复记为本轮直接错误，由 evaluate_dialogue 单独归类。"""
     st = res["status"]
     if st == "error":
         return "系统异常"
     if st == "skipped":
+        if res.get("skip_kind") == "no_pending":
+            return None
         return "用户动作无法执行：" + res["skip_reason"]
     if res.get("session_reset") and turn["t"] > 1:
         return "会话丢失"
@@ -220,50 +238,66 @@ def diverge_reason(turn: dict, res: dict) -> str | None:
         return "不该追问却追问"
     if turn.get("pending") == "resume" and res.get("cancelled_pending"):
         return "恢复被当成换题"
-    if turn.get("pending") == "cancel" and not res.get("cancelled_pending"):
+    if turn.get("pending") == "cancel" and prev_paused and not res.get("cancelled_pending"):
         return "换题被当成恢复"
     return None
 
 
-def invariants(turn: dict, res: dict) -> list[str]:
-    """设计稿 5.3 的调用次数约定：追问判断 0 次；暂停时不生成；恢复时不改写、不检索。"""
+def invariants_split(turn: dict, res: dict) -> tuple[list[str], list[str]]:
+    """拆分为（追问判断与通用调用约定违例, 恢复调用约定违例），便于在恢复样本为 0 时分别判定。"""
     if res["status"] not in ("completed", "clarify"):
-        return []
-    bad = []
+        return [], []
+    general: list[str] = []
+    resume_bad: list[str] = []
     rep, obs = res.get("calls") or {}, res.get("calls_observed") or {}
     if rep.get("clarify"):
-        bad.append(f"追问判断调用了模型 {rep['clarify']} 次（应为 0）")
+        general.append(f"追问判断调用了模型 {rep['clarify']} 次（应为 0）")
     if res["status"] == "clarify" and (rep.get("generate") or obs.get("answer")):
-        bad.append("暂停追问的这一轮调用了生成")
+        general.append("暂停追问的这一轮调用了生成")
     if res.get("resumed"):
         if rep.get("rewrite") or obs.get("rewrite"):
-            bad.append("恢复时又调用了改写")
+            resume_bad.append("恢复时又调用了改写")
         if res.get("retrieved"):
-            bad.append("恢复时重新检索了")
+            resume_bad.append("恢复时重新检索了")
     for key, name in (("rewrite", "rewrite"), ("generate", "answer")):
         if key in rep and rep[key] != obs.get(name, 0):
-            bad.append(f"{key} 次数不一致：接口报告 {rep[key]}，实际观察到 {obs.get(name, 0)}")
-    return bad
+            general.append(f"{key} 次数不一致：接口报告 {rep[key]}，实际观察到 {obs.get(name, 0)}")
+    return general, resume_bad
+
+
+def invariants(turn: dict, res: dict) -> list[str]:
+    """设计稿 5.3 的调用次数约定：追问判断 0 次；暂停时不生成；恢复时不改写、不检索。"""
+    general, resume_bad = invariants_split(turn, res)
+    return general + resume_bad
 
 
 def evaluate_dialogue(dlg: dict, results: list[dict], gold: dict[str, str] | None = None) -> list[dict]:
-    """逐轮判定，并标出本轮直接错误（direct）和前序偏离造成的受影响（affected_by）。"""
+    """逐轮判定，明确区分本轮首次/直接错误、前序失败导致的跳过、未追问导致的取消不可评与受影响轮次。"""
     gold = gold or {}
     rows: list[dict] = []
-    diverged: list[dict] = []                   # [{turn, reason}]
+    diverged: list[dict] = []                   # [{turn, reason}] 仅记真正的首次/直接错误
     prev_paused = False
     for turn, res in zip(dlg["turns"], results):
         tid = turn_id(dlg["id"], turn["t"])
         checks = check_turn(turn, res, prev_paused=prev_paused)
         affected_by = [d["turn"] for d in diverged]
-        direct = diverge_reason(turn, res)
+        direct = diverge_reason(turn, res, prev_paused=prev_paused)
+        cascade_skip = (res["skip_reason"] if res["status"] == "skipped" and res.get("skip_kind") == "no_pending" else None)
+        cancel_uneval = (checks["cancel"]["reason"]
+                         if turn.get("pending") == "cancel" and not prev_paused
+                         and checks.get("cancel", {}).get("status") == UNEVAL else None)
+        gen_inv, res_inv = invariants_split(turn, res)
         rows.append({
             "id": tid, "dialogue": dlg["id"], "t": turn["t"], "private": bool(dlg.get("private")),
             "scope": turn["scope"], "tags": turn["tags"], "action": turn["action"], "expect": turn["expect"],
             "pending_expected": turn.get("pending"), "user": turn["user"], "as_of": dlg["as_of"],
             "gold_standalone": gold.get(tid),
-            "sys": res, "checks": checks, "invariants": invariants(turn, res),
-            "state": {"direct_error": direct, "affected_by": affected_by,
+            "sys": res, "checks": checks,
+            "invariants": gen_inv + res_inv,
+            "invariants_general": gen_inv,
+            "invariants_resume": res_inv,
+            "state": {"direct_error": direct, "cascade_skip": cascade_skip,
+                      "cancel_unevaluable": cancel_uneval, "affected_by": affected_by,
                       "not_run": not_run_reason(res)},
         })
         if direct:
@@ -374,6 +408,14 @@ def arms_summary(rows: list[dict], subset: Callable[[dict], bool]) -> dict:
         hit = sum(bool(r["arms"][arm]["hit@6"]) for r in got)
         out["arms"][arm] = {"n": len(got), "num": hit, "hit@6": hit / len(got),
                             "recall@6_mean": statistics.mean(r["arms"][arm]["recall@6"] for r in got)}
+    # 同一批可比轮次上，实际带历史会话检索（带历史改写与槽位加词）的成绩，与单轮改写口径的 A/B 组明确区分
+    act = [r for r in comparable if r.get("checks", {}).get("hit6", {}).get("status") in (OK, FAIL)]
+    if act:
+        a_hit = sum(r["checks"]["hit6"]["status"] == OK for r in act)
+        out["actual_session"] = {"n": len(act), "num": a_hit, "hit@6": a_hit / len(act),
+                                 "recall@6_mean": statistics.mean(r["checks"]["hit6"]["recall6"] for r in act)}
+    else:
+        out["actual_session"] = {"n": 0, "num": None, "hit@6": None, "recall@6_mean": None}
     # B/C 配对子集：只在同时具有有效系统补全（B）和有效人工标准问句（C）的同一批轮次上比较，避免不同分母直接相减
     paired = [r for r in comparable
               if r["arms"].get("B", {}).get("status") == "ok" and r["arms"].get("C", {}).get("status") == "ok"]
@@ -419,11 +461,23 @@ def split_scopes(rows: list[dict]) -> dict:
 
 
 def state_summary(rows: list[dict]) -> dict:
-    """本轮直接错误、受影响轮次、不可评轮次一览。"""
+    """本轮首次/直接错误、前序失败导致的跳过、未追问导致的取消不可评、受影响轮次及调用约定违例一览。"""
     direct = [{"turn": r["id"], "reason": r["state"]["direct_error"]} for r in rows if r["state"]["direct_error"]]
+    cascade_skips = [{"turn": r["id"], "reason": r["state"]["cascade_skip"], "by": r["state"]["affected_by"]}
+                     for r in rows if r["state"].get("cascade_skip")]
+    cancel_un = [{"turn": r["id"], "reason": r["state"]["cancel_unevaluable"], "by": r["state"]["affected_by"]}
+                 for r in rows if r["state"].get("cancel_unevaluable")]
     affected = [{"turn": r["id"], "by": r["state"]["affected_by"]} for r in rows if r["state"]["affected_by"]]
     not_run = [{"turn": r["id"], "reason": r["state"]["not_run"]} for r in rows if r["state"]["not_run"]]
     inv = [{"turn": r["id"], "violations": r["invariants"]} for r in rows if r["invariants"]]
+    inv_gen = [{"turn": r["id"], "violations": r.get("invariants_general", r["invariants"])}
+               for r in rows if r.get("invariants_general", r["invariants"])]
+    inv_res = [{"turn": r["id"], "violations": r.get("invariants_resume", [])}
+               for r in rows if r.get("invariants_resume")]
     ran = sum(r["sys"]["status"] in ("completed", "clarify") for r in rows)
-    return {"ran_turns": ran, "direct_errors": direct, "affected_turns": affected, "not_run_turns": not_run,
-            "invariant_violations": inv}
+    resumed = sum(bool(r["sys"].get("resumed")) for r in rows)
+    return {"ran_turns": ran, "resumed_turns": resumed,
+            "direct_errors": direct, "cascade_skips": cascade_skips, "cancel_unevaluable": cancel_un,
+            "affected_turns": affected, "not_run_turns": not_run,
+            "invariant_violations": inv, "general_invariant_violations": inv_gen,
+            "resume_invariant_violations": inv_res}

@@ -864,3 +864,74 @@ def test_estimate_breakdown_matches_actual_attach_arms_scope_and_cache_modes():
     est = rm.estimate_costs(priv, "full", arms=True, judge=True, probe=True)
     assert est["calls_units_no_cache"]["rewrite"] > est["calls_units"]["rewrite"]
     assert est["formal_no_cache"]["total"] >= est["formal"]["total"]
+
+
+# ---------- 22. E3 复核回归：失败归因去重、恢复零样本未判定、严格同义词与三组检索展示 ----------
+
+def test_failure_attribution_separates_direct_cascade_skip_and_cancel_unevaluable():
+    # 1) 应追问未追问 → 后续 choose 归入 cascade_skips，不再重复记入 direct_errors
+    r1, s1, _ = run([d_pause_choose()], gate_never, arms=False)
+    st1 = s1["state"]
+    assert [e["turn"] for e in st1["direct_errors"]] == ["mt-08#1"]
+    assert [e["turn"] for e in st1["cascade_skips"]] == ["mt-08#2"]
+    assert st1["cancel_unevaluable"] == []
+    assert row(r1, "mt-08#2")["state"]["direct_error"] is None
+    assert row(r1, "mt-08#2")["state"]["cascade_skip"] is not None
+
+    # 2) 应追问未追问 → 后续 cancel 归入 cancel_unevaluable，不误报“换题被当成恢复”
+    r2, s2, _ = run([d_pause_cancel()], gate_never, arms=False)
+    st2 = s2["state"]
+    assert [e["turn"] for e in st2["direct_errors"]] == ["mt-12#1"]
+    assert st2["cascade_skips"] == []
+    assert [e["turn"] for e in st2["cancel_unevaluable"]] == ["mt-12#2"]
+    assert row(r2, "mt-12#2")["state"]["direct_error"] is None
+
+    # 3) 选项缺失（option_missing）仍是本轮直接错误
+    r3, s3, _ = run([d_pause_choose()], gate_missing_iteem, arms=False)
+    assert [e["turn"] for e in s3["state"]["direct_errors"]] == ["mt-08#2"]
+    assert s3["state"]["cascade_skips"] == []
+
+
+def test_resume_invariant_acceptance_is_undecided_when_resumed_turns_zero():
+    m = score.split_scopes([])
+    # ran_turns > 0 但 resumed_turns == 0：通用调用约定可判定通过，恢复调用约定必须未判定（None）
+    acc0 = rm.acceptance(
+        m,
+        {"ran_turns": 10, "resumed_turns": 0, "invariant_violations": [],
+         "general_invariant_violations": [], "resume_invariant_violations": []},
+        sim=False, conclusion_allowed=True,
+    )
+    gen_item = next(a for a in acc0 if "追问判断 0 次" in a["name"])
+    res_item = next(a for a in acc0 if "恢复 0 次改写" in a["name"])
+    assert gen_item["value"] == 0 and gen_item["pass"] is True
+    assert res_item["value"] is None and res_item["pass"] is None and "无实际恢复样本" in res_item["note"]
+
+    # resumed_turns > 0 时恢复调用约定正常判定
+    acc1 = rm.acceptance(
+        m,
+        {"ran_turns": 10, "resumed_turns": 2, "invariant_violations": [],
+         "general_invariant_violations": [], "resume_invariant_violations": []},
+        sim=False, conclusion_allowed=True,
+    )
+    res_item1 = next(a for a in acc1 if "恢复 0 次改写" in a["name"])
+    assert res_item1["value"] == 0 and res_item1["pass"] is True
+
+
+def test_strict_completion_equivalents_match_non_eu_without_loosening_positive():
+    turn = T(2, "我不是欧盟的", tags=["复杂指代"],
+             must=[["非欧盟", "non-eu", "hors ue", "outside the european union"], ["医保", "health insurance", "assurance"]])
+    assert score.missing_must_groups(turn, "我不是欧盟的，刚到法国医保要怎么办？") == []
+    assert score.missing_must_groups(turn, "我不属于欧盟，刚到法国医保怎么办？") == []
+    # 肯定句“我是欧盟的”绝不能通过
+    assert len(score.missing_must_groups(turn, "我是欧盟的，刚到法国医保要怎么办？")) == 1
+
+
+def test_report_clearly_separates_arm_a_arm_b_and_actual_session_retrieval():
+    r, s, _ = run([d_campus()], gate_spring, arms=True)
+    ctx = s["metrics"]["core"]["arms_context"]
+    assert ctx["actual_session"]["n"] == 1 and ctx["actual_session"]["hit@6"] == 1.0
+    rep = rm.format_report(s)
+    assert "A 原句(单轮改写)" in rep
+    assert "B 补全句(单轮改写)" in rep
+    assert "实际带历史会话" in rep
+    assert "首次/直接错误" in rep and "前序失败跳过" in rep and "未追问取消不可评" in rep

@@ -621,7 +621,11 @@ def acceptance(metrics: dict, state: dict, sim: bool = False, *, conclusion_allo
     ab_diff = None if None in (ctx["A"]["hit@6"], ctx["B"]["hit@6"]) else ctx["B"]["hit@6"] - ctx["A"]["hit@6"]
     bc_diff = bc["diff_num"] if bc.get("n") else None
     bc_note = f"配对 {bc['n']}/{ctx_block['n_turns']} 轮" if bc.get("n") else "缺少人工标准完整问句标注（N/A）"
-    inv_val = len(state["invariant_violations"]) if ran_turns > 0 else None
+    resumed_turns = state.get("resumed_turns", 0)
+    gen_inv = state.get("general_invariant_violations", state.get("invariant_violations", []))
+    res_inv = state.get("resume_invariant_violations", [])
+    gen_inv_val = len(gen_inv) if ran_turns > 0 else None
+    res_inv_val = len(res_inv) if resumed_turns > 0 else None
 
     return [
         _eval("追问轮补全正确率 ≥ 90%", comp["rate"], lambda v: v >= 0.9, uneval_fail=comp_uf),
@@ -630,7 +634,9 @@ def acceptance(metrics: dict, state: dict, sim: bool = False, *, conclusion_allo
         _eval("不该追问却追问 ≤ 1 次", fp_val, lambda v: v <= 1, uneval_fail=fp_uf),
         _eval("追问轮 Hit@6：B 组明显高于 A 组（差值 > 0）", ab_diff, lambda v: v > 0),
         _eval("追问轮 Hit@6：B 组 ≥ C 组 − 1 轮", bc_diff, lambda v: v >= -1, extra_note=bc_note),
-        _eval("追问判断和恢复 0 次模型调用、恢复不重新检索", inv_val, lambda v: v == 0),
+        _eval("追问判断 0 次模型调用、暂停不生成且调用计数一致", gen_inv_val, lambda v: v == 0),
+        _eval("恢复 0 次改写且不重新检索", res_inv_val, lambda v: v == 0,
+              extra_note=f"恢复样本 {resumed_turns} 轮" if resumed_turns > 0 else "无实际恢复样本（resumed_turns=0），未判定"),
     ]
 
 
@@ -814,25 +820,34 @@ def format_report(s: dict) -> str:
         L.append(f"  跨话题污染率      {_fmt(pr)}" + ("" if pr["pollution_rate"] is None else f"；污染率 {pr['pollution_rate']:.3f}"))
         L.append(f"  追问恢复成功率    {_fmt(m['recovery'])}")
         L.append(f"  换题取消正确      {_fmt(m['cancel'])}")
-        L.append(f"  逐轮 Hit@6（实际）{_fmt(m['hit6'])}")
+        L.append(f"  逐轮 Hit@6（实际带历史会话）{_fmt(m['hit6'])}")
+        arm_labels = {"A": "A 原句(单轮改写)", "B": "B 补全句(单轮改写)", "C": "C 人工标准问句"}
         for name, key in (("追问轮", "arms_context"), ("全部提问轮", "arms_all_ask")):
             a = m[key]
             bc = a.get("bc_paired") or {"n": 0}
             bc_txt = (f"；B/C 同分母配对 {bc['n']} 轮（B {bc['b_num']}/{bc['n']} vs C {bc['c_num']}/{bc['n']}）"
                       if bc.get("n") else "")
-            L.append(f"  检索对照·{name}：{a['n_comparable']}/{a['n_turns']} 轮可比" + "；" + "；".join(
-                f"{k} " + ("N/A" if v["hit@6"] is None else f"{v['num']}/{v['n']}={v['hit@6']:.3f}") for k, v in a["arms"].items()) + bc_txt)
+            act = a.get("actual_session") or {}
+            act_txt = ("N/A" if act.get("hit@6") is None else f"{act['num']}/{act['n']}={act['hit@6']:.3f}")
+            L.append(f"  检索对照·{name}：{a['n_comparable']}/{a['n_turns']} 轮可比；" + "；".join(
+                f"{arm_labels[k]} " + ("N/A" if v["hit@6"] is None else f"{v['num']}/{v['n']}={v['hit@6']:.3f}")
+                for k, v in a["arms"].items()) + f"；实际带历史会话 {act_txt}" + bc_txt)
             if a["missing_gold"] and key == "arms_context":
                 L.append(f"    C 组缺人工标准问句标注 {len(a['missing_gold'])} 轮：{', '.join(a['missing_gold'][:6])}…")
     if s["metrics"]["out_v1_observed"]:
         L.append(f"\n[out_v1] {len(s['metrics']['out_v1_observed'])} 轮只观察、不计分")
     st = s["state"]
-    L.append(f"\n本轮直接错误 {len(st['direct_errors'])}，受前序影响 {len(st['affected_turns'])}，不可评/未执行 "
-             f"{len(st['not_run_turns'])}，调用约定违例 {len(st['invariant_violations'])}")
+    c_skips = st.get("cascade_skips") or []
+    c_un = st.get("cancel_unevaluable") or []
+    L.append(f"\n首次/直接错误 {len(st['direct_errors'])}，前序失败跳过 {len(c_skips)}，"
+             f"未追问取消不可评 {len(c_un)}，受前序影响 {len(st['affected_turns'])}，"
+             f"调用约定违例 {len(st['invariant_violations'])}（实际恢复样本 {st.get('resumed_turns', 0)} 轮）")
     for e in st["direct_errors"]:
-        L.append(f"  ✗ {e['turn']}：{e['reason']}")
-    for e in st["not_run_turns"]:
-        L.append(f"  – {e['turn']} 不可评：{e['reason']}")
+        L.append(f"  ✗ [直接错误] {e['turn']}：{e['reason']}")
+    for e in c_skips:
+        L.append(f"  – [前序跳过] {e['turn']}：{e['reason']}（由 {','.join(e['by'])} 引起）")
+    for e in c_un:
+        L.append(f"  – [取消不可评] {e['turn']}：{e['reason']}（由 {','.join(e['by'])} 引起）")
     for e in st["invariant_violations"]:
         L.append(f"  ! {e['turn']}：{'；'.join(e['violations'])}")
     q = s["answer_quality"]

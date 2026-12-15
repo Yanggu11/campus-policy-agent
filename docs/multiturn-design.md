@@ -544,7 +544,10 @@ uv run python -m evals.run_multiturn --mode live --llm dev --phase full --judge 
 **执行原则**
 - 每段对话创建独立会话，按顺序调用真实的 `ChatService`（显式 `enable_clarify=True`，固定数据集 `as_of`，内部引擎固定 `graph`），结束后删除会话并核查 `InMemorySaver` 残留线程数为 0。
 - `session_id` 与 `pending_id` 一律采用系统实际返回值，不写入结果文件；不写会话槽位、不篡改检索结果、不复制追问判断逻辑。
-- 结果区分本轮直接错误（`direct_error`）、前序偏离导致的受影响轮次（`affected_by`）以及不可评轮次（`unevaluable` / `not_run`）。主比率 `rate = ok / (ok + fail)` 不剔除受影响轮次；同时报告 `lower_bound = ok / (ok + fail + unevaluable)` 和 `rate_excl_affected`。无有效样本（分母为 0）时返回 `None`（报告输出 `N/A`），不当作 0 或 1。
+- 结果明确区分首次/直接错误（`direct_error`）、前序失败导致的被动跳过（`cascade_skip`）、未发生追问导致的取消不可评（`cancel_unevaluable`）以及受前序影响轮次（`affected_by`），避免重复归因。主比率 `rate = ok / (ok + fail)` 不剔除受影响轮次；同时报告 `lower_bound = ok / (ok + fail + unevaluable)` 和 `rate_excl_affected`。无有效样本（分母为 0）时返回 `None`（报告输出 `N/A`），不当作 0 或 1。
+- 补全自动判定中保留严格等价同义映射（如 `非欧盟` ↔ `不是欧盟`/`不属于欧盟`，不放宽为肯定词且不修改冻结数据集），修订口径须与原始基线分开报告。
+- 检索对照块并列区分单轮改写口径的 A 组（原句）、B 组（系统补全句）、C 组（人工标准问句）以及同一批可比轮次上的实际带历史会话检索（`actual_session`）。
+- 验收判定中将通用调用约定（追问判断 0 调用、暂停不生成、计数一致）与恢复调用约定（恢复 0 改写、不重检）拆分：实际恢复样本为 0 时，恢复验收项明确未判定（`N/A`），保留已实际验证的通用调用约定。
 
 **指标定义（`core` 正式计分，`boundary` 单独报告，`out_v1` 仅观察记录不计分）**
 

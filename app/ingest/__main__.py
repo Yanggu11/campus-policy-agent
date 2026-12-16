@@ -4,6 +4,8 @@
     uv run python -m app.ingest --docs-dir /path/to/项目一-文档收集 --preset v0.1 --include-private --db
     uv run python -m app.ingest --docs-dir ... --db --embed      # 同时生成向量（本地模型，见 app/retrieval/embed.py）
     uv run python -m app.ingest --docs-dir ... --docs cl-070,cl-071
+    uv run python -m app.ingest --db --refresh-table-embeddings --backup-embeddings out/table-emb-backup.json
+    uv run python -m app.ingest --db --restore-embeddings out/table-emb-backup.json
 
 输出写到 out/（已被 git 忽略：里面有非公开文档的原文）。
 数据库地址读 .env 里的 DATABASE_URL（本机跑时是 localhost:5433）。
@@ -23,7 +25,7 @@ from app.ingest.manifest import load_manifest
 from app.ingest.privacy import SKIP_PAGES
 from app.ingest.store import write_document
 from app.retrieval.embed import get_embedder
-from app.retrieval.vector import embed_missing
+from app.retrieval.vector import embed_missing, refresh_table_embeddings, restore_table_embeddings
 from app.versions import sync as sync_versions
 
 # v0.1 先做：ECL 学业规章 + 学生站点（ma-vie-etudiante）的中英法页面
@@ -40,8 +42,43 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("out/parsed.jsonl"))
     ap.add_argument("--db", action="store_true", help="同时写进数据库（重复写入只重写内容，版本信息之后按 versions.csv 恢复）")
     ap.add_argument("--embed", action="store_true", help="入库后给还没有向量的 chunk 生成向量（需要 --db）")
+    ap.add_argument("--refresh-table-embeddings", action="store_true",
+                    help="仅按统一表格检索表示刷新表格块向量，不重解析文档（需要 --db；可配合 --docs 和 --backup-embeddings）")
+    ap.add_argument("--backup-embeddings", type=Path, default=None,
+                    help="与 --refresh-table-embeddings 联用：刷新前把原表格向量备份到指定 JSON 文件")
+    ap.add_argument("--restore-embeddings", type=Path, default=None,
+                    help="从 --backup-embeddings 生成的 JSON 文件恢复原表格向量（需要 --db）")
     args = ap.parse_args()
+    if args.refresh_table_embeddings and args.restore_embeddings is not None:
+        ap.error("--refresh-table-embeddings 和 --restore-embeddings 不能同时使用")
+    if (args.refresh_table_embeddings or args.restore_embeddings is not None) and not args.db:
+        ap.error("--refresh-table-embeddings / --restore-embeddings 需要搭配 --db 使用")
     conn = connect() if args.db else None
+
+    if args.restore_embeddings is not None:
+        assert conn is not None
+        try:
+            n = restore_table_embeddings(conn, args.restore_embeddings)
+            print(f"已从 {args.restore_embeddings} 恢复 {n} 个表格块的向量")
+        finally:
+            conn.close()
+        return
+
+    if args.refresh_table_embeddings:
+        assert conn is not None
+        try:
+            doc_ids = sorted(set((args.docs or "").split(",")) - {""}) or None
+            n = refresh_table_embeddings(
+                conn,
+                get_embedder(settings.embedding_model),
+                backup_path=args.backup_embeddings,
+                doc_ids=doc_ids,
+            )
+            backup_note = f"（原向量已备份到 {args.backup_embeddings}）" if args.backup_embeddings else ""
+            print(f"已刷新 {n} 个表格块的向量（{settings.embedding_model}）{backup_note}")
+        finally:
+            conn.close()
+        return
 
     records = load_manifest(args.docs_dir, args.include_private)
     wanted = set(PRESETS[args.preset]) if args.preset else set((args.docs or "").split(",")) - {""}

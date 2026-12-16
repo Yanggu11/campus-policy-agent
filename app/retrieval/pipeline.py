@@ -12,12 +12,17 @@ from app.retrieval.bm25 import BM25Index
 from app.retrieval.diversify import diversify
 from app.retrieval.embed import Embedder
 from app.retrieval.hits import Hit, fetch_hits
-from app.retrieval.hybrid import rrf
+from app.retrieval.hybrid import weighted_rrf
 from app.retrieval.rewrite import Rewrite, rewrite
-from app.retrieval.vector import vector_search
+from app.retrieval.vector import vector_search, vector_search_tables
 from app.retrieval.versioning import apply_versions
 
 Mode = Literal["hybrid", "bm25", "vector"]
+
+# 表格候选补充分支参数（经多轮与普通开发集消融验证，仅在原查询表格向量足够接近全局最优时触发）
+TABLE_BRANCH_K = 12
+TABLE_REL_MARGIN = 0.02
+TABLE_BRANCH_WEIGHT = 1.2
 
 
 @dataclass
@@ -43,13 +48,40 @@ def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[
     if rw is None:
         rw = rewrite(q) if use_rewrite else Rewrite(q)
     n = max(30, k * 6)                                    # 多取候选，去重会合并掉一部分
-    lists: list[list[tuple[str, float]]] = []
+    bm25_lists: list[list[tuple[str, float]]] = []
     if mode in ("bm25", "hybrid"):
-        lists += [r for r in (index.search(x, n) for x in rw.queries) if r]   # 全是生词的说法直接跳过
+        bm25_lists = [index.search(x, n) for x in rw.queries]
+    vecs: list[list[float]] = []
+    vec_lists: list[list[tuple[str, float]]] = []
     if mode in ("vector", "hybrid"):
         vecs = get_embedder().encode(rw.queries)          # 一次批量编码所有说法
-        lists += [vector_search(conn, v, model, n, include_private) for v in vecs]
-    ranked = rrf(*lists) if len(lists) > 1 else (lists[0] if lists else [])
+        vec_lists = [vector_search(conn, v, model, n, include_private) for v in vecs]
+
+    weighted_lists: list[tuple[float, list[tuple[str, float]]]] = []
+    for i in range(len(rw.queries)):
+        bl = bm25_lists[i] if bm25_lists else []
+        vl = vec_lists[i] if vec_lists else []
+        if bl:
+            weighted_lists.append((1.0, bl))
+        if vl:
+            # 原查询（如中文）在英法语料上 BM25 零命中时补齐跨语言向量权重，避免被多条改写双通道淹没
+            w = 2.0 if (mode == "hybrid" and i == 0 and not bl) else 1.0
+            weighted_lists.append((w, vl))
+
+    # 相对余量表格分支：仅当原查询的表格向量接近全局最高相似度（差距 <= TABLE_REL_MARGIN）时加入融合
+    if mode in ("vector", "hybrid") and vecs and vec_lists and vec_lists[0]:
+        top1_sim = vec_lists[0][0][1]
+        tbl = [
+            (cid, sim)
+            for cid, sim in vector_search_tables(conn, vecs[0], model, TABLE_BRANCH_K, include_private)
+            if sim >= top1_sim - TABLE_REL_MARGIN
+        ]
+        if tbl:
+            weighted_lists.append((TABLE_BRANCH_WEIGHT, tbl))
+
+    ranked = weighted_rrf(weighted_lists) if len(weighted_lists) > 1 else (
+        weighted_lists[0][1] if weighted_lists else []
+    )
     hits = fetch_hits(conn, ranked, include_private)
     use_versions = versions and dedupe and mode != "bm25"  # 补同族版本要用向量找对应段落
     hits = diversify(hits, k + (4 if use_versions else 0)) if dedupe else hits[:k]   # 版本规则会并掉几条：多取几条备用

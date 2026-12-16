@@ -6,6 +6,7 @@ chunk 只有几千个，索引放内存就够；每次启动从数据库重建�
 import psycopg
 from rank_bm25 import BM25Okapi
 
+from app.retrieval.table_index import build_table_index_texts
 from app.retrieval.tokenize import tokenize_doc, tokenize_query
 
 K1, B = 1.5, 0.75  # rank_bm25 的默认值：k1 控制词频饱和速度，b 控制长文档惩罚力度
@@ -35,4 +36,9 @@ def build_index(conn: psycopg.Connection, include_private: bool) -> BM25Index:
         "JOIN document_version v ON v.doc_id = s.doc_id" + access_filter(include_private)
         + " ORDER BY c.chunk_id"
     ).fetchall()
-    return BM25Index([r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows])
+    table_texts = build_table_index_texts(conn, include_private=include_private)
+    return BM25Index(
+        [r[0] for r in rows],
+        [table_texts.get(r[0], r[1]) for r in rows],
+        [r[2] for r in rows],
+    )

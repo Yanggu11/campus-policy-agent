@@ -18,38 +18,51 @@ from app.retrieval.versioning import target_year
 
 SLOT_NAMES = ("school", "year_of_study", "semester", "academic_year", "campus")
 
-# 每个槽位的规范取值及匹配正则（按从长到短排列，避免短词抢占）
+# 每个槽位的规范取值及匹配正则（按从长到短排列，避免短词抢占）。
+# 英文/法文名称使用 ASCII 字母数字边界，支持中文与英文名称直接相连（如"换成Lens校区""IG2I学院"），
+# 同时仍拒绝把更长英文单词内部误判为槽位值（如 Lenses、springtime）。
 _SLOT_PATTERNS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
     "school": [
-        ("EC-Lille", re.compile(r"(?:\bEC[-\s]?Lille\b|[ÉéEe]cole\s+Centrale\s+de\s+Lille|ing[ée]nieur\s+g[ée]n[ée]raliste)", re.I)),
-        ("ENSCL", re.compile(r"(?:\bENSCL\b|Chimie\s+Lille|化学学院)", re.I)),
-        ("ITEEM", re.compile(r"\bITEEM\b", re.I)),
-        ("IG2I", re.compile(r"\bIG\s*2\s*I\b", re.I)),
-        ("Master", re.compile(r"(?:\bMasters?\b|硕士|研究生)", re.I)),
+        ("EC-Lille", re.compile(r"(?:(?<![A-Za-z0-9])EC[-\s]?Lille(?![A-Za-z0-9])|[ÉéEe]cole\s+Centrale\s+de\s+Lille|ing[ée]nieur\s+g[ée]n[ée]raliste)", re.I)),
+        ("ENSCL", re.compile(r"(?:(?<![A-Za-z0-9])ENSCL(?![A-Za-z0-9])|Chimie\s+Lille|化学学院)", re.I)),
+        ("ITEEM", re.compile(r"(?<![A-Za-z0-9])ITEEM(?![A-Za-z0-9])", re.I)),
+        ("IG2I", re.compile(r"(?<![A-Za-z0-9])IG\s*2\s*I(?![A-Za-z0-9])", re.I)),
+        ("Master", re.compile(r"(?:(?<![A-Za-z0-9])Masters?(?![A-Za-z0-9])|硕士|研究生)", re.I)),
     ],
     "campus": [
-        ("Villeneuve d'Ascq", re.compile(r"(?:Villeneuve[-\s]+d['’]Ascq|\bVilleneuve\b|Cit[ée]\s+Scientifique|主校区)", re.I)),
-        ("Lens", re.compile(r"(?:\bLens\b|朗斯)", re.I)),
+        ("Villeneuve d'Ascq", re.compile(r"(?:Villeneuve[-\s]+d['’]Ascq|(?<![A-Za-z0-9])Villeneuve(?![A-Za-z0-9])|Cit[ée]\s+Scientifique|主校区)", re.I)),
+        ("Lens", re.compile(r"(?:(?<![A-Za-z0-9])Lens(?![A-Za-z0-9])|朗斯)", re.I)),
     ],
     "semester": [
-        ("autumn", re.compile(r"(?:秋季学期|秋学期|秋季|秋天|\bautumn\b|\bfall\b|\bautomne\b)", re.I)),
-        ("spring", re.compile(r"(?:春季学期|春学期|春季|春天|\bspring\b|\bprintemps\b)", re.I)),
+        ("autumn", re.compile(r"(?:秋季学期|秋学期|秋季|秋天|(?<![A-Za-z0-9])(?:autumn|fall|automne)(?![A-Za-z0-9]))", re.I)),
+        ("spring", re.compile(r"(?:春季学期|春学期|春季|春天|(?<![A-Za-z0-9])(?:spring|printemps)(?![A-Za-z0-9]))", re.I)),
     ],
     "year_of_study": [
-        ("1", re.compile(r"(?:一年级|1年级|大一|\bYear\s*1\b|\b1st\s+year\b|\b1A\b|\b1(?:re|ère|e|ème)\s+ann[ée]e\b)", re.I)),
-        ("2", re.compile(r"(?:二年级|2年级|大二|\bYear\s*2\b|\b2nd\s+year\b|\b2A\b|\b2(?:e|ème)\s+ann[ée]e\b)", re.I)),
-        ("3", re.compile(r"(?:三年级|3年级|大三|\bYear\s*3\b|\b3rd\s+year\b|\b3A\b|\b3(?:e|ème)\s+ann[ée]e\b)", re.I)),
-        ("4", re.compile(r"(?:四年级|4年级|大四|\bYear\s*4\b|\b4th\s+year\b|\b4A\b|\b4(?:e|ème)\s+ann[ée]e\b)", re.I)),
-        ("5", re.compile(r"(?:五年级|5年级|\bYear\s*5\b|\b5th\s+year\b|\b5A\b|\b5(?:e|ème)\s+ann[ée]e\b)", re.I)),
+        ("1", re.compile(r"(?:一年级|1年级|大一|(?<![A-Za-z0-9])Year\s*1(?![A-Za-z0-9])|(?<![A-Za-z0-9])1st\s+year(?![A-Za-z0-9])|(?<![A-Za-z0-9])1A(?![A-Za-z0-9])|(?<![A-Za-z0-9])1(?:re|ère|e|ème)\s+ann[ée]e(?![A-Za-z0-9]))", re.I)),
+        ("2", re.compile(r"(?:二年级|2年级|大二|(?<![A-Za-z0-9])Year\s*2(?![A-Za-z0-9])|(?<![A-Za-z0-9])2nd\s+year(?![A-Za-z0-9])|(?<![A-Za-z0-9])2A(?![A-Za-z0-9])|(?<![A-Za-z0-9])2(?:e|ème)\s+ann[ée]e(?![A-Za-z0-9]))", re.I)),
+        ("3", re.compile(r"(?:三年级|3年级|大三|(?<![A-Za-z0-9])Year\s*3(?![A-Za-z0-9])|(?<![A-Za-z0-9])3rd\s+year(?![A-Za-z0-9])|(?<![A-Za-z0-9])3A(?![A-Za-z0-9])|(?<![A-Za-z0-9])3(?:e|ème)\s+ann[ée]e(?![A-Za-z0-9]))", re.I)),
+        ("4", re.compile(r"(?:四年级|4年级|大四|(?<![A-Za-z0-9])Year\s*4(?![A-Za-z0-9])|(?<![A-Za-z0-9])4th\s+year(?![A-Za-z0-9])|(?<![A-Za-z0-9])4A(?![A-Za-z0-9])|(?<![A-Za-z0-9])4(?:e|ème)\s+ann[ée]e(?![A-Za-z0-9]))", re.I)),
+        ("5", re.compile(r"(?:五年级|5年级|(?<![A-Za-z0-9])Year\s*5(?![A-Za-z0-9])|(?<![A-Za-z0-9])5th\s+year(?![A-Za-z0-9])|(?<![A-Za-z0-9])5A(?![A-Za-z0-9])|(?<![A-Za-z0-9])5(?:e|ème)\s+ann[ée]e(?![A-Za-z0-9]))", re.I)),
     ],
 }
 
-_AY_SPAN_RE = re.compile(r"(?:\b20\d{2}\s*[-/]\s*(?:20)?\d{2}\b)(?:\s*(?:学年|academic\s+year|ann[ée]e\s+universitaire))?", re.I)
+_AY_SPAN_RE = re.compile(r"(?<!\d)(?:20\d{2}\s*[-/]\s*(?:20)?\d{2})(?!\d)(?:\s*(?:学年|academic\s+year|ann[ée]e\s+universitaire))?", re.I)
+
+# 明确指示代词回指：只保留含义明确的"校区"回指（不含泛指的 site/那里/那边/学院/项目），
+# 且仅在用户此前已确认过校区、当前句未给新校区值、模型又漏掉该条件时用于确定性修复。
+_SLOT_ANAPHORA_PATTERNS: dict[str, list[re.Pattern[str]]] = {
+    "campus": [
+        re.compile(r"(?:那个|这个|该|同一(?:个)?|此)\s*(?:校区|校园|校址)", re.I),
+        re.compile(r"(?<![A-Za-z0-9])(?:that|this|the\s+same)\s+campus(?![A-Za-z0-9])", re.I),
+        re.compile(r"(?<![A-Za-z0-9])(?:ce|cet|cette|ledit|ladite)\s+campus(?![A-Za-z0-9])", re.I),
+    ],
+}
 
 # 用户纠正语句：将"否定旧值"片段剥离，只从肯定新值部分提取槽位并标记 source="correction"
 _CORRECTION_SPLIT_RES = (
     re.compile(r"不是[^，,。;；!?！？]*(?:[，,、]\s*(?:而是|我是|是|改成|换成|改为)?|而是|我是|改成|换成)(.+)$", re.I),
     re.compile(r"^(?:其实|抱歉|不好意思|说错了|搞错了|打错了|不对)?[，,\s]*(?:我是|我说的是|改成|换成|改为)\s*(.+)$", re.I),
+    re.compile(r"不对[^，,。;；!?！？]*(?:[，,、]\s*(?:换成|改成|改为|是)|换成|改成|改为|而是)(.+)$", re.I),
     re.compile(r"\bnot\s+[^,.;!?]+(?:,\s*(?:but|actually|it'?s|i'?m|i\s+am|for)?|\s+but)\s*(.+)$", re.I),
     re.compile(r"^(?:actually|sorry|no|nope)[,\s]+(?:i'?m|i\s+am|it'?s|for)\s+(.+)$", re.I),
     re.compile(r"\bchange\s+to\s+(.+)$", re.I),
@@ -157,6 +170,116 @@ def merge_user_slots(
     return merged
 
 
+def resolve_slot_anaphora(
+    message: str,
+    active_slots: dict[str, dict[str, Any]],
+    *,
+    explicit_values: dict[str, str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """确定性解析明确指示代词回指（如"那个校区""that campus""ce campus"），0 次模型调用。
+
+    仅当同时满足以下条件才解析：
+    1. 当前问句出现明确指向某槽位的指示代词；
+    2. 会话里已有该槽位此前由用户确认的值（来自原话、点选或纠正）；
+    3. 当前问句没有为同一槽位给出新值/纠正（本句显式新值优先，避免用旧值覆盖纠正）。
+    返回 slot -> 沿用条目（含原值、来源、轮次）；不写会话新槽位，也不从模型输出里取槽位。
+    """
+    explicit = explicit_values or {}
+    resolved: dict[str, dict[str, Any]] = {}
+    for slot, patterns in _SLOT_ANAPHORA_PATTERNS.items():
+        if slot in explicit:
+            continue
+        entry = active_slots.get(slot)
+        if not isinstance(entry, dict) or not entry.get("value"):
+            continue
+        if any(p.search(message) for p in patterns):
+            resolved[slot] = dict(entry)
+    return resolved
+
+
+def _anaphora_replacement(slot: str, value: str, matched: str) -> str:
+    m = matched.strip()
+    low = m.lower()
+    if re.search(r"[\u4e00-\u9fff]", m):
+        for zh, suffix in (("校区", "校区"), ("校园", "校园"), ("校址", "校址")):
+            if zh in m:
+                return f"{value} {suffix}"
+        return value
+    if "campus" in low:
+        if re.match(r"(?:ce|cet|cette|ledit|ladite)\b", low):
+            return f"le campus de {value}"
+        return f"{value} campus"
+    return value
+
+
+def slot_value_in_text(text: str, value: str | None) -> bool:
+    """槽位规范值是否出现在文本里（忽略大小写和弯引号，用于判断模型补全是否已保留该条件）。"""
+    if not value:
+        return False
+
+    def _norm(s: str) -> str:
+        return s.lower().replace("’", "'")
+
+    return _norm(value) in _norm(text)
+
+
+def resolve_anaphora_in_message(message: str, resolved: dict[str, dict[str, Any]]) -> str:
+    """把用户原话里的明确指代直接替换为会话已确认值（保留原句其余部分，不依赖模型输出）。"""
+    out = message.strip()
+    for slot, entry in resolved.items():
+        value = str(entry.get("value") or "").strip()
+        if not value:
+            continue
+        for pat in _SLOT_ANAPHORA_PATTERNS.get(slot, ()):
+            out = pat.sub(lambda m, _s=slot, _v=value: _anaphora_replacement(_s, _v, m.group(0)), out)
+    return out
+
+
+def _school_values_in(text: str) -> set[str]:
+    return {canon for canon, pat in _SLOT_PATTERNS["school"] if pat.search(text)}
+
+
+def drop_irrelevant_school_variants(rw: Rewrite, school_value: str | None) -> Rewrite:
+    """当前问题明确只回指其他槽位（如"那个校区"）时，丢弃改写模型顺手带入的无关学院查询变体。
+
+    只影响检索查询变体，不改原句；学院在其余检索路径仍可正常出现，不做硬过滤。
+    """
+    if not school_value:
+        return rw
+    kept = [v for v in rw.variants if school_value not in _school_values_in(v)]
+    if len(kept) == len(rw.variants):
+        return rw
+    return Rewrite(rw.original, kept, rw.source)
+
+
+def ensure_slot_in_rewrite(rw: Rewrite, slot: str, value: str) -> Rewrite:
+    """明确指代解析出的必要条件应出现在每条检索查询里；缺则追加到该查询末尾（不做硬过滤）。"""
+    if not value:
+        return rw
+
+    def _has(q: str) -> bool:
+        return slot_value_in_text(q, value)
+
+    original = rw.original if _has(rw.original) else f"{rw.original.rstrip()} {value}"
+    variants = [v if _has(v) else f"{v.rstrip()} {value}" for v in rw.variants]
+    return Rewrite(original, variants, rw.source)
+
+
+def drop_mismatched_slot_variants(rw: Rewrite, slot: str, value: str) -> Rewrite:
+    """丢弃明确写成了同一槽位其他取值的查询变体（如已纠正为 Villeneuve 后仍残留的旧 Lens 变体）。"""
+    if not value:
+        return rw
+    kept = []
+    for v in rw.variants:
+        other = _extract_from_text(v).get(slot)
+        if other is not None and other != value:
+            continue
+        kept.append(v)
+    if len(kept) == len(rw.variants):
+        return rw
+    return Rewrite(rw.original, kept, rw.source)
+
+
 def _strip_all_slot_mentions(text: str) -> str:
     s = _AY_SPAN_RE.sub("", text)
     for pats in _SLOT_PATTERNS.values():
@@ -190,7 +313,12 @@ def _is_short_followup(message: str) -> bool:
 
 
 def _display_slot_value(slot: str, value: str, lang: str, matched_span: str = "") -> str:
-    if slot == "school" or slot == "campus":
+    if slot == "campus":
+        for suffix in ("校区", "校园", "校址"):
+            if suffix in matched_span:
+                return f"{value} {suffix}"
+        return value
+    if slot == "school":
         return value
     if slot == "academic_year":
         if matched_span:
@@ -269,14 +397,18 @@ def relevant_school_for_query(
     uses_history: bool,
     prev_slots_used: dict[str, dict[str, Any]] | None,
     active_slots: dict[str, dict[str, Any]],
+    anaphora_slots: dict[str, dict[str, Any]] | None = None,
 ) -> str | None:
     """判断学院槽位是否与当前问题明确相关（设计稿 4.3）：
-    仅在两种情况下把学院名加入检索查询（不做硬过滤）：
+    仅在以下情况把学院名加入检索查询（不做硬过滤）：
     1. 用户本句明确提到学院；
-    2. 本句被认定为追问（规则替换或 uses_history=True），且上一轮用到了学院槽位。
+    2. 本句没有明确回指校区，且被认定为追问（规则替换或 uses_history=True）、上一轮用到了学院槽位。
+    当本句用"那个校区"等明确回指校区时，上一轮的学院只是旧问题背景，不自动注入本轮查询。
     """
     if "school" in extracted.values:
         return extracted.values["school"]
+    if anaphora_slots:
+        return None
     if uses_history and prev_slots_used and "school" in prev_slots_used:
         entry = active_slots.get("school") or prev_slots_used.get("school")
         if isinstance(entry, dict) and entry.get("value"):

@@ -50,10 +50,16 @@ from app.agent.run import AskOptions, AskResult, Prepared, answer_prepared, prep
 from app.agent.slots import (  # noqa: E402
     SlotExtraction,
     add_school_to_rewrite,
+    drop_irrelevant_school_variants,
+    drop_mismatched_slot_variants,
+    ensure_slot_in_rewrite,
     extract_slots,
     format_slots_for_prompt,
     merge_user_slots,
     relevant_school_for_query,
+    resolve_anaphora_in_message,
+    resolve_slot_anaphora,
+    slot_value_in_text,
     try_rule_followup,
 )
 from app.agent.tools import ToolCtx, versions_for  # noqa: E402
@@ -431,6 +437,7 @@ class _C1State(TypedDict, total=False):
     lang: str
     slots: dict[str, dict[str, Any]]
     slots_used: dict[str, dict[str, Any]]
+    anaphora_slots: dict[str, dict[str, Any]]
     extracted_slots: dict[str, str]
     extracted_sources: dict[str, str]
     is_correction_only: bool
@@ -469,6 +476,12 @@ def _c1_resolve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
     extraction = extract_slots(msg)
     merged_slots = merge_user_slots(existing_slots, extraction, turn_no)
     current_turn_slots = {k: dict(merged_slots[k]) for k in extraction.values if k in merged_slots}
+    # 仅在本轮之前已有用户确认槽位时解析明确指示代词回指（0 次模型调用，不写会话槽位）
+    anaphora = (
+        resolve_slot_anaphora(msg, merged_slots, explicit_values=dict(extraction.values))
+        if prev_standalone
+        else {}
+    )
 
     if not prev_standalone:
         return {
@@ -476,6 +489,7 @@ def _c1_resolve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
             "lang": question_lang(msg),
             "slots": merged_slots,
             "slots_used": current_turn_slots,
+            "anaphora_slots": anaphora,
             "extracted_slots": dict(extraction.values),
             "extracted_sources": dict(extraction.sources),
             "is_correction_only": extraction.is_correction_only,
@@ -492,6 +506,7 @@ def _c1_resolve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
             "lang": question_lang(rule_standalone),
             "slots": merged_slots,
             "slots_used": used_slots,
+            "anaphora_slots": anaphora,
             "extracted_slots": dict(extraction.values),
             "extracted_sources": dict(extraction.sources),
             "is_correction_only": extraction.is_correction_only,
@@ -504,6 +519,7 @@ def _c1_resolve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
         "lang": question_lang(msg),
         "slots": merged_slots,
         "slots_used": current_turn_slots,
+        "anaphora_slots": anaphora,
         "extracted_slots": dict(extraction.values),
         "extracted_sources": dict(extraction.sources),
         "is_correction_only": extraction.is_correction_only,
@@ -530,6 +546,7 @@ def _c1_retrieve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
 
     rw_override: Rewrite | None = cfg.get("rw")
     extra_rw_calls: list[dict] = []
+    anaphora = {k: dict(v) for k, v in (state.get("anaphora_slots") or {}).items()}
     if res_mode == "first_turn":
         # 首轮无历史：完全沿用单轮 prepare_question 路径，不改变提示词、缓存与请求序列
         prepared: Prepared = prepare_question(
@@ -570,14 +587,54 @@ def _c1_retrieve(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
                 # 换话题：绝不携带上一轮无关槽位
                 slots_used = {k: dict(slots[k]) for k in ext.values if k in slots}
 
+        detected_slots: dict[str, str] = {}
+        if res_mode != "rule" and anaphora:
+            # 明确校区回指：模型补全已包含已确认校区时保留其完整补全（学期/年级/询问事项等）；
+            # 仅当模型漏掉该校区条件时才用用户原句+已确认值确定性修复。
+            resolved_campus = str((anaphora.get("campus") or {}).get("value") or "")
+            if not slot_value_in_text(standalone, resolved_campus):
+                standalone = resolve_anaphora_in_message(state["message"], anaphora)
+                uses_history = True
+                rw_use = Rewrite(
+                    standalone,
+                    [v for v in rw_use.variants if v.strip().lower() != standalone.strip().lower()],
+                    rw_use.source,
+                )
+            else:
+                uses_history = True
+            detected_slots = extract_slots(standalone).values
+            # 本轮真正保留的条件：明确回指校区 + 本句提取值 + 完成问句中仍实际出现的已确认条件
+            focused = set(anaphora) | set(ext.values)
+            kept: dict[str, dict[str, Any]] = {}
+            for k, v in slots_used.items():
+                if k in focused or (isinstance(v, dict) and detected_slots.get(k) == v.get("value")):
+                    kept[k] = v
+            for k, entry in anaphora.items():
+                if k in slots:
+                    kept[k] = dict(slots[k])
+            slots_used = kept
+
         # 仅当当前问题明确与学院相关时将学院名写入检索查询（不做硬过滤）
+        # 明确回指校区时默认不继承学院；若完成问句里模型确实保留了学院条件，则按相关处理。
         school = relevant_school_for_query(
             ext,
             uses_history=uses_history,
             prev_slots_used=prev_slots_used,
             active_slots=slots,
+            anaphora_slots=anaphora if anaphora and "school" not in detected_slots else None,
         )
         rw_use = add_school_to_rewrite(rw_use, school)
+        if anaphora:
+            focused_all = set(anaphora) | set(ext.values) | set(detected_slots)
+            if "school" not in focused_all:
+                school_value = (slots.get("school") or {}).get("value")
+                rw_use = drop_irrelevant_school_variants(rw_use, str(school_value) if school_value else None)
+            # 当前问题明确回指的校区值必须保留在每条检索查询中（如"那个校区"解析出的 Lens），
+            # 且丢弃写成同一槽位旧值/错误取值的残留变体。
+            for slot, entry in anaphora.items():
+                slot_value = str(entry.get("value") or "")
+                rw_use = drop_mismatched_slot_variants(rw_use, slot, slot_value)
+                rw_use = ensure_slot_in_rewrite(rw_use, slot, slot_value)
         prepared = prepare_question(
             cfg["conn"],
             cfg["index"],

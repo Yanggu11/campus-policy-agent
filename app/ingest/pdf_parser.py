@@ -19,13 +19,53 @@ ARTICLE = re.compile(r"^(Article \d+)\s*:")
 # ---------- 1. 抽取：每行文字 + 字号 + 是否粗体 ----------
 
 def clean_table(rows: list[list[str | None]]) -> list[list[str]]:
-    """pdfplumber 的表格行里常夹着空单元格（合并单元格造成的），去掉空格子和空行。"""
-    out = []
-    for r in rows:
-        cells = [re.sub(r"\s+", " ", c).strip() for c in r if c and c.strip()]
-        if cells:
-            out.append(cells)
-    return out
+    """规范化 pdfplumber 的表格二维数组，保留列位置，不逐行删除空单元格。
+
+    规则：
+    1. 单元格空白折叠、首尾去空，None 视为空串；
+    2. 表格按最宽行补空串，避免参差行错位（不截断末列）；
+    3. 只裁掉最外侧所有行都为空的列（常见为 pdfplumber 表格边框带出的尾随空列）；
+       中间空列、中间空值、合并单元格留下的空单元格全部保留原位；
+    4. 去掉整行都为空的空行，但保留只填第一列的分组行（如 AUTUMN/SPRING SEMESTER）。
+    """
+    normalized: list[list[str]] = [
+        [re.sub(r"\s+", " ", c).strip() if c is not None else "" for c in row]
+        for row in rows
+    ]
+    if not normalized:
+        return []
+    width = max((len(r) for r in normalized), default=0)
+    if width == 0:
+        return []
+    normalized = [r + [""] * (width - len(r)) for r in normalized]
+
+    def _empty_col(ci: int) -> bool:
+        return all(r[ci] == "" for r in normalized)
+
+    left, right = 0, width
+    while left < right and _empty_col(left):
+        left += 1
+    while right > left and _empty_col(right - 1):
+        right -= 1
+    if left >= right:
+        return []
+    normalized = [r[left:right] for r in normalized]
+    return [r for r in normalized if any(c for c in r)]
+
+
+def _table_header_labels(header: list[str], width: int) -> list[str]:
+    """补齐缺列，并给空白表头生成稳定占位列名（保留列顺序，不伪造学院名）。"""
+    return [header[i] if i < len(header) and header[i] else f"列{i + 1}" for i in range(width)]
+
+
+def _table_row_text(labels: list[str], row: list[str]) -> str:
+    """按列索引配对标签和单元格；空值不输出，但不会造成后续列错配或末列丢失。"""
+    pairs = []
+    for i, label in enumerate(labels):
+        value = row[i] if i < len(row) else ""
+        if value:
+            pairs.append(f"{label}: {value}")
+    return " | ".join(pairs)
 
 
 # 两个字之间的空隙超过"字号 × 这个比例"才算词间空格。pdfplumber 默认用固定的 3pt：
@@ -218,10 +258,15 @@ def build_sections(doc_id: str, title: str, lines: list[Line]) -> list[Section]:
 
     for ln in lines:
         if ln.table:                                 # 表格：每一行写成"表头: 值 | …"，切 chunk 时一行一块
-            header, *body = ln.table
+            header = list(ln.table[0])
+            body = list(ln.table[1:])
+            width = max([len(header)] + [len(r) for r in body])
+            labels = _table_header_labels(header, width)
             prev = current
-            sec = new_section(2, "table", "Tableau : " + " / ".join(header), None, ln.page)
-            sec.text = [" | ".join(f"{h}: {v}" for h, v in zip(header, row)) for row in body]
+            sec = new_section(2, "table", "Tableau : " + " / ".join(labels), None, ln.page)
+            # 按列位置配对（不 zip 截断；空值列省略，但保留其位置对应的其他列）
+            sec.text = [_table_row_text(labels, row) for row in body]
+            sec.text = [row for row in sec.text if row]
             current = prev                           # 表格后面的正文仍属于原来的章节
             continue
         m_t, m_a, m_art = TITRE.match(ln.text), ANNEXE.match(ln.text), ARTICLE.match(ln.text)

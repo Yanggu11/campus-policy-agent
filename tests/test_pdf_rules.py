@@ -83,10 +83,96 @@ def test_label_headings_ending_with_colon_not_merged():
 
 def test_table_becomes_rows_with_header():
     rows = clean_table([["", "Grade", "", "Score"], ["A+", None, "", "4,05"], ["B", "", "", "3.5"]])
-    assert rows == [["Grade", "Score"], ["A+", "4,05"], ["B", "3.5"]]
+    # 保留列位置（首列行名、内部空列、末尾 Score），不再逐行删空格子
+    assert rows == [["", "Grade", "", "Score"], ["A+", "", "", "4,05"], ["B", "", "", "3.5"]]
     lines = [Line(1, "Annexe 4 : tableau", 11, True), Line(1, "[table]", table=rows)] + [Line(1, "corps " * 10, 11)] * 3
     table = next(s for s in build_sections("cl-x", "Doc", lines) if s.kind == "table")
-    assert table.text == ["Grade: A+ | Score: 4,05", "Grade: B | Score: 3.5"]
+    assert table.text == ["列1: A+ | Score: 4,05", "列1: B | Score: 3.5"]
+
+
+def test_clean_table_preserves_blank_header_interior_empty_and_unknown_columns():
+    raw = [
+        ["", "École Centrale de Lille", "ENSEIRB", "", "Master’s programmes", None],
+        ["Nomination deadline", "April 15, 2026", "unknown-val", "middle-val", "", None],
+        ["Start of the semester", None, "unknown-start", "", "master-start", ""],
+        ["", None, "", "", "", ""],
+    ]
+    rows = clean_table(raw)
+    # 尾随全空列裁掉，但空白表头、中间空值/合并单元格留下的空位和未知列全部保留在原列
+    assert all(len(r) == 5 for r in rows)
+    assert rows[0] == ["", "École Centrale de Lille", "ENSEIRB", "", "Master’s programmes"]
+    assert rows[1] == ["Nomination deadline", "April 15, 2026", "unknown-val", "middle-val", ""]
+    assert rows[2] == ["Start of the semester", "", "unknown-start", "", "master-start"]
+
+    table = next(s for s in build_sections("cl-y", "Doc", [Line(1, "[table]", table=rows)]) if s.kind == "table")
+    assert table.heading == "Tableau : 列1 / École Centrale de Lille / ENSEIRB / 列4 / Master’s programmes"
+    assert table.text[0] == ("列1: Nomination deadline | École Centrale de Lille: April 15, 2026 | "
+                             "ENSEIRB: unknown-val | 列4: middle-val")
+    # 中间空值不导致后面的列错位，未知列/空白表头列内容未丢
+    assert table.text[1] == ("列1: Start of the semester | ENSEIRB: unknown-start | "
+                             "Master’s programmes: master-start")
+
+
+def test_fact_sheet_raw_shape_keeps_five_project_columns_and_semester_groups():
+    """模拟 cl-002/cl-152 第 3 页的原始结构：左上空白、尾随空列、分组行、五项目列、中间空值。"""
+    raw = [
+        ["", "École Centrale de Lille", "ENSCL", "ITEEM", "IG2I", "Master’s programmes", None],
+        ["AUTUMN SEMESTER", None, None, None, None, None, None],
+        ["Nomination deadline", "EC-autumn-nom", "ENSCL-autumn-nom", "ITEEM-autumn-nom", "IG2I-autumn-nom", "Master-autumn-nom", None],
+        ["", None, None, None, None, "", ""],
+        ["SPRING SEMESTER", None, None, None, None, None, ""],
+        ["Nomination deadline", "EC-spring-nom", "ENSCL-spring-nom", "ITEEM-spring-nom", "IG2I-spring-nom", "", ""],
+        ["Start of the semester", "EC-start", "ENSCL-start", "ITEEM-start", "IG2I-start", "Master-start", ""],
+    ]
+    rows = clean_table(raw)
+    assert all(len(r) == 6 for r in rows)
+    assert len(rows) == 6                      # 空行被删掉，两个分组行保留
+    lines = [Line(1, "Annexe 4 : tableau", 11, True), Line(1, "[table]", table=rows)] + [Line(1, "corps " * 10, 11)] * 3
+    table = next(s for s in build_sections("cl-x", "Doc", lines) if s.kind == "table")
+    assert table.text == [
+        "列1: AUTUMN SEMESTER",
+        ("列1: Nomination deadline | École Centrale de Lille: EC-autumn-nom | ENSCL: ENSCL-autumn-nom | "
+         "ITEEM: ITEEM-autumn-nom | IG2I: IG2I-autumn-nom | Master’s programmes: Master-autumn-nom"),
+        "列1: SPRING SEMESTER",
+        ("列1: Nomination deadline | École Centrale de Lille: EC-spring-nom | ENSCL: ENSCL-spring-nom | "
+         "ITEEM: ITEEM-spring-nom | IG2I: IG2I-spring-nom"),
+        ("列1: Start of the semester | École Centrale de Lille: EC-start | ENSCL: ENSCL-start | "
+         "ITEEM: ITEEM-start | IG2I: IG2I-start | Master’s programmes: Master-start"),
+    ]
+    from app.agent.ambiguity import detect_grouping_semester, parse_table_row
+    assert detect_grouping_semester(table.text[0]) == "autumn"
+    assert detect_grouping_semester(table.text[2]) == "spring"
+    # 新格式行：行名与五个项目列一一对应，EC-Lille 不再被当成行名，Master 末列未丢
+    parsed = parse_table_row(
+        table.text[-1], doc_id="cl-x", section_id="cl-x#tbl", chunk_id="cl-x#tbl:4", seq=4, academic_year="2026-27",
+    )
+    assert parsed is not None
+    assert parsed.row_label == "Start of the semester"
+    assert parsed.cells == {
+        "EC-Lille": "EC-start", "ENSCL": "ENSCL-start", "ITEEM": "ITEEM-start",
+        "IG2I": "IG2I-start", "Master": "Master-start",
+    }
+    assert parsed.has_ec_lille_label_col is False
+    # 空值行没有把后列错配到前列
+    parsed_nom = parse_table_row(
+        table.text[3], doc_id="cl-x", section_id="cl-x#tbl", chunk_id="cl-x#tbl:3", seq=3, academic_year="2026-27",
+    )
+    assert parsed_nom.row_label == "Nomination deadline"
+    assert parsed_nom.cells == {
+        "EC-Lille": "EC-spring-nom", "ENSCL": "ENSCL-spring-nom",
+        "ITEEM": "ITEEM-spring-nom", "IG2I": "IG2I-spring-nom",
+    }
+
+
+def test_old_shifted_table_row_parser_still_compatible():
+    """现有库中未重新入库的旧行格式仍可解析（兼容过渡，不改变历史结果）。"""
+    from app.agent.ambiguity import parse_table_row
+    old = ("[cl-002 · Fact Sheet] École Centrale de Lille: Start of the semester | ENSCL: Feb 8 | "
+           "ITEEM: Jan 25 | IG2I: Feb 1")
+    parsed = parse_table_row(old, doc_id="cl-002", section_id="cl-002#tbl", chunk_id="cl-002#tbl:1", seq=1)
+    assert parsed is not None and parsed.has_ec_lille_label_col is True
+    assert parsed.row_label == "Start of the semester"
+    assert parsed.cells == {"ENSCL": "Feb 8", "ITEEM": "Jan 25", "IG2I": "Feb 1"}
 
 
 def test_short_fragment_annex_collapses_into_figure():

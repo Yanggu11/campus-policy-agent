@@ -6,7 +6,8 @@
   再检查 V（并行批次优先）→ T（先按学年与学期分组行定位，再比较跨项目多值）→ C（双校区文档）。
 - 已知学期时，无法确认分组行（未知）的表格行不参与取值统计。
 - 跨项目多值按 ≥3 种不同答案暂停追问；已知学院仅剩 ≤3 个年级时直接分别列出（边界单独记录）。
-- Fact Sheet 表格不含 EC-Lille 日期：选项不放 EC-Lille；用户问 EC-Lille 时附加资料不足提示，不套用其他学院日期。
+- Fact Sheet 旧错位行首列 École Centrale de Lille 实为行名（兼容旧库，不产生 EC-Lille 值、选项不放 EC-Lille）；
+  新入库格式按修正后的五项目列解析，EC-Lille 作为独立列参与取值和追问选项。
 - 第一版不新增国籍槽位；每个问题最多追问一次。
 - 等待追问期间的打字回复：仅当非问句、简短且可完整解析为单个合法选项时才恢复，否则取消旧追问。
 """
@@ -27,9 +28,10 @@ from app.retrieval.versioning import academic_year_of, lookup_versions, target_y
 CAMPUS_VILLENEUVE_DOC = "cl-090"
 CAMPUS_LENS_DOC = "cl-091"
 
-# 表格列头识别（兼容 cl-002 的 "Master’s programmes:" 与 cl-152 的 "ETNI Master’s programmes:"）
+# 表格列头识别（兼容旧错位行的 "Master’s programmes:" / "ETNI Master’s programmes:"，
+# 以及修正列序后的五个项目列：École Centrale de Lille / ENSCL / ITEEM / IG2I / Master）
 _SCHOOL_COL_RE = re.compile(
-    r"^\s*(ENSCL|ITEEM|IG2I|(?:ETNI\s+)?Master[’']?s\s+programmes?)\s*:\s*(.+)$",
+    r"^\s*(ENSCL|ITEEM|IG2I|(?:ETNI\s+)?Master[’']?s\s+programmes?|[ÉéEe]cole\s+Centrale\s+de\s+Lille)\s*:\s*(.+)$",
     re.I,
 )
 _EC_ROW_LABEL_RE = re.compile(r"^\s*[ÉéEe]cole\s+Centrale\s+de\s+Lille\s*:\s*(.*)$", re.I)
@@ -318,6 +320,8 @@ def _canon_school_col(raw_label: str) -> str | None:
         return "IG2I"
     if "master" in low:
         return "Master"
+    if low in ("ec-lille", "ec lille", "école centrale de lille", "ecole centrale de lille"):
+        return "EC-Lille"
     return None
 
 
@@ -356,7 +360,15 @@ class ParsedTableRow:
 
 def parse_table_row(text: str, *, doc_id: str, section_id: str, chunk_id: str, seq: int,
                     academic_year: str | None = None) -> ParsedTableRow | None:
-    """解析形如 'École Centrale de Lille: Start | ENSCL: ... | ITEEM: ... | IG2I: ... | Master’s programmes: ...' 的表格行。"""
+    """解析表格行文本。
+
+    支持两种格式：
+    - 修正后的新格式（首列为行名或占位列名，五个项目列按位置配对）：
+      `列1: Start of the semester | École Centrale de Lille: ... | ENSCL: ... | ITEEM: ... | IG2I: ... | Master’s programmes: ...`
+    - 旧错位格式（全库尚未重新入库时保留兼容）：
+      `École Centrale de Lille: Start of the semester | ENSCL: ... | ITEEM: ... | IG2I: ... | Master’s programmes: ...`
+      此时首段 École Centrale de Lille 实为行名，标记 has_ec_lille_label_col=True、不产生 EC-Lille 取值。
+    """
     body = _body_without_header(text)
     if "|" not in body:
         return None
@@ -367,12 +379,22 @@ def parse_table_row(text: str, *, doc_id: str, section_id: str, chunk_id: str, s
     row_label = ""
     has_ec_label = False
     cells: dict[str, str] = {}
-    for p in parts:
-        m_ec = _EC_ROW_LABEL_RE.match(p)
-        if m_ec:
-            has_ec_label = True
-            row_label = m_ec.group(1).strip()
-            continue
+    start = 0
+    first = parts[0]
+    m_ec = _EC_ROW_LABEL_RE.match(first)
+    if m_ec:
+        # 旧错位格式：首段列头误落到行名位置
+        has_ec_label = True
+        row_label = m_ec.group(1).strip()
+        start = 1
+    elif ":" in first and not _SCHOOL_COL_RE.match(first):
+        # 新格式：首列为占位行名（如 列1/项目），或普通表头首列
+        row_label = first.split(":", 1)[1].strip()
+        start = 1
+    elif ":" not in first:
+        row_label = first.strip()
+        start = 1
+    for p in parts[start:]:
         m_col = _SCHOOL_COL_RE.match(p)
         if m_col:
             sc = _canon_school_col(m_col.group(1))
@@ -682,7 +704,8 @@ def evaluate_gate(
 
         note_rows = eligible_rows if eligible_rows else sem_rows
 
-        # 3d) EC-Lille 缺失保护（Codex A.5 第 5 条）：不放进选项，用户问 EC-Lille 时明确提示资料不足
+        # 3d) 旧错位格式 EC-Lille 缺值保护（Codex A.5 第 5 条）：仅对未重新入库的旧行生效；
+        #     新格式已有真实 EC-Lille 列，不触发此保护。
         if known_school == "EC-Lille" and note_rows and any(r.has_ec_lille_label_col for r in note_rows):
             dec.extra_notes.append(
                 "资料说明：当前 Fact Sheet 表格仅列出 ENSCL、ITEEM、IG2I 与 Master 项目的日期，"
@@ -710,8 +733,8 @@ def evaluate_gate(
 
                 if best_row is not None:
                     if best_distinct_count >= 3 and not already_clarified:
-                        # 选项仅取表格里实际有值的项目（不含 EC-Lille）
-                        ordered_schools = [s for s in ("ENSCL", "ITEEM", "IG2I", "Master") if s in best_row.cells]
+                        # 选项仅取表格里实际有值的项目（修正列序后 EC-Lille 也有独立取值）
+                        ordered_schools = [s for s in ("EC-Lille", "ENSCL", "ITEEM", "IG2I", "Master") if s in best_row.cells]
                         dec.clarify_payload = build_clarify_payload("school", ordered_schools, lang, rule="T")
                         dec.triggered_rule = "T"
                         return dec

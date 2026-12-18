@@ -248,6 +248,42 @@ def test_temp_db_t_rule_semester_filtering_unknown_group_and_ec_lille(test_db): 
     assert any("未收录" in n and "EC-Lille" in n for n in d_ec.extra_notes)
 
 
+def test_corrected_fact_sheet_row_format_includes_ec_lille_and_keeps_columns():
+    """修正列序后的新行格式：五个项目列按位置解析，EC-Lille 可选且不再误报未收录。"""
+    row = (
+        "列1: Start of the semester | École Centrale de Lille: Feb 15, 2027 (Year 1 & 2) Mar 30, 2027 (Year 3) | "
+        "ENSCL: Feb 8, 2027 (Year 1) Jan 13, 2027 (Year 2) Mar 1, 2027 (Year 3) | "
+        "ITEEM: Jan 25, 2027 (Year 3) Feb 3, 2027 (Year 4) Feb 8, 2027 (Year 5) | "
+        "IG2I: Feb 1, 2027 (Year 3, 4 & 5) | Master’s programmes: Feb 2027"
+    )
+    h_new = _make_hit(
+        "cl-002", "cl-002#newtbl", 11,
+        f"[Fact Sheet 2026-27 › Tableau : 列1 / École Centrale de Lille / ENSCL / ITEEM / IG2I / Master’s programmes]\n"
+        f"SPRING SEMESTER\n{row}",
+        version="2026-27",
+    )
+    d = evaluate_gate(
+        None, [h_new],
+        standalone="交换生春季学期什么时候开学？",
+        lang="zh",
+        slots_used={"semester": {"value": "spring", "source": "question", "turn": 1}},
+        as_of=AS_OF, include_private=False,
+    )
+    assert d.triggered_rule == "T" and d.clarify_payload is not None
+    assert [o["value"] for o in d.clarify_payload["options"]] == ["EC-Lille", "ENSCL", "ITEEM", "IG2I", "Master", "all"]
+
+    d_ec = evaluate_gate(
+        None, [h_new],
+        standalone="EC-Lille 春季学期什么时候开学？",
+        lang="zh",
+        slots_used={"school": {"value": "EC-Lille", "source": "question", "turn": 1},
+                    "semester": {"value": "spring", "source": "question", "turn": 1}},
+        as_of=AS_OF, include_private=False,
+    )
+    assert d_ec.clarify_payload is None
+    assert any("EC-Lille" in n and "未收录" not in n for n in d_ec.extra_notes)
+
+
 def test_c_rule_two_campuses_answers_both_without_pausing():
     h90 = _make_hit("cl-090", "cl-090#h1", 0, "[Emergency Villeneuve] Call 333 or 03 20 33 53 53.")
     h91 = _make_hit("cl-091", "cl-091#h1", 0, "[Emergency Lens] Call 15 (SAMU) then 10 or 03 21 74 85 85.")

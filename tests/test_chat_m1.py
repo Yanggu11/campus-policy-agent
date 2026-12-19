@@ -28,6 +28,7 @@ import app.agent.chat as chat_mod
 import app.agent.run as run_mod
 import app.answer as ans_mod
 import app.main as main
+import app.retrieval.rewrite as rw_mod
 from app.agent.chat import ChatService, InvalidResumeError, SessionBusyError
 from app.agent.run import AskOptions, answer_prepared, answer_question, prepare_question
 from app.config import settings
@@ -85,6 +86,12 @@ def _strip_timing(verify: dict) -> dict:
 
 def _patch_chat_env(monkeypatch, hits: list[Hit], more_hits: list[Hit] | None = None, *, include_private: bool = False):
     monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    # 多轮改写默认走“模型不可用”降级分支（与无密钥环境一致），由模拟调用替代真实网络请求；
+    # 成功分支由 test_history_rewrite_mock_success_and_degradation_paths 等用例单独覆盖。
+    def offline_rewrite_chat_json(*a, **kw):
+        raise LLMError("mock: rewrite model unavailable")
+
+    monkeypatch.setattr(rw_mod, "chat_json", offline_rewrite_chat_json)
     monkeypatch.setattr(settings, "include_private", include_private)
     monkeypatch.setattr(settings, "version_rules", False)
     monkeypatch.setattr(settings, "agent_engine", "graph")
@@ -787,3 +794,40 @@ def test_p1_expired_paused_thread_cleaned_even_when_busy_conflict_raises(monkeyp
 
     assert holder["resp"].status_code == 200
     assert svc.checkpoint_stats() == {"threads": 0, "checkpoints": 0, "writes": 0, "blobs": 0}
+
+
+# ---------- 9. 外部模型隔离：模拟调用覆盖改写成功与降级路径 ----------
+
+def test_history_rewrite_mock_success_and_degradation_paths(monkeypatch):
+    """不用真实密钥/网络：mock chat_json 分别验证带历史改写成功路径和失败降级路径。"""
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    seen: list[str] = []
+
+    def ok_chat_json(prompt, **kw):
+        seen.append(prompt)
+        if "ITEEM" in prompt:
+            return {
+                "standalone": "ITEEM 春季学期什么时候开学？",
+                "uses_history": True,
+                "queries": [{"fr": "rentrée semestre printemps ITEEM", "en": "ITEEM spring start"}],
+            }
+        return {
+            "standalone": "CROUS 宿舍什么时候开始申请？",
+            "uses_history": True,
+            "queries": [{"fr": "candidature logement CROUS", "en": "CROUS housing application"}],
+        }
+
+    monkeypatch.setattr(rw_mod, "chat_json", ok_chat_json)
+    ok = rw_mod.rewrite_with_history("那什么时候开学？", prev_standalone="ITEEM 春季学期什么时候开学？")
+    assert ok.uses_history is True and ok.rewrite.source == "llm"
+    assert ok.standalone.startswith("ITEEM")
+    assert len(seen) == 1
+
+    def fail_chat_json(prompt, **kw):
+        raise LLMError("mock: timeout")
+
+    monkeypatch.setattr(rw_mod, "chat_json", fail_chat_json)
+    degraded = rw_mod.rewrite_with_history("那什么时候开学？", prev_standalone="ITEEM 春季学期什么时候开学？")
+    assert degraded.uses_history is False
+    assert degraded.standalone == "那什么时候开学？"
+    assert degraded.rewrite.source in ("glossary", "none(llm 失败)")

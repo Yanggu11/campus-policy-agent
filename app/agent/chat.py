@@ -131,6 +131,7 @@ def hit_to_dict(h: Hit) -> dict[str, Any]:
         "chunk_ids": list(h.chunk_ids),
         "version_code": h.version_code,
         "version_note": h.version_note,
+        "scope": dict(h.scope or {}),
     }
 
 
@@ -156,6 +157,7 @@ def dict_to_hit(d: dict[str, Any]) -> Hit:
         chunk_ids=list(d.get("chunk_ids") or []),
         version_code=d.get("version_code", ""),
         version_note=d.get("version_note", ""),
+        scope=dict(d.get("scope") or {}),
     )
 
 

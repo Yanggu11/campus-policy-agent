@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 import pdfplumber
+import pdfplumber.utils as pdfplumber_utils
 
 from app.ingest.models import Line, Section
 
@@ -104,6 +105,200 @@ def visible(page):
     return page.filter(lambda o: on_page(o, bbox)).dedupe_chars(tolerance=1)
 
 
+def _dedupe_line_chars(chars: list[dict]) -> list[dict]:
+    """去掉伪粗体造成的同位置重复字符，保留可重建文本的原始坐标。"""
+    seen: set[tuple[float, float, str]] = set()
+    out: list[dict] = []
+    for c in sorted(chars, key=lambda c: (round(c["x0"], 1), round(c["x1"], 1), c["text"])):
+        if not c["text"].strip():
+            continue
+        k = (round(c["x0"], 1), round(c["x1"], 1), c["text"])
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(c)
+    return out
+
+
+def _fragment_line(chars: list[dict], text_kwargs: dict) -> dict | None:
+    cs = _dedupe_line_chars(chars)
+    if not cs:
+        return None
+    text = re.sub(r"\s+", " ", pdfplumber_utils.extract_text(cs, **text_kwargs)).strip()
+    if not text:
+        return None
+    return {
+        "text": text,
+        "x0": min(c["x0"] for c in cs), "x1": max(c["x1"] for c in cs),
+        "top": min(c["top"] for c in cs), "bottom": max(c["bottom"] for c in cs),
+        "chars": cs,
+    }
+
+
+def _is_block_poster_layout(page) -> bool:
+    """判断页面是否为多版块双栏海报/信息图版式。
+
+    通用版面特征：页面大面积为大矩形版块（左右各至少 2 个、合计覆盖页面至少一半），
+    才启用分栏块状聚合；普通正文双栏/表格页不走这条路径，保持原有解析行为。
+    """
+    area = page.width * page.height
+    if area <= 0:
+        return False
+    boxes = []
+    total = 0.0
+    for r in page.rects:
+        w, h = r["x1"] - r["x0"], r["bottom"] - r["top"]
+        if w >= 0.2 * page.width and h >= 0.08 * page.height:
+            boxes.append(r)
+            total += min(area, w * h)
+    if len(boxes) < 4 or total / area < 0.5:
+        return False
+    mid = page.width / 2
+    left = sum(1 for r in boxes if (r["x0"] + r["x1"]) / 2 < mid)
+    return left >= 2 and len(boxes) - left >= 2
+
+
+def _detect_two_column_gutter(page, lines: list[dict]) -> tuple[int, float] | None:
+    """检测双栏版面的垂直分栏中线。
+
+    只在页面中间 30%–70% 横向范围内找一条贯穿多行的明显空白带；至少 4 行同时在该处
+    分成左右两簇、且整页左右两栏都有实质文字时才认定双栏，避免单栏文档的普通大空格误切。
+    """
+    if len(lines) < 6:
+        return None
+    width = page.width
+    min_gap = max(8.0, width * 0.015)
+    best_n, best_gx = 0, None
+    for gx in range(int(width * 0.3), int(width * 0.7) + 1):
+        n = 0
+        for ln in lines:
+            cs = sorted([c for c in ln["chars"] if c["text"].strip()], key=lambda c: c["x0"])
+            left = [c for c in cs if (c["x0"] + c["x1"]) / 2 < gx]
+            right = [c for c in cs if (c["x0"] + c["x1"]) / 2 >= gx]
+            if left and right and min(c["x0"] for c in right) - max(c["x1"] for c in left) >= min_gap:
+                n += 1
+        if n > best_n:
+            best_n, best_gx = n, gx
+    if best_n < 4 or best_gx is None:
+        return None
+    left_chars = right_chars = 0
+    left_lines = right_lines = 0
+    for ln in lines:
+        cs = [c for c in ln["chars"] if c["text"].strip()]
+        if not cs:
+            continue
+        lc = sum(1 for c in cs if (c["x0"] + c["x1"]) / 2 < best_gx)
+        rc = len(cs) - lc
+        left_chars += lc
+        right_chars += rc
+        if lc >= 2:
+            left_lines += 1
+        if rc >= 2:
+            right_lines += 1
+    if left_chars < 100 or right_chars < 100 or left_lines < 3 or right_lines < 3:
+        return None
+    # 两栏文字必须实际贴着中线排布：分别统计仅左侧、仅右侧且靠近中线的行。横向多卡片版面
+    # （如四列幻灯片）检测到的中线只是卡片间空隙，两侧贴近中线的整行很少，不是双栏文本版式。
+    near = width * 0.12
+    left_anchored = right_anchored = 0
+    for ln in lines:
+        ns = [c for c in ln["chars"] if c["text"].strip()]
+        left_ns = [c for c in ns if (c["x0"] + c["x1"]) / 2 < best_gx]
+        right_ns = [c for c in ns if (c["x0"] + c["x1"]) / 2 >= best_gx]
+        if left_ns and not right_ns and max(c["x1"] for c in left_ns) >= best_gx - near:
+            left_anchored += 1
+        if right_ns and not left_ns and min(c["x0"] for c in right_ns) <= best_gx + near:
+            right_anchored += 1
+    if left_anchored < 4 or right_anchored < 4:
+        return None
+    return best_n, float(best_gx)
+
+
+def _has_table_grid_across_gutter(page, gutter: float) -> bool:
+    """中线被多条横线/细长矩形跨过时是表格或时间表网格，不是可拆成两栏的版块海报。"""
+    ys: set[int] = set()
+    for ln in list(page.lines) + list(page.rects):
+        w = ln["x1"] - ln["x0"]
+        h = ln["bottom"] - ln["top"]
+        if w > 0 and h <= 4 and ln["x0"] < gutter - 2 and ln["x1"] > gutter + 2:
+            ys.add(round((ln["top"] + ln["bottom"]) / 2 / 3))
+    return len(ys) >= 2
+
+
+def _split_multicolumn_lines(page, lines: list[dict]) -> list[dict]:
+    """双栏海报/公告按栏切分并恢复阅读顺序：标题→通栏元素→左栏→右栏。
+
+    同一视觉行中被 pdfplumber 合并的左右栏文字按分栏中线拆成两条独立行；真正跨栏的连续
+    文本行保留为通栏锚点。标题区（首个通栏锚点以上、栏外）不标 column，交给普通标题逻辑；
+    其余栏内行标记 L/R，跨栏行标记 F，供 build_sections 按栏内版块聚合，避免逐条粗体
+    被当成标题拆散同一流程。
+    """
+    if not _is_block_poster_layout(page):
+        return lines
+    detected = _detect_two_column_gutter(page, lines)
+    if detected is None:
+        return lines
+    _, gutter = detected
+    if _has_table_grid_across_gutter(page, gutter):
+        return lines
+    width = page.width
+    min_gap = max(8.0, width * 0.015)
+    text_kwargs = {"x_tolerance_ratio": X_TOL_RATIO} if lacks_spaces(page) else {"x_tolerance": 1}
+    items: list[tuple[str, dict]] = []
+    for ln in lines:
+        chars = sorted(ln["chars"], key=lambda c: c["x0"])
+        nonspace = [c for c in chars if c["text"].strip()]
+        left = [c for c in chars if (c["x0"] + c["x1"]) / 2 < gutter]
+        right = [c for c in chars if (c["x0"] + c["x1"]) / 2 >= gutter]
+        left_ns = [c for c in nonspace if (c["x0"] + c["x1"]) / 2 < gutter]
+        right_ns = [c for c in nonspace if (c["x0"] + c["x1"]) / 2 >= gutter]
+        if left_ns and right_ns and min(c["x0"] for c in right_ns) - max(c["x1"] for c in left_ns) >= min_gap:
+            fl = _fragment_line(left, text_kwargs)
+            fr = _fragment_line(right, text_kwargs)
+            if fl:
+                items.append(("L", fl))
+            if fr:
+                items.append(("R", fr))
+        elif not left_ns and not right_ns:
+            items.append(("F", {k: ln[k] for k in ("text", "x0", "x1", "top", "bottom", "chars")}))
+        elif left_ns and right_ns and len(left_ns) >= 3 and len(right_ns) >= 3 \
+                and ln["x0"] < gutter - width * 0.12 and ln["x1"] > gutter + width * 0.12:
+            # 跨越分栏中线且两侧都有实质文字：真正的通栏文本（如顶部须知/底部公告）
+            items.append(("F", {k: ln[k] for k in ("text", "x0", "x1", "top", "bottom", "chars")}))
+        else:
+            # 仅少数标点/尾字越过中线，按多数文字所在栏归属，避免把栏内行误当通栏锚点
+            col = "L" if len(left_ns) >= len(right_ns) else "R"
+            items.append((col, {k: ln[k] for k in ("text", "x0", "x1", "top", "bottom", "chars")}))
+
+    full_width = sorted([x for c, x in items if c == "F"], key=lambda x: x["top"])
+    first_anchor_top = full_width[0]["top"] if full_width else float("-inf")
+    ordered: list[dict] = []
+    prev_top = -1e9
+    anchors = full_width
+    for anchor in anchors:
+        for col in ("L", "R"):
+            seg = sorted([x for c, x in items if c == col and prev_top <= x["top"] < anchor["top"]],
+                         key=lambda x: (x["top"], x["x0"]))
+            for x in seg:
+                x["column"] = "L" if col == "L" else "R"
+                ordered.append(x)
+        a = dict(anchor)
+        a["column"] = "F"
+        ordered.append(a)
+        prev_top = anchor["top"]
+    for col in ("L", "R"):
+        seg = sorted([x for c, x in items if c == col and x["top"] >= prev_top],
+                     key=lambda x: (x["top"], x["x0"]))
+        for x in seg:
+            x["column"] = "L" if col == "L" else "R"
+            ordered.append(x)
+    # 首个通栏锚点以上的左侧标题不算栏内块，保留原文字并清除栏标记
+    for x in ordered:
+        if x["top"] < first_anchor_top:
+            x["column"] = None
+    return ordered
+
+
 def page_text_lines(page) -> list[dict]:
     """一页的文字行（带字符）。
 
@@ -115,14 +310,15 @@ def page_text_lines(page) -> list[dict]:
     """
     page = visible(page)
     if not lacks_spaces(page):
-        return page.extract_text_lines(return_chars=True)
-    upright = page.filter(lambda o: o.get("object_type") != "char" or o.get("upright", True))
-    rotated = page.filter(lambda o: o.get("object_type") == "char" and not o.get("upright", True))
-    lines = upright.extract_text_lines(return_chars=True, x_tolerance_ratio=X_TOL_RATIO)
-    if rotated.chars:
-        lines += rotated.extract_text_lines(return_chars=True)
-        lines.sort(key=lambda ln: (round(ln["top"]), ln["x0"]))
-    return lines
+        lines = page.extract_text_lines(return_chars=True)
+    else:
+        upright = page.filter(lambda o: o.get("object_type") != "char" or o.get("upright", True))
+        rotated = page.filter(lambda o: o.get("object_type") == "char" and not o.get("upright", True))
+        lines = upright.extract_text_lines(return_chars=True, x_tolerance_ratio=X_TOL_RATIO)
+        if rotated.chars:
+            lines += rotated.extract_text_lines(return_chars=True)
+            lines.sort(key=lambda ln: (round(ln["top"]), ln["x0"]))
+    return _split_multicolumn_lines(page, lines)
 
 
 def extract_lines(path: Path) -> list[Line]:
@@ -149,7 +345,8 @@ def extract_lines(path: Path) -> list[Line]:
                     continue
                 size = Counter(round(c["size"], 1) for c in chars).most_common(1)[0][0]
                 bold = sum("Bold" in c["fontname"] for c in chars) / len(chars) > 0.8
-                lines.append(Line(page=page_no, text=text, size=size, bold=bold))
+                lines.append(Line(page=page_no, text=text, size=size, bold=bold,
+                                   top=ln["top"], bottom=ln["bottom"], column=ln.get("column")))
     return lines
 
 
@@ -256,7 +453,63 @@ def build_sections(doc_id: str, title: str, lines: list[Line]) -> list[Section]:
             level1 = sec
         return sec
 
-    for ln in lines:
+    def _column_layout_items():
+        """多栏页按版块聚合：同栏内垂直间隔明显大于普通行距时开新版块。"""
+        body = body_size(lines) or 12.0
+        block_gap = max(24.0, body * 2.7)
+        buf: list[Line] = []
+
+        def flush():
+            blocks: list[list[Line]] = []
+            cur: list[Line] = []
+            prev: Line | None = None
+            for x in buf:
+                if prev is None or x.page != prev.page or x.column != prev.column or x.top - prev.bottom > block_gap:
+                    if cur:
+                        blocks.append(cur)
+                    cur = [x]
+                else:
+                    cur.append(x)
+                prev = x
+            if cur:
+                blocks.append(cur)
+            return blocks
+
+        for ln in lines:
+            if ln.column in ("L", "R"):
+                buf.append(ln)
+            else:
+                if buf:
+                    for block in flush():
+                        yield block
+                    buf = []
+                if ln.column == "F":
+                    yield [ln]
+                else:
+                    yield ln
+        if buf:
+            for block in flush():
+                yield block
+
+    for item in _column_layout_items():
+        if isinstance(item, list):
+            first = item[0]
+            if not is_heading_candidate(first) and current.page_start == first.page:
+                # 版块间空白拉开的小字脚注/页脚（如 "*depuis un poste fixe"）不是新标题，
+                # 归回上一节正文，避免被切成孤立的标题章节。
+                current.text.extend(ln.text for ln in item)
+                current.page_end = max(ln.page for ln in item)
+                continue
+            heading = re.sub(r"\s+", " ", first.text).strip()
+            sec = new_section(2, "heading", heading, None, first.page)
+            sec.layout_block = True
+            # 标题行本身也在路径里；正文保留后续行（单行版块把该行同时保留为正文防丢引用）
+            sec.text = [ln.text for ln in (item[1:] if len(item) > 1 else item)]
+            sec.page_end = max(ln.page for ln in item)
+            current = sec
+            last_heading_size = None
+            continue
+        ln = item
         if ln.table:                                 # 表格：每一行写成"表头: 值 | …"，切 chunk 时一行一块
             header = list(ln.table[0])
             body = list(ln.table[1:])

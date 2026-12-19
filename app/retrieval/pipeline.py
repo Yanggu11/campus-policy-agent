@@ -8,6 +8,7 @@ from typing import Callable, Literal
 
 import psycopg
 
+from app.campuses import question_campus, strip_campus_terms
 from app.retrieval.bm25 import BM25Index
 from app.retrieval.diversify import diversify
 from app.retrieval.embed import Embedder
@@ -35,7 +36,7 @@ class Result:
 def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
              q: str, k: int, mode: Mode, use_rewrite: bool, include_private: bool,
              has_vectors: bool, rw: Rewrite | None = None, dedupe: bool = True,
-             versions: bool = False, as_of: date | None = None) -> Result:
+             versions: bool = False, as_of: date | None = None, campus: str | None = None) -> Result:
     """rw：评测时传入存盘的改写结果，保证重复跑结果一致（大模型改写不稳定，见决策 004）。
 
     versions：版本规则（docs/version-chain.md 第 8 节）。去重后按 as_of（默认今天）和问题里的学年标注版本状态，
@@ -45,12 +46,15 @@ def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[
     """
     if mode != "bm25" and not has_vectors:
         mode = "bm25"                                     # 还没生成向量时退回 BM25，返回里如实写明
+    if campus is None:
+        campus = question_campus(q)
     if rw is None:
         rw = rewrite(q) if use_rewrite else Rewrite(q)
     n = max(30, k * 6)                                    # 多取候选，去重会合并掉一部分
     bm25_lists: list[list[tuple[str, float]]] = []
     if mode in ("bm25", "hybrid"):
-        bm25_lists = [index.search(x, n) for x in rw.queries]
+        bm25_queries = [strip_campus_terms(x) for x in rw.queries] if campus else rw.queries
+        bm25_lists = [index.search(x, n) for x in bm25_queries]
     vecs: list[list[float]] = []
     vec_lists: list[list[tuple[str, float]]] = []
     if mode in ("vector", "hybrid"):
@@ -82,11 +86,23 @@ def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[
     ranked = weighted_rrf(weighted_lists) if len(weighted_lists) > 1 else (
         weighted_lists[0][1] if weighted_lists else []
     )
-    hits = fetch_hits(conn, ranked, include_private)
+    hits = fetch_hits(conn, ranked, include_private, campus=campus)
+    # 仅对校区明确匹配的短通知放宽每份文档的段落数，保留跨章节步骤。
+    short_docs: set[str] = set()
+    if campus and dedupe:
+        scoped = {h.doc_id for h in hits if campus in h.scope.get("campus", [])}
+        if scoped:
+            short_docs = {row[0] for row in conn.execute(
+                "SELECT s.doc_id FROM chunk c JOIN section s ON s.section_id = c.section_id "
+                "WHERE s.doc_id = ANY(%s) GROUP BY s.doc_id HAVING count(*) <= 8",
+                (sorted(scoped),),
+            )}
     use_versions = versions and dedupe and mode != "bm25"  # 补同族版本要用向量找对应段落
-    hits = diversify(hits, k + (4 if use_versions else 0)) if dedupe else hits[:k]   # 版本规则会并掉几条：多取几条备用
+    if dedupe:
+        hits = diversify(hits, k + (4 if use_versions else 0),
+                         per_doc=lambda doc: 4 if doc in short_docs else 2)
     if use_versions:
-        hits = apply_versions(conn, hits, q, as_of or date.today(), model, include_private)
+        hits = apply_versions(conn, hits, q, as_of or date.today(), model, include_private, campus=campus)
     hits = hits[:k]
     return Result(hits, mode, rw)
 
@@ -109,8 +125,9 @@ def retrieve_more(conn: psycopg.Connection, index: BM25Index, get_embedder: Call
     RRF 合并的分数变了，公开索引 55 题里 32 题、全量索引 60 题里 42 题的前 6 条跟着变。第一轮保持不动，
     补检索只在 1–2 成的题上发生，多一次检索（几百毫秒）可以接受。
     """
+    campus = question_campus(q)
     first = retrieve(conn, index, get_embedder, model, q, pool, "hybrid", True, include_private, has_vectors,
-                     rw=rw, versions=versions, as_of=as_of).hits
+                     rw=rw, versions=versions, as_of=as_of, campus=campus).hits
     picked: list[Hit] = []
 
     def add(h: Hit) -> None:
@@ -123,6 +140,6 @@ def retrieve_more(conn: psycopg.Connection, index: BM25Index, get_embedder: Call
         add(h)
     for eq in extra_queries:
         for h in retrieve(conn, index, get_embedder, model, eq, per_query, "hybrid", False, include_private,
-                          has_vectors, rw=Rewrite(eq), versions=versions, as_of=as_of).hits:
+                          has_vectors, rw=Rewrite(eq), versions=versions, as_of=as_of, campus=campus).hits:
             add(h)
     return picked

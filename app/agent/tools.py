@@ -22,6 +22,7 @@ from typing import Any, Callable, Literal
 import psycopg
 
 from app.agent.run import AskOptions
+from app.campuses import question_campus
 from app.retrieval.bm25 import BM25Index
 from app.retrieval.diversify import MAX_SECTION_CHARS, merge_sections
 from app.retrieval.embed import Embedder
@@ -379,6 +380,7 @@ def search_more(ctx: ToolCtx, queries: list[str], limit: int = 4, *, per_query: 
             from_base, from_query = len(hits), 0
         else:
             query_hits: list[Hit] = []
+            campus = question_campus(ctx.question)
             for eq in clean:
                 query_hits.extend(
                     retrieve(
@@ -386,6 +388,7 @@ def search_more(ctx: ToolCtx, queries: list[str], limit: int = 4, *, per_query: 
                         eq, per_query, "hybrid", False,
                         ctx.include_private, ctx.has_vectors,
                         rw=Rewrite(eq), versions=ctx.versions, as_of=ctx.as_of,
+                        campus=campus,
                     ).hits
                 )
             # 1 个新词预留 1 席，多词最多预留 limit // 2 席（limit=1 时给新词 1 席），不足由原查询补满
@@ -508,7 +511,7 @@ def read_section(ctx: ToolCtx, hit: Hit, *, max_chars: int = MAX_SECTION_CHARS) 
             )
 
         prioritized = _prioritize_section_chunks(rows, anchor_cids)
-        fetched = fetch_hits(ctx.conn, prioritized, ctx.include_private)
+        fetched = fetch_hits(ctx.conn, prioritized, ctx.include_private, campus=question_campus(ctx.question))
         if not fetched:
             ms = round((time.perf_counter() - t0) * 1000)
             return ToolResult(
@@ -647,7 +650,7 @@ def versions_for(ctx: ToolCtx, hit: Hit, academic_year: str | None = None) -> To
                     cid = _nearest_chunk(ctx.conn, target_doc, like_cid, ctx.model)
                     if cid is None or cid in existing_chunks:
                         continue
-                    got = fetch_hits(ctx.conn, [(cid, hit.score)], ctx.include_private)
+                    got = fetch_hits(ctx.conn, [(cid, hit.score)], ctx.include_private, campus=question_campus(ctx.question))
                     if not got:
                         continue
                     g = got[0]

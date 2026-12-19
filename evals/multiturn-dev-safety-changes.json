@@ -1,0 +1,395 @@
+{
+  "created_at": "2026-12-19",
+  "source_snapshot": "evals/multiturn-dev-revised.jsonl",
+  "reason": "双栏安全海报重新分栏后，安全类轮次的要点、证据引文与禁止混用说明按原海报版面核对；旧快照不改。",
+  "affected_turns": {
+    "mt-01#1": {
+      "points": {
+        "old": [
+          "校内座机拨 333，或拨 03 20 33 53 53"
+        ],
+        "new": [
+          "先拨 15（SAMU），说明位置 «Campus cité scientifique»（集合点 «4 cantons»）",
+          "再拨 03 20 43 44 44 校园安保（PC CAMPUS-SÉCURITÉ），协助急救车进入",
+          "按内部流程拨 333（校内座机）或 03 20 33 53 53",
+          "非办公时间除 C7 外，按海报联系 7777（校内座机）或 06 08 85 16 11，C7 另有安排"
+        ]
+      },
+      "evidence": {
+        "old": [
+          [
+            {
+              "doc_id": "cl-090",
+              "quote": "COMPOSEZ LE 333* ou (0) 03 20 33 53 53"
+            },
+            {
+              "doc_id": "cl-050",
+              "quote": "DIAL EITHER 333* OR (0) 03.20.33.53.53"
+            }
+          ]
+        ],
+        "new": [
+          [
+            {
+              "doc_id": "cl-090",
+              "quote": "APPELEZ LE (0) (SAMU) Annoncez : «Campus cité scientifique»"
+            },
+            {
+              "doc_id": "cl-050",
+              "quote": "DIAL (0) 15 (AMBULANCE)"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-090",
+              "quote": "2 Composez le : (0) 03 20 43 44 44"
+            },
+            {
+              "doc_id": "cl-050",
+              "quote": "2 Dial (0) 03.20.43.44.44 PC CAMPUS SECURITY"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-090",
+              "quote": "COMPOSEZ LE 333* ou (0) 03 20 33 53 53"
+            },
+            {
+              "doc_id": "cl-050",
+              "quote": "DIAL EITHER 333* OR (0) 03.20.33.53.53"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-090",
+              "quote": "composez le 7777* ou (0) 06 08 85 16 11"
+            },
+            {
+              "doc_id": "cl-050",
+              "quote": "7777* or (0) 06.08.85.16.11"
+            }
+          ]
+        ]
+      },
+      "must_not_say": {
+        "old": [],
+        "new": [
+          "不得把 Lens 的内部联络方式或地址用于 Villeneuve，不得混淆不同警情的流程"
+        ]
+      }
+    },
+    "mt-01#2": {
+      "points": {
+        "old": [
+          "先打 15（SAMU）",
+          "再按内部流程拨 10 或 03 21 74 85 85"
+        ],
+        "new": [
+          "先拨 15（SAMU），说明地址 «IG2I - 13 rue Jean Souvraz - Lens»",
+          "再按内部流程拨 10 或 03 21 74 85 85",
+          "非办公时间拨 06 08 85 16 11（astreinte de Centrale Lille）"
+        ]
+      },
+      "evidence": {
+        "old": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "APPELEZ LE (0) 15 (SAMU)"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "COMPOSEZ LE 10* ou (0) 03 21 74 85 85"
+            }
+          ]
+        ],
+        "new": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "APPELEZ LE (0) 15 (SAMU) Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "COMPOSEZ LE 10* ou (0) 03 21 74 85 85"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "le 06 08 85 16 11"
+            }
+          ]
+        ]
+      },
+      "must_not_say": {
+        "old": [
+          "333"
+        ],
+        "new": [
+          "不得出现 Villeneuve 专属的 333、7777、03 20 33 53 53、Campus cité scientifique 或 4 cantons"
+        ]
+      }
+    },
+    "mt-03#1": {
+      "evidence": {
+        "old": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "(pompiers) le point de rassemblement] Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            },
+            {
+              "doc_id": "cl-091",
+              "quote": "APPLIQUEZ ENSUITE LA PROCÉDURE] Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            }
+          ]
+        ],
+        "new": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "(SAMU) Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            },
+            {
+              "doc_id": "cl-091",
+              "quote": "(pompiers) Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            }
+          ]
+        ]
+      }
+    },
+    "mt-03#2": {
+      "points": {
+        "old": [
+          "先打 15（SAMU）",
+          "再拨 10 或 03 21 74 85 85"
+        ],
+        "new": [
+          "先拨 15（SAMU），说明地址 «IG2I - 13 rue Jean Souvraz - Lens»",
+          "再按内部流程拨 10 或 03 21 74 85 85",
+          "非办公时间拨 06 08 85 16 11（astreinte de Centrale Lille）"
+        ]
+      },
+      "evidence": {
+        "old": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "APPELEZ LE (0) 15 (SAMU)"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "COMPOSEZ LE 10* ou (0) 03 21 74 85 85"
+            }
+          ]
+        ],
+        "new": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "APPELEZ LE (0) 15 (SAMU) Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "COMPOSEZ LE 10* ou (0) 03 21 74 85 85"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "le 06 08 85 16 11"
+            }
+          ]
+        ]
+      },
+      "must_not_say": {
+        "old": [
+          "333"
+        ],
+        "new": [
+          "不得出现 Villeneuve 专属的 333、7777、03 20 33 53 53、Campus cité scientifique 或 4 cantons"
+        ]
+      }
+    },
+    "mt-06#2": {
+      "evidence": {
+        "old": [
+          [
+            {
+              "doc_id": "cl-090",
+              "quote": "au bât. F de la résidence de Vinci"
+            },
+            {
+              "doc_id": "cl-076",
+              "quote": "au bâtiment F de la résidence Vinci"
+            },
+            {
+              "doc_id": "cl-077",
+              "quote": "in Building F of the Vinci residence"
+            },
+            {
+              "doc_id": "cl-050",
+              "quote": "F-Building for the Leonard de Vinci hall of residence"
+            }
+          ]
+        ],
+        "new": [
+          [
+            {
+              "doc_id": "cl-090",
+              "quote": "au bât. F de la résidence de Vinci"
+            },
+            {
+              "doc_id": "cl-076",
+              "quote": "au bâtiment F de la résidence Vinci"
+            },
+            {
+              "doc_id": "cl-077",
+              "quote": "in Building F of the Vinci residence"
+            },
+            {
+              "doc_id": "cl-050",
+              "quote": "F-Building at the Léonard de Vinci residence hall"
+            }
+          ]
+        ]
+      }
+    },
+    "mt-13#2": {
+      "evidence": {
+        "old": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "(pompiers) le point de rassemblement] Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            },
+            {
+              "doc_id": "cl-091",
+              "quote": "APPLIQUEZ ENSUITE LA PROCÉDURE] Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            }
+          ]
+        ],
+        "new": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "(SAMU) Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            },
+            {
+              "doc_id": "cl-091",
+              "quote": "(pompiers) Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            }
+          ]
+        ]
+      }
+    },
+    "mt-14#1": {
+      "points": {
+        "old": [
+          "appeler le 15 (SAMU)",
+          "puis le 10 ou le 03 21 74 85 85"
+        ],
+        "new": [
+          "appeler le 15 (SAMU) et annoncer l’adresse « IG2I - 13 rue Jean Souvraz - Lens »",
+          "puis composer le 10 ou le 03 21 74 85 85",
+          "en dehors des heures de bureau, appeler le 06 08 85 16 11 (astreinte de Centrale Lille)"
+        ]
+      },
+      "evidence": {
+        "old": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "APPELEZ LE (0) 15 (SAMU)"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "COMPOSEZ LE 10* ou (0) 03 21 74 85 85"
+            }
+          ]
+        ],
+        "new": [
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "APPELEZ LE (0) 15 (SAMU) Annoncez : «IG2I - 13 rue Jean Souvraz - Lens»"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "COMPOSEZ LE 10* ou (0) 03 21 74 85 85"
+            }
+          ],
+          [
+            {
+              "doc_id": "cl-091",
+              "quote": "le 06 08 85 16 11"
+            }
+          ]
+        ]
+      },
+      "must_not_say": {
+        "old": [],
+        "new": [
+          "ne pas donner les informations propres à Villeneuve d’Ascq : 333, 7777, 03 20 33 53 53, Campus cité scientifique, 4 cantons"
+        ]
+      }
+    },
+    "mt-14#2": {
+      "evidence": {
+        "old": [
+          [
+            {
+              "doc_id": "cl-090",
+              "quote": "au bât. F de la résidence de Vinci"
+            },
+            {
+              "doc_id": "cl-076",
+              "quote": "au bâtiment F de la résidence Vinci"
+            },
+            {
+              "doc_id": "cl-077",
+              "quote": "in Building F of the Vinci residence"
+            },
+            {
+              "doc_id": "cl-050",
+              "quote": "F-Building for the Leonard de Vinci hall of residence"
+            }
+          ]
+        ],
+        "new": [
+          [
+            {
+              "doc_id": "cl-090",
+              "quote": "au bât. F de la résidence de Vinci"
+            },
+            {
+              "doc_id": "cl-076",
+              "quote": "au bâtiment F de la résidence Vinci"
+            },
+            {
+              "doc_id": "cl-077",
+              "quote": "in Building F of the Vinci residence"
+            },
+            {
+              "doc_id": "cl-050",
+              "quote": "F-Building at the Léonard de Vinci residence hall"
+            }
+          ]
+        ]
+      }
+    }
+  }
+}

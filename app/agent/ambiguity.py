@@ -21,12 +21,11 @@ from typing import Any, Literal
 import psycopg
 
 from app.agent.slots import _AY_SPAN_RE, _QUESTION_WORD_RE, _SLOT_PATTERNS, extract_slots
+from app.campuses import CAMPUSES, single_campus_in_text
 from app.agent.tools import ToolCtx, versions_for
 from app.retrieval.hits import Hit
 from app.retrieval.versioning import academic_year_of, lookup_versions, target_year
 
-CAMPUS_VILLENEUVE_DOC = "cl-090"
-CAMPUS_LENS_DOC = "cl-091"
 
 # 表格列头识别（兼容旧错位行的 "Master’s programmes:" / "ETNI Master’s programmes:"，
 # 以及修正列序后的五个项目列：École Centrale de Lille / ENSCL / ITEEM / IG2I / Master）
@@ -765,13 +764,32 @@ def evaluate_gate(
                                 f"按用户已确认学院 {known_school} 回答；如分年级请分别说明。"
                             )
 
-    # 4) C 规则：前 6 条同时命中 Villeneuve (cl-090) 与 Lens (cl-091) 且未指定校区 → 2 种答案直接都答
+    if known_campus:
+        dec.extra_notes.append(
+            f"用户已明确校区：{known_campus}。只依据适用于该校区的资料回答；"
+            "其他校区的专属流程或联系方式不要套用，两校区共用的条款可保留。"
+        )
+
+    # 4) C 规则：前 6 条资料涉及两个不同校区的适用范围且用户未指定校区 → 两种答案都列出
     if not known_campus:
-        top_docs = {h.doc_id for h in working_hits[:6] if h.doc_id}
-        if CAMPUS_VILLENEUVE_DOC in top_docs and CAMPUS_LENS_DOC in top_docs:
+        hit_campuses = {c for h in working_hits[:6] if (c := _hit_campus(h))}
+        if len(hit_campuses) >= 2:
+            names = "、".join(c for c in CAMPUSES if c in hit_campuses)
             dec.triggered_rule = "C"
             dec.extra_notes.append(
-                "资料按校区（Villeneuve d'Ascq 与 Lens）分别规定，共 2 种情况；请两种都清楚列出，并在末尾提示用户可告知所在校区。"
+                f"资料按校区（{names}）分别规定，共 {len(hit_campuses)} 种情况；"
+                "请分别清楚列出，并在末尾提示用户可告知所在校区。"
             )
 
     return dec
+
+
+def _hit_campus(h: Hit) -> str | None:
+    """从入库适用范围（scope）读取校区；旧库无 scope 时按标题/路径/正文的校区标识兜底。"""
+    sc = h.scope if isinstance(h.scope, dict) else {}
+    camp = sc.get("campus")
+    if isinstance(camp, str) and camp in CAMPUSES:
+        return camp
+    if isinstance(camp, (list, tuple)):
+        return camp[0] if len(camp) == 1 and camp[0] in CAMPUSES else None
+    return single_campus_in_text(" ".join([h.title or "", *(h.path or []), h.text or ""]))

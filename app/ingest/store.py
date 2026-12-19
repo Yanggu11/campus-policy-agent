@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from app.ingest.manifest import DocRecord
 from app.ingest.models import Chunk, Section
+from app.ingest.scope import chunk_scope, section_campus_scopes
 
 
 def doc_kind(rec: DocRecord) -> str:
@@ -63,6 +64,7 @@ def write_document(conn: psycopg.Connection, rec: DocRecord,
              rec.local_path, rec.sha256, _date(rec.downloaded_at)),
         )
         conn.execute("DELETE FROM section WHERE doc_id = %s", (rec.doc_id,))   # chunk、向量跟着级联删除
+        scopes = section_campus_scopes(sections)
         with conn.cursor() as cur:
             cur.executemany(        # sections 的顺序是先父后子，外键不会出错
                 """INSERT INTO section (section_id, doc_id, parent_id, level, kind, number, heading,
@@ -73,6 +75,7 @@ def write_document(conn: psycopg.Connection, rec: DocRecord,
             cur.executemany(
                 """INSERT INTO chunk (chunk_id, section_id, seq, text, lang, char_count, scope, content_hash)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                [(c.chunk_id, c.section_id, c.seq, c.text, c.lang, c.char_count, Jsonb({}),
+                [(c.chunk_id, c.section_id, c.seq, c.text, c.lang, c.char_count,
+                  Jsonb(chunk_scope(scopes.get(c.section_id))),
                   hashlib.sha256(c.text.encode()).hexdigest()) for c in chunks],
             )

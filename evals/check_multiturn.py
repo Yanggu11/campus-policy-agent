@@ -22,12 +22,15 @@ from pathlib import Path
 
 from evals.common import EVALS_DIR, LANGS, PRIVATE_DIR, normalize
 
-DATASETS = ("original", "revised")
+DATASETS = ("original", "revised", "safety")
 PUBLIC_FILE = EVALS_DIR / "multiturn-dev.jsonl"
 PRIVATE_FILE = PRIVATE_DIR / "multiturn-dev.jsonl"
 REVISED_PUBLIC_FILE = EVALS_DIR / "multiturn-dev-revised.jsonl"
 REVISED_PRIVATE_FILE = PRIVATE_DIR / "multiturn-dev-revised.jsonl"
+SAFETY_PUBLIC_FILE = EVALS_DIR / "multiturn-dev-safety.jsonl"
+SAFETY_PRIVATE_FILE = PRIVATE_DIR / "multiturn-dev-safety.jsonl"
 PRIVATE_EXTRA = PRIVATE_DIR / "multiturn-dev-extra-evidence.json"   # {"mt-01#1": {"0": [证据, ...]}}
+SAFETY_EXTRA = PRIVATE_DIR / "multiturn-dev-safety-extra-evidence.json"
 
 TAGS = ("简单省略", "复杂指代", "用户纠正", "主动追问", "无需追问", "等待追问时换题", "跨话题污染", "跨学年")
 ACTIONS = ("ask", "choose", "type")
@@ -63,8 +66,11 @@ def load_dialogues(private: bool = False, dataset: str = "original") -> list[dic
         raise ValueError(f"未知数据集：{dataset}")
     def read(p: Path) -> list[dict]:
         return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
-    pub = REVISED_PUBLIC_FILE if dataset == "revised" else PUBLIC_FILE
-    priv = REVISED_PRIVATE_FILE if dataset == "revised" else PRIVATE_FILE
+    pub, priv = {
+        "original": (PUBLIC_FILE, PRIVATE_FILE),
+        "revised": (REVISED_PUBLIC_FILE, REVISED_PRIVATE_FILE),
+        "safety": (SAFETY_PUBLIC_FILE, SAFETY_PRIVATE_FILE),
+    }[dataset]
     out = [d | {"private": False} for d in read(pub)]
     if not private:
         return out
@@ -72,12 +78,13 @@ def load_dialogues(private: bool = False, dataset: str = "original") -> list[dic
         out += [d | {"private": True} for d in read(priv)]
     else:
         raise FileNotFoundError(f"缺少私有对话文件：{priv}（无法执行私有数据集 {dataset} 的评测，请先准备私有数据）")
-    if PRIVATE_EXTRA.exists():
-        extra = json.loads(PRIVATE_EXTRA.read_text(encoding="utf-8"))
+    extra_path = SAFETY_EXTRA if dataset == "safety" else PRIVATE_EXTRA
+    if extra_path.exists():
+        extra = json.loads(extra_path.read_text(encoding="utf-8"))
         turns = {f"{d['id']}#{t['t']}": t for d in out for t in d.get("turns", [])}
         for key, groups in extra.items():
             if key not in turns:
-                raise ValueError(f"{PRIVATE_EXTRA.name}：没有轮次 {key}")
+                raise ValueError(f"{extra_path.name}：没有轮次 {key}")
             t = turns[key]
             t["evidence"] = [list(g) for g in t["evidence"]]
             for g, evs in groups.items():
@@ -312,7 +319,7 @@ def render(s: dict) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--private", action="store_true", help="合并 evals/private/ 的多轮对话和补充证据，对全部文档核对")
-    ap.add_argument("--dataset", choices=DATASETS, default="original", help="original 旧版基线；revised 原表复核修订版")
+    ap.add_argument("--dataset", choices=DATASETS, default="original", help="original 旧版基线；revised 原表复核修订版；safety 安全海报复核版")
     ap.add_argument("--no-db", action="store_true", help="只查结构，不连库")
     args = ap.parse_args()
     dialogues = load_dialogues(args.private, args.dataset)

@@ -58,6 +58,8 @@ def _patch_llm(monkeypatch: pytest.MonkeyPatch, script: list[dict]):
 
     monkeypatch.setattr(answer_mod, "has_key", lambda role="answer": True)
     monkeypatch.setattr(answer_mod, "chat_json", fake_chat_json)
+    # 同上：graph_mod 绑定的 has_key 不受 answer_mod 属性替换影响，必须单独模拟为有密钥
+    monkeypatch.setattr(graph_mod, "has_key", lambda role="answer": True)
     return calls
 
 

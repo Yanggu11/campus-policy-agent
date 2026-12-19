@@ -129,6 +129,9 @@ def _patch_llm(monkeypatch: pytest.MonkeyPatch, script: list[Any]):
 
     monkeypatch.setattr(answer_mod, "has_key", lambda role="answer": True)
     monkeypatch.setattr(answer_mod, "chat_json", fake_chat_json)
+    # graph 模块在导入时直接绑定了 has_key；测试里模拟“有可用生成模型”时必须同时替换，
+    # 否则无真实密钥的公开副本会把已模拟的生成调用计为 0 次（依赖 .env 密钥的假象）。
+    monkeypatch.setattr(graph_mod, "has_key", lambda role="answer": True)
     return calls
 
 

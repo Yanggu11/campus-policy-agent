@@ -250,7 +250,7 @@ def _nearest_chunk(conn: psycopg.Connection, doc_id: str, like_chunk: str, model
 
 
 def apply_versions(conn: psycopg.Connection, hits: list[Hit], q: str, as_of: date, model: str,
-                   include_private: bool, extra: int = 2) -> list[Hit]:
+                   include_private: bool, extra: int = 2, *, campus: str | None = None) -> list[Hit]:
     """给每条结果标版本状态；把同族里更合适的版本补进来（最多 extra 条，接在触发它的那条前面）；
     过时版本的段落和结果里新版的对应段落正文逐字相同（规范化后）时，并进新版那一条（记在 also_in），
     把位置让给别的资料：内容一样的旧版只会挤占名额。内容不同的旧版留着，版本题要的正是它。
@@ -280,7 +280,7 @@ def apply_versions(conn: psycopg.Connection, hits: list[Hit], q: str, as_of: dat
                 cid = _nearest_chunk(conn, d, h.chunk_ids[0], model)
                 if cid is None or cid in chunks:
                     continue
-                got = fetch_hits(conn, [(cid, h.score)], include_private)
+                got = fetch_hits(conn, [(cid, h.score)], include_private, campus=campus)
                 if got and got[0].section_id not in sections:
                     g = got[0]
                     sg = status_of(meta[d], meta, as_of, tgt)

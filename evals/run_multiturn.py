@@ -894,7 +894,7 @@ def result_path(args) -> Path:
     if args.mode != "sim" and runopts.custom_config():
         raw = json.dumps(llm_summary(), sort_keys=True).encode("utf-8")
         cfg = "-cfg" + hashlib.sha256(raw).hexdigest()[:6]
-    dataset_suffix = "-revised" if getattr(args, "dataset", "original") == "revised" else ""
+    dataset_suffix = {"revised": "-revised", "safety": "-safety"}.get(getattr(args, "dataset", "original"), "")
     name = f"multiturn-{args.mode}-{args.phase}" + ("" if args.mode == "sim" else f"-{settings.llm_preset}") + cfg \
            + dataset_suffix + (f"-{args.tag}" if args.tag else "")
     return results_dir(args.private) / f"{name}.json"
@@ -918,7 +918,7 @@ def parse_args(argv=None):
     ap.add_argument("--mode", choices=MODES, default="replay", help="replay 只读回放缓存；sim 确定性模拟；live 真实调用（付费）")
     ap.add_argument("--phase", choices=PHASES, default="rewrite", help="rewrite 付费改写评测；full 完整回答评测")
     ap.add_argument("--private", action="store_true", help="全量索引 + 非公开对话；结果写到 evals/private/results/")
-    ap.add_argument("--dataset", choices=DATASETS, default="original", help="original 旧版基线；revised 原表复核修订版")
+    ap.add_argument("--dataset", choices=DATASETS, default="original", help="original 旧版基线；revised 原表复核修订版；safety 安全海报复核版")
     ap.add_argument("--llm", choices=sorted(PRESETS), help="dev：千问；formal：DeepSeek。默认读 LLM_PRESET")
     ap.add_argument("--dialogue", action="append", help="只跑指定的对话编号，可重复")
     ap.add_argument("--judge", action="store_true", help="full 阶段加大模型评判（再多一笔评判费用）")

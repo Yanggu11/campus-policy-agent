@@ -18,6 +18,7 @@
 import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
+from typing import Callable
 
 from app.retrieval.hits import Hit
 
@@ -192,15 +193,16 @@ def merge_translations(hits: list[Hit]) -> list[Hit]:
     return kept
 
 
-def cap_per_doc(hits: list[Hit], per_doc: int) -> list[Hit]:
+def cap_per_doc(hits: list[Hit], per_doc: int | Callable[[str], int]) -> list[Hit]:
     count: dict[str, int] = {}
     out = []
     for h in hits:
-        if count.get(h.doc_id, 0) < per_doc:
+        limit = per_doc(h.doc_id) if callable(per_doc) else per_doc
+        if count.get(h.doc_id, 0) < limit:
             out.append(h)
             count[h.doc_id] = count.get(h.doc_id, 0) + 1
     return out
 
 
-def diversify(hits: list[Hit], k: int, per_doc: int = 2) -> list[Hit]:
+def diversify(hits: list[Hit], k: int, per_doc: int | Callable[[str], int] = 2) -> list[Hit]:
     return cap_per_doc(merge_translations(merge_sections(hits)), per_doc)[:k]

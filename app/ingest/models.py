@@ -10,6 +10,9 @@ class Line:
     size: float = 0.0   # 这一行的主要字号
     bold: bool = False  # 这一行大部分字符是粗体
     table: list[list[str]] | None = None  # 不为空时，这一"行"代表整张表格（第一行是表头）
+    top: float = 0.0    # 原始版面纵坐标（多栏排版分块用；普通行可为 0）
+    bottom: float = 0.0
+    column: str | None = None  # 多栏页行标记：L/R 栏内行，F 跨栏整行；普通页为 None
 
 
 @dataclass
@@ -25,6 +28,7 @@ class Section:
     page_start: int | None = None
     page_end: int | None = None
     text: list[str] = field(default_factory=list)  # 正文行，切 chunk 用，不入库
+    layout_block: bool = False  # 同一张分栏海报上的版块，可用该页标识核对适用范围
 
 
 @dataclass

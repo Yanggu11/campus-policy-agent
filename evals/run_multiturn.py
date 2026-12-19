@@ -44,7 +44,7 @@ from app.llm import PRESETS, collect, llm_summary, use_cache
 from app.retrieval.pipeline import retrieve
 from app.retrieval.rewrite import llm_variants
 from evals import common, cost, multiturn_offline as offline, multiturn_score as score, run_answer, runopts
-from evals.check_multiturn import check_structure, load_dialogues
+from evals.check_multiturn import DATASETS, check_structure, load_dialogues
 from evals.common import EVALS_DIR, PRIVATE_DIR, group_ranks, load_cache, results_dir, retrieval_scores
 from evals.run_retrieval import cached_rewrite
 
@@ -894,13 +894,14 @@ def result_path(args) -> Path:
     if args.mode != "sim" and runopts.custom_config():
         raw = json.dumps(llm_summary(), sort_keys=True).encode("utf-8")
         cfg = "-cfg" + hashlib.sha256(raw).hexdigest()[:6]
+    dataset_suffix = "-revised" if getattr(args, "dataset", "original") == "revised" else ""
     name = f"multiturn-{args.mode}-{args.phase}" + ("" if args.mode == "sim" else f"-{settings.llm_preset}") + cfg \
-           + (f"-{args.tag}" if args.tag else "")
+           + dataset_suffix + (f"-{args.tag}" if args.tag else "")
     return results_dir(args.private) / f"{name}.json"
 
 
-def select_dialogues(private: bool, only: list[str] | None) -> list[dict]:
-    dialogues = load_dialogues(private)
+def select_dialogues(private: bool, only: list[str] | None, dataset: str = "original") -> list[dict]:
+    dialogues = load_dialogues(private, dataset)
     errors = check_structure(dialogues)
     if errors:
         raise SystemExit("数据集结构校验没通过，先运行 python -m evals.check_multiturn：\n" + "\n".join(errors[:10]))
@@ -917,6 +918,7 @@ def parse_args(argv=None):
     ap.add_argument("--mode", choices=MODES, default="replay", help="replay 只读回放缓存；sim 确定性模拟；live 真实调用（付费）")
     ap.add_argument("--phase", choices=PHASES, default="rewrite", help="rewrite 付费改写评测；full 完整回答评测")
     ap.add_argument("--private", action="store_true", help="全量索引 + 非公开对话；结果写到 evals/private/results/")
+    ap.add_argument("--dataset", choices=DATASETS, default="original", help="original 旧版基线；revised 原表复核修订版")
     ap.add_argument("--llm", choices=sorted(PRESETS), help="dev：千问；formal：DeepSeek。默认读 LLM_PRESET")
     ap.add_argument("--dialogue", action="append", help="只跑指定的对话编号，可重复")
     ap.add_argument("--judge", action="store_true", help="full 阶段加大模型评判（再多一笔评判费用）")
@@ -946,7 +948,7 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     if args.llm:
         settings.llm_preset = args.llm
-    dialogues = select_dialogues(args.private, args.dialogue)
+    dialogues = select_dialogues(args.private, args.dialogue, args.dataset)
     gold = load_gold(args.private)
     est = estimate_costs(dialogues, args.phase, not args.no_arms, args.judge and args.phase == "full",
                          not args.no_probe, gold=gold, no_cache=args.no_cache)
@@ -984,7 +986,7 @@ def main(argv=None) -> int:
         has_vec = conn.execute("SELECT EXISTS (SELECT 1 FROM embedding WHERE model = %s)", (settings.embedding_model,)).fetchone()[0]
         env = RunEnv(conn, idx, emb, settings.embedding_model, args.private, has_vec)
         run = execute(env, dialogues, gold, phase=args.phase, arms=not args.no_arms, probe=not args.no_probe)
-        summary, _ = build_summary(run, {"tag": args.tag, "cli": sys.argv[1:] if argv is None else list(argv)},
+        summary, _ = build_summary(run, {"tag": args.tag, "dataset": args.dataset, "cli": sys.argv[1:] if argv is None else list(argv)},
                                    mode=args.mode, phase=args.phase, dialogues=dialogues, gold=gold, env=env,
                                    guard=guard, judge=judge, partial_run=bool(args.dialogue))
     summary["estimate"] = est

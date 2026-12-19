@@ -21,7 +21,7 @@ from app.llm import LLMError, chat_json
 from app.retrieval.hits import Hit
 from app.retrieval.pipeline import Result
 from app.retrieval.rewrite import rewrite
-from evals import common, multiturn_offline as offline, multiturn_score as score, run_multiturn as rm
+from evals import check_multiturn as cm, common, multiturn_offline as offline, multiturn_score as score, run_multiturn as rm
 
 SCHOOLS = ["ENSCL", "ITEEM", "IG2I", "Master"]
 
@@ -554,7 +554,7 @@ def test_offline_context_restores_keys_and_network(monkeypatch):
 
 # ---------- 13. 公开和非公开隔离 ----------
 
-def test_public_run_never_loads_private_dialogues_and_private_results_go_to_private_dir():
+def test_public_run_never_loads_private_dialogues_and_private_results_go_to_private_dir(tmp_path, monkeypatch):
     pub = rm.select_dialogues(False, None)
     assert pub and all(not d["private"] and d["id"].startswith("mt-") for d in pub)
     from types import SimpleNamespace
@@ -562,6 +562,7 @@ def test_public_run_never_loads_private_dialogues_and_private_results_go_to_priv
     p_priv = rm.result_path(SimpleNamespace(mode="sim", phase="rewrite", tag="x", private=True))
     assert common.PRIVATE_DIR not in p_pub.parents and common.PRIVATE_DIR in p_priv.parents
     assert p_pub.name == p_priv.name and p_pub != p_priv
+    _mock_private_file(tmp_path, monkeypatch, "original")
     priv = rm.select_dialogues(True, None)
     assert {d["id"] for d in priv} >= {d["id"] for d in pub}                    # 全量 = 公开 + 非公开，反过来公开不含非公开
 
@@ -847,7 +848,7 @@ def test_bc_paired_compares_only_same_gold_turns_not_mismatched_denominators():
 
 # ---------- 21. Codex 复核回归：P1 费用估算口径 ----------
 
-def test_estimate_breakdown_matches_actual_attach_arms_scope_and_cache_modes():
+def test_estimate_breakdown_matches_actual_attach_arms_scope_and_cache_modes(tmp_path, monkeypatch):
     pub = rm.select_dialogues(False, None)
     bd_pub = rm.estimate_breakdown(pub, "rewrite", arms=True, judge=False, probe=True)
     assert bd_pub["arm_turns_total"] == 34
@@ -858,6 +859,7 @@ def test_estimate_breakdown_matches_actual_attach_arms_scope_and_cache_modes():
     assert bd_gold["arms_c_gold_unique"] == 1
     assert bd_gold["units"]["rewrite"] == bd_pub["units"]["rewrite"] + 1
 
+    _mock_private_file(tmp_path, monkeypatch, "original")
     priv = rm.select_dialogues(True, None)
     bd_priv = rm.estimate_breakdown(priv, "full", arms=True, judge=True, probe=True)
     assert bd_priv["arm_turns_total"] == 36
@@ -935,3 +937,41 @@ def test_report_clearly_separates_arm_a_arm_b_and_actual_session_retrieval():
     assert "B 补全句(单轮改写)" in rep
     assert "实际带历史会话" in rep
     assert "首次/直接错误" in rep and "前序失败跳过" in rep and "未追问取消不可评" in rep
+
+
+def test_revised_dataset_selection_and_result_path_isolated(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    old = rm.select_dialogues(False, None)
+    revised = rm.select_dialogues(False, None, "revised")
+    assert len(old) == len(revised) == 17
+    assert {d["id"] for d in old} == {d["id"] for d in revised}
+    p_old = rm.result_path(SimpleNamespace(mode="replay", phase="rewrite", tag="x", private=False, dataset="original"))
+    p_rev = rm.result_path(SimpleNamespace(mode="replay", phase="rewrite", tag="x", private=False, dataset="revised"))
+    assert "-revised" in p_rev.name and "-revised" not in p_old.name and p_old != p_rev
+    a = rm.parse_args(["--dataset", "revised"])
+    assert a.dataset == "revised"
+    _mock_private_file(tmp_path, monkeypatch, "revised")
+    all_rev = rm.select_dialogues(True, None, "revised")
+    assert len(all_rev) == 18 and any(d.get("private") for d in all_rev)
+
+
+def _mock_private_file(tmp_path, monkeypatch, dataset="original"):
+    """用公开对话复制成一条合法私有对话，避免公开测试依赖 Git 忽略的真实私有数据。"""
+    source = cm.REVISED_PUBLIC_FILE if dataset == "revised" else cm.PUBLIC_FILE
+    d = json.loads(source.read_text(encoding="utf-8").splitlines()[0])
+    d = d | {"id": "mtp-01"}
+    p = tmp_path / f"mock-private-{dataset}.jsonl"
+    p.write_text(json.dumps(d, ensure_ascii=False) + "\n", encoding="utf-8")
+    extra = tmp_path / f"mock-private-extra-{dataset}.json"
+    extra.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(cm, "REVISED_PRIVATE_FILE" if dataset == "revised" else "PRIVATE_FILE", p)
+    monkeypatch.setattr(cm, "PRIVATE_EXTRA", extra)
+    return p
+
+
+def test_missing_private_file_request_fails_clearly(tmp_path, monkeypatch):
+    monkeypatch.setattr(cm, "PRIVATE_FILE", tmp_path / "missing-private.jsonl")
+    monkeypatch.setattr(cm, "REVISED_PRIVATE_FILE", tmp_path / "missing-private-revised.jsonl")
+    for dataset in ("original", "revised"):
+        with pytest.raises(FileNotFoundError, match="缺少私有对话文件"):
+            rm.select_dialogues(True, None, dataset)

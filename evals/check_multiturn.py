@@ -22,8 +22,11 @@ from pathlib import Path
 
 from evals.common import EVALS_DIR, LANGS, PRIVATE_DIR, normalize
 
+DATASETS = ("original", "revised")
 PUBLIC_FILE = EVALS_DIR / "multiturn-dev.jsonl"
 PRIVATE_FILE = PRIVATE_DIR / "multiturn-dev.jsonl"
+REVISED_PUBLIC_FILE = EVALS_DIR / "multiturn-dev-revised.jsonl"
+REVISED_PRIVATE_FILE = PRIVATE_DIR / "multiturn-dev-revised.jsonl"
 PRIVATE_EXTRA = PRIVATE_DIR / "multiturn-dev-extra-evidence.json"   # {"mt-01#1": {"0": [证据, ...]}}
 
 TAGS = ("简单省略", "复杂指代", "用户纠正", "主动追问", "无需追问", "等待追问时换题", "跨话题污染", "跨学年")
@@ -53,15 +56,22 @@ TURN_FIELDS = ("t", "user", "action", "tags", "slots", "standalone_must", "must_
                "expect", "evidence", "points", "must_not_say", "scope", "basis")
 
 
-def load_dialogues(private: bool = False) -> list[dict]:
-    """读对话。每段加内存字段 private（不写回文件）；private=True 时把补充证据并进对应轮次的组里（标 _extra）。"""
+def load_dialogues(private: bool = False, dataset: str = "original") -> list[dict]:
+    """读对话。dataset: original（旧版基线）/ revised（原表复核修订版，保留旧版不改）。
+    每段加内存字段 private（不写回文件）；private=True 时把补充证据并进对应轮次的组里（标 _extra）。"""
+    if dataset not in DATASETS:
+        raise ValueError(f"未知数据集：{dataset}")
     def read(p: Path) -> list[dict]:
         return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
-    out = [d | {"private": False} for d in read(PUBLIC_FILE)]
+    pub = REVISED_PUBLIC_FILE if dataset == "revised" else PUBLIC_FILE
+    priv = REVISED_PRIVATE_FILE if dataset == "revised" else PRIVATE_FILE
+    out = [d | {"private": False} for d in read(pub)]
     if not private:
         return out
-    if PRIVATE_FILE.exists():
-        out += [d | {"private": True} for d in read(PRIVATE_FILE)]
+    if priv.exists():
+        out += [d | {"private": True} for d in read(priv)]
+    else:
+        raise FileNotFoundError(f"缺少私有对话文件：{priv}（无法执行私有数据集 {dataset} 的评测，请先准备私有数据）")
     if PRIVATE_EXTRA.exists():
         extra = json.loads(PRIVATE_EXTRA.read_text(encoding="utf-8"))
         turns = {f"{d['id']}#{t['t']}": t for d in out for t in d.get("turns", [])}
@@ -302,9 +312,10 @@ def render(s: dict) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--private", action="store_true", help="合并 evals/private/ 的多轮对话和补充证据，对全部文档核对")
+    ap.add_argument("--dataset", choices=DATASETS, default="original", help="original 旧版基线；revised 原表复核修订版")
     ap.add_argument("--no-db", action="store_true", help="只查结构，不连库")
     args = ap.parse_args()
-    dialogues = load_dialogues(args.private)
+    dialogues = load_dialogues(args.private, args.dataset)
     errors = check_structure(dialogues)
     if not args.no_db:
         from app.db import connect

@@ -1,5 +1,6 @@
 """evals/check_multiturn.py：多轮开发集的结构校验、证据校验和统计（不连库、不调模型）。"""
 import copy
+import json
 
 import pytest
 
@@ -220,3 +221,57 @@ def test_public_file_structure_is_valid():
 @pytest.mark.parametrize("text", ["IG2I", " ig2i ", "IG2I？"])
 def test_typed_option_variants(text):
     assert cm.single_option(text, "school", ["ENSCL", "ITEEM", "IG2I"]) == "IG2I"
+
+
+def test_revised_file_structure_and_revision_scope():
+    """原表复核修订版：保留旧版同时结构合法，修订集中在 23 轮。"""
+    old = cm.load_dialogues(private=False)
+    revised = cm.load_dialogues(private=False, dataset="revised")
+    assert len(revised) == len(old) == 17
+    assert cm.check_structure(revised) == []
+    old_turns = {f"{d['id']}#{t['t']}": t for d in old for t in d["turns"]}
+    new_turns = {f"{d['id']}#{t['t']}": t for d in revised for t in d["turns"]}
+    changed = sorted(k for k in old_turns if old_turns[k] != new_turns[k])
+    assert len(changed) == 23 and len({k.split('#')[0] for k in changed}) == 11
+    # 两轮明确询问未覆盖年级 -> insufficient；澄清选项补 EC-Lille；mt-07 同日期仍靠槽位纠正验证
+    assert new_turns["mt-15#1"]["expect"] == new_turns["mt-15#2"]["expect"] == "insufficient"
+    assert new_turns["mt-15#1"]["points"] == [] and new_turns["mt-15#1"]["evidence"] == []
+    assert new_turns["mt-15#1"]["must_not_say"]
+    for k in ("mt-08#1", "mt-09#1", "mt-10#2", "mt-12#1", "mt-13#1", "mt-17#1"):
+        assert "EC-Lille" in new_turns[k]["clarify"]["options_must"]
+    assert new_turns["mt-07#1"]["points"] == new_turns["mt-07#2"]["points"] == ["2027-02-01"]
+    assert new_turns["mt-07#2"]["slots"]["year_of_study"] == {"value": "4", "source": "correction"}
+    assert new_turns["mt-07#2"]["must_not_carry"] == [{"slot": "year_of_study", "value": "3"}]
+    assert "2026-03-01" in " ".join(new_turns["mt-11#1"]["points"])
+    assert "2026-03-15" in " ".join(new_turns["mt-11#2"]["points"])
+    assert any("硕士" in x for x in new_turns["mt-16#2"]["points"])
+
+
+def test_private_revised_loading_with_mock_files_and_missing_error(tmp_path, monkeypatch):
+    """公开测试不依赖 Git 忽略的私有文件；用模拟样本验证私有合并与缺文件报错。"""
+    pub = tmp_path / "pub.jsonl"
+    priv = tmp_path / "priv.jsonl"
+    extra = tmp_path / "extra.json"
+    pub.write_text(json.dumps({"id": "mt-01", "turns": [{"t": 1, "evidence": [[]]}]}) + "\n", encoding="utf-8")
+    priv.write_text(json.dumps({"id": "mtp-01", "turns": [{"t": 1, "evidence": [[]]}]}) + "\n", encoding="utf-8")
+    extra.write_text(json.dumps({"mt-01#1": {"0": [{"doc_id": "cl-002", "quote": "x"}]}}), encoding="utf-8")
+    monkeypatch.setattr(cm, "REVISED_PUBLIC_FILE", pub)
+    monkeypatch.setattr(cm, "REVISED_PRIVATE_FILE", priv)
+    monkeypatch.setattr(cm, "PRIVATE_EXTRA", extra)
+    # 公开模式只用公开文件；私有模式合并模拟私有对话与补充证据
+    pub_only = cm.load_dialogues(private=False, dataset="revised")
+    assert [d["id"] for d in pub_only] == ["mt-01"] and pub_only[0]["private"] is False
+    full = cm.load_dialogues(private=True, dataset="revised")
+    assert [d["id"] for d in full] == ["mt-01", "mtp-01"]
+    assert full[1]["private"] is True
+    assert full[0]["turns"][0]["evidence"][0][0]["doc_id"] == "cl-002"
+    assert full[0]["turns"][0]["evidence"][0][0]["_extra"] is True
+    # 私有文件缺失：公开加载仍可用，正式私有请求明确报 FileNotFoundError
+    priv.unlink()
+    assert cm.load_dialogues(private=False, dataset="revised")
+    with pytest.raises(FileNotFoundError, match="缺少私有对话文件"):
+        cm.load_dialogues(private=True, dataset="revised")
+    # 原始数据集同样在缺私有文件时明确报错（用模拟路径，不依赖真实私有目录）
+    monkeypatch.setattr(cm, "PRIVATE_FILE", tmp_path / "missing-original.jsonl")
+    with pytest.raises(FileNotFoundError, match="缺少私有对话文件"):
+        cm.load_dialogues(private=True, dataset="original")

@@ -48,6 +48,10 @@ curl -G http://localhost:8001/ask --data-urlencode "q=考试缺席了怎么办"
 - 回答生成：会把检索到的原文片段发给大模型（见[决策 005](docs/decisions/005-cited-answer.md)）。
 - 不填 key 或大模型失败时：查询改写只用原句和术语表关键词，`/ask` 只返回检索到的原文。
 
+## 已知局限
+
+英文交换项目介绍第 3 页用图形标出选修课、法语和研究项目的学分。当前 PDF 解析器会打乱标签和数字的对应关系。即使总学分正确，也不能据此确认各项分值。请按原图核对分配。v1.0 保留此限制，详见[解析器对照](docs/decisions/012-docling.md)。
+
 ## 评测
 
 设计见 [docs/eval-design.md](docs/eval-design.md)。仓库里的题只用公开文档出；用非公开文档出的题和结果放在 `evals/private/`，不进仓库。用"文档 + 原文片段"判断检索是否命中。

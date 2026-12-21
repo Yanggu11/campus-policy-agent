@@ -61,6 +61,7 @@ from app.answer import (  # noqa: E402
     should_retry,
     source_entry,
 )
+from app.config import settings  # noqa: E402
 from app.llm import collect  # noqa: E402
 from app.retrieval.hits import Hit  # noqa: E402
 from app.retrieval.pipeline import _same  # noqa: E402
@@ -87,6 +88,7 @@ class _G1State(TypedDict, total=False):
     keep: list[Hit]
     new_hits: list[Hit]
     issues: list[Issue]
+    needs_rewrite: bool
     info: dict[str, Any]
     timing: dict[str, float]
     usage: dict[str, list[dict]]
@@ -208,18 +210,27 @@ def _g1_after_generate_2(state: _G1State, config: RunnableConfig) -> str:
 def _g1_check(state: _G1State, config: RunnableConfig) -> dict:
     a: Answer = state["answer"]  # type: ignore[assignment]
     ctx = state["ctx"]
+    use_cond: bool = bool(config["configurable"].get("condition_align", False))
+    ctx_srcs = [source_entry(i, h) for i, h in enumerate(ctx, 1)]
     _emit(config, {"stage": "check", "status": "start"})
-    issues, timing, usage, ms = _run_stage(
-        state, "check", lambda: check(a.raw, [source_entry(i, h) for i, h in enumerate(ctx, 1)])
-    )
+
+    def _do_check() -> tuple[list[Issue], list[Issue]]:
+        legacy_issues = check(a.raw, ctx_srcs, condition_align=False)
+        if not use_cond:
+            return legacy_issues, legacy_issues
+        all_issues = check(a.raw, ctx_srcs, question=state["question"], condition_align=True)
+        return legacy_issues, all_issues
+
+    (legacy_issues, issues), timing, usage, ms = _run_stage(state, "check", _do_check)
     _emit(config, {"stage": "check", "status": "done", "issues": len(issues), "ms": ms})
     info = dict(state["info"])
     info["issues_first"] = [asdict(i) for i in issues]
-    return {"issues": issues, "info": info, "timing": timing, "usage": usage}
+    # 零新增模型调用：仅当原规则报警时才允许触发 rewrite
+    return {"issues": issues, "needs_rewrite": bool(legacy_issues), "info": info, "timing": timing, "usage": usage}
 
 
 def _g1_after_check(state: _G1State) -> str:
-    return "rewrite" if state.get("issues") else "check_final"
+    return "rewrite" if state.get("needs_rewrite") else "check_final"
 
 
 def _g1_rewrite(state: _G1State, config: RunnableConfig) -> dict:
@@ -248,7 +259,12 @@ def _g1_rewrite(state: _G1State, config: RunnableConfig) -> dict:
 
 def _g1_check_final(state: _G1State, config: RunnableConfig) -> dict:
     a: Answer = state["answer"]  # type: ignore[assignment]
-    left, timing, usage, ms = _run_stage(state, "check_final", lambda: check(a.text, a.sources))
+    use_cond: bool = bool(config["configurable"].get("condition_align", False))
+    left, timing, usage, ms = _run_stage(
+        state,
+        "check_final",
+        lambda: check(a.text, a.sources, question=state["question"], condition_align=use_cond),
+    )
     info = dict(state["info"])
     info["issues_left"] = [asdict(i) for i in left]
     a.warnings = list(a.warnings) + [_user_note(i) for i in left]
@@ -313,6 +329,7 @@ def answer_graph(
     v23: bool = True,
     retry: str = "all",
     short_retry: bool = False,
+    condition_align: bool | None = None,
     extra_note: str | Callable[[list[Hit]], str] = "",
     on_event: Callable[[dict], None] | None = None,
 ) -> Answer:
@@ -328,6 +345,7 @@ def answer_graph(
         "keep": [],
         "new_hits": [],
         "issues": [],
+        "needs_rewrite": False,
         "info": {
             "v1": v1,
             "v23": v23,
@@ -346,6 +364,7 @@ def answer_graph(
             "v23": v23,
             "retry": retry,
             "short_retry": short_retry,
+            "condition_align": settings.verify_condition_align if condition_align is None else condition_align,
             "extra_note": extra_note,
             "on_event": on_event,
         },
@@ -379,6 +398,7 @@ class _G2State(TypedDict, total=False):
     started: float
     stop_reason: str
     issues: list[Issue]
+    needs_rewrite: bool
     tool_calls: list[dict[str, Any]]
     trace: list[dict[str, Any]]
     info: dict[str, Any]
@@ -1080,11 +1100,18 @@ def _g2_after_merge(state: _G2State, config: RunnableConfig) -> str:
 
 def _g2_check(state: _G2State, config: RunnableConfig) -> dict:
     clock = config["configurable"]["clock"]
+    use_cond: bool = bool(config["configurable"].get("condition_align", False))
     best: Answer = state["best"]  # type: ignore[assignment]
     best_ctx = state["best_ctx"]
+    ctx_srcs = [source_entry(i, h) for i, h in enumerate(best_ctx, 1)]
     _emit(config, {"stage": "check", "status": "start"})
     t0 = clock()
-    issues = check(best.raw, [source_entry(i, h) for i, h in enumerate(best_ctx, 1)])
+    legacy_issues = check(best.raw, ctx_srcs, condition_align=False)
+    issues = (
+        check(best.raw, ctx_srcs, question=state["question"], condition_align=True)
+        if use_cond
+        else legacy_issues
+    )
     elapsed = clock() - t0
     ms = round(elapsed * 1000)
     _emit(config, {"stage": "check", "status": "done", "issues": len(issues), "ms": ms})
@@ -1094,11 +1121,18 @@ def _g2_check(state: _G2State, config: RunnableConfig) -> dict:
     info["issues_first"] = [asdict(i) for i in issues]
     trace = list(state.get("trace") or [])
     trace.append({"node": "check", "issues": len(issues), "ms": ms})
-    return {"issues": issues, "info": info, "timing": timing, "trace": trace}
+    # 零新增模型调用：仅当原规则报警时才允许触发 rewrite
+    return {
+        "issues": issues,
+        "needs_rewrite": bool(legacy_issues),
+        "info": info,
+        "timing": timing,
+        "trace": trace,
+    }
 
 
 def _g2_after_check(state: _G2State, config: RunnableConfig) -> str:
-    if not state.get("issues"):
+    if not state.get("needs_rewrite"):
         return "check_final"
     max_llm_calls: int = config["configurable"]["max_llm_calls"]
     if state.get("llm_calls", 0) >= max_llm_calls:
@@ -1166,9 +1200,10 @@ def _g2_rewrite(state: _G2State, config: RunnableConfig) -> dict:
 
 def _g2_check_final(state: _G2State, config: RunnableConfig) -> dict:
     clock = config["configurable"]["clock"]
+    use_cond: bool = bool(config["configurable"].get("condition_align", False))
     best: Answer = state["best"]  # type: ignore[assignment]
     t0 = clock()
-    left = check(best.text, best.sources)
+    left = check(best.text, best.sources, question=state["question"], condition_align=use_cond)
     elapsed = clock() - t0
     ms = round(elapsed * 1000)
     _emit(config, {"stage": "check_final", "status": "done", "issues_left": len(left), "ms": ms})
@@ -1252,6 +1287,7 @@ def answer_agent(
     v23: bool = True,
     retry: str = "all",
     short_retry: bool = True,
+    condition_align: bool | None = None,
     initial_llm_calls: int = 0,
     started: float | None = None,
     max_rounds: int = G2_MAX_ROUNDS,
@@ -1288,6 +1324,7 @@ def answer_agent(
         "started": _clock() if started is None else started,
         "stop_reason": "",
         "issues": [],
+        "needs_rewrite": False,
         "tool_calls": [],
         "trace": [],
         "info": {
@@ -1309,6 +1346,7 @@ def answer_agent(
             "v23": v23,
             "retry": retry,
             "short_retry": short_retry,
+            "condition_align": settings.verify_condition_align if condition_align is None else condition_align,
             "max_rounds": max_rounds,
             "max_llm_calls": max_llm_calls,
             "time_budget": time_budget,

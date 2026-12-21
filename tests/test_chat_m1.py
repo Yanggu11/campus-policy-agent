@@ -81,6 +81,18 @@ def _strip_timing(verify: dict) -> dict:
     v.pop("timing", None)
     for stage, calls in (v.get("usage") or {}).items():
         v["usage"][stage] = [{k: val for k, val in c.items() if k != "seconds"} for c in calls]
+    if isinstance(v.get("trace"), list):
+        v["trace"] = [
+            {k: val for k, val in entry.items() if k not in ("ms", "elapsed_s")}
+            if isinstance(entry, dict) else entry
+            for entry in v["trace"]
+        ]
+    if isinstance(v.get("tool_calls"), list):
+        v["tool_calls"] = [
+            {k: val for k, val in tc.items() if k != "ms"}
+            if isinstance(tc, dict) else tc
+            for tc in v["tool_calls"]
+        ]
     return v
 
 

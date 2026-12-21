@@ -1092,6 +1092,7 @@ class ChatService:
                 retry=opts.retry,
                 short_retry=opts.short_retry,
                 engine="graph",
+                condition_align=opts.condition_align,
             )
             prev_turn = rec.turns[-1] if rec.turns else None
             turn_no = rec.next_turn
@@ -1244,6 +1245,7 @@ class ChatService:
             retry=opts.retry,
             short_retry=opts.short_retry,
             engine="graph",
+            condition_align=opts.condition_align,
         )
         cfg: RunnableConfig = {
             "recursion_limit": C1_RECURSION_LIMIT,

@@ -40,6 +40,7 @@ class AskOptions:
     retry: str = "all"
     short_retry: bool = True
     engine: Engine = "graph"                 # graph（默认，S2 基线图 G1）/ legacy（独立原流程回滚）/ agent（S4 工具选择图 G2）
+    condition_align: bool = False            # 放在末尾以保持所有历史位置参数调用兼容
 
     @classmethod
     def from_settings(cls, *, include_private: bool | None = None, has_vectors: bool = True,
@@ -48,7 +49,9 @@ class AskOptions:
         base = dict(k=k or settings.answer_k,
                     include_private=settings.include_private if include_private is None else include_private,
                     has_vectors=has_vectors, versions=settings.version_rules,
-                    v1=settings.verify_v1, v23=settings.verify_v23, retry=settings.verify_retry,
+                    v1=settings.verify_v1, v23=settings.verify_v23,
+                    condition_align=settings.verify_condition_align,
+                    retry=settings.verify_retry,
                     short_retry=settings.verify_short_retry, engine=settings.agent_engine)
         base.update({key: v for key, v in overrides.items() if v is not None})
         return cls(**base)
@@ -146,11 +149,13 @@ def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
 
     ev_kw = {"on_event": on_event} if on_event is not None else {}
     note_kw = {"extra_note": extra_note} if extra_note else {}
+    cond_kw = {"condition_align": opts.condition_align} if opts.condition_align else {}
     if opts.engine == "graph":
         from app.agent.graph import answer_graph
         ans = answer_graph(
             q_ans, use_hits, more,
             v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
+            **cond_kw,
             **note_kw,
             **ev_kw,
         )
@@ -167,6 +172,7 @@ def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
         ans = answer_agent(
             q_ans, use_hits, tool_ctx, more,
             v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
+            **cond_kw,
             initial_llm_calls=init_calls, started=prepared.started, clock=_clock,
             **ev_kw,
         )
@@ -174,6 +180,7 @@ def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
         ans = answer_verified(
             q_ans, use_hits, more,
             v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
+            **cond_kw,
             **ev_kw,
         )
     t2 = _clock()

@@ -295,8 +295,19 @@ def _source_text(s: dict) -> str:
     return f"{s.get('citation', '')}\n{s.get('text', '')}"
 
 
-def check(answer: str, sources: list[dict]) -> list[Issue]:
-    """sources：回答里引用到的资料，按 [1] [2] … 排好（Answer.sources 或存盘结果里的 sources）。"""
+def check(
+    answer: str,
+    sources: list[dict],
+    *,
+    question: str = "",
+    conditions: dict | None = None,
+    condition_align: bool = False,
+) -> list[Issue]:
+    """sources：回答里引用到的资料，按 [1] [2] … 排好（Answer.sources 或存盘结果里的 sources）。
+
+    condition_align=False（默认）时与旧版逐字节等价；
+    condition_align=True 时在原有精确值与时效检查基础上，追加零模型调用的通用条件与版本对齐检查（T12）。
+    """
     by_n = {int(s["n"]): s for s in sources}
     texts = {n: _source_text(s) for n, s in by_n.items()}
     src_vals = {n: extract(t, strict=False) for n, t in texts.items()}
@@ -339,4 +350,13 @@ def check(answer: str, sources: list[dict]) -> list[Issue]:
     if any(needs_notice(s.get("validity", ""), s.get("version", "")) and int(s["n"]) in cited_all for s in sources) \
             and not _TIMELY.search(answer):
         issues.append(Issue("archived_no_notice", "", "", "引用了不是当前适用版本的资料（archived 或版本规则判为过时），正文没有时效说明"))
+    if condition_align:
+        from app.verify_conditions import check_conditions
+        align = check_conditions(answer, sources, question=question, conditions=conditions)
+        seen = {(i.kind, i.sentence, i.value) for i in issues}
+        for i in align.issues:
+            key = (i.kind, i.sentence, i.value)
+            if key not in seen:
+                seen.add(key)
+                issues.append(i)
     return issues

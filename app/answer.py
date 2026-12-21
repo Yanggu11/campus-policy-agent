@@ -317,6 +317,10 @@ def _fix_note(i: Issue) -> str:
         return f"“{i.value}”{i.detail}：改成资料里的写法并标对编号，资料里没有就删掉这个数值。所在句子：{i.sentence}"
     if i.kind == "uncited_exact":
         return f"这句含有具体数值但没有标资料编号，补上编号（资料里没有就删掉数值）：{i.sentence}"
+    if i.kind == "condition_mismatch":
+        return f"“{i.value}”{i.detail}：请核对问题要求的条件（学年、学期、学院/项目、年级或事项），改为对应行的正确结论。所在句子：{i.sentence}"
+    if i.kind == "version_mismatch":
+        return f"“{i.value}”{i.detail}：请改为问题所问适用学年的正确结论并核对引用编号。所在句子：{i.sentence}"
     return "引用了标有 archived 的资料，正文要说明它是旧版本、可能已过期。"
 
 
@@ -326,6 +330,10 @@ def _user_note(i: Issue) -> str:
         return f"“{i.value}”在所引原文中没有找到（{i.detail}），请以原文为准"
     if i.kind == "uncited_exact":
         return f"“{i.value}”没有标出处，请以原文为准"
+    if i.kind == "condition_mismatch":
+        return f"“{i.value}”可能与问题条件不符（{i.detail}），请核对原文"
+    if i.kind == "version_mismatch":
+        return f"“{i.value}”可能出自非适用学年版本（{i.detail}），请核对原文"
     return "部分依据是已归档的旧版本，回答里没有说明，可能已过期"
 
 
@@ -360,6 +368,7 @@ class _Stages:
 
 def answer_verified(q: str, hits: list[Hit], more: Callable[[list[str], int], list[Hit]] | None = None,
                     v1: bool = True, v23: bool = True, retry: str = "all", short_retry: bool = False,
+                    condition_align: bool | None = None,
                     on_event: Callable[[dict], None] | None = None) -> Answer:
     """生成 + Verifier。more(检索词, 最多几条)：补检索，返回第一轮没给过的新结果（app.retrieval.pipeline.retrieve_more）。
     retry：补检索策略（RETRY_POLICIES）。short_retry：补检索后的第二次生成用短提示 SYSTEM_V1_SHORT。
@@ -414,18 +423,29 @@ def answer_verified(q: str, hits: list[Hit], more: Callable[[list[str], int], li
                       "found": b.found, "error": bool(b.error), "used_retry": used_retry, "ms": st.last_ms})
 
     if v23 and a.found:
+        use_cond = settings.verify_condition_align if condition_align is None else condition_align
+        ctx_srcs = [source_entry(i, h) for i, h in enumerate(ctx, 1)]
         emit({"stage": "check", "status": "start"})
-        issues = st.run("check", lambda: check(a.raw, [source_entry(i, h) for i, h in enumerate(ctx, 1)]))
+
+        def _do_check() -> tuple[list[Issue], list[Issue]]:
+            legacy_issues = check(a.raw, ctx_srcs, condition_align=False)
+            if not use_cond:
+                return legacy_issues, legacy_issues
+            all_issues = check(a.raw, ctx_srcs, question=q, condition_align=True)
+            return legacy_issues, all_issues
+
+        legacy_issues, issues = st.run("check", _do_check)
         info["issues_first"] = [asdict(i) for i in issues]
         emit({"stage": "check", "status": "done", "issues": len(issues), "ms": st.last_ms})
-        if issues:
+        # 零新增模型调用：仅当原规则本来就需要重写时才进入 rewrite（复用原有预算，可顺带附带新规则提示）
+        if legacy_issues:
             emit({"stage": "rewrite", "status": "start"})
             c = st.run("rewrite", lambda: generate(q, ctx, sufficiency=v1, feedback=(a.raw, [_fix_note(i) for i in issues])))
             info["rewritten"] = bool(not c.error and c.found)
             if info["rewritten"]:
                 a = c
             emit({"stage": "rewrite", "status": "done", "rewritten": info["rewritten"], "ms": st.last_ms})
-        left = st.run("check_final", lambda: check(a.text, a.sources))
+        left = st.run("check_final", lambda: check(a.text, a.sources, question=q, condition_align=use_cond))
         info["issues_left"] = [asdict(i) for i in left]
         a.warnings += [_user_note(i) for i in left]
         emit({"stage": "check_final", "status": "done", "issues_left": len(left), "ms": st.last_ms})

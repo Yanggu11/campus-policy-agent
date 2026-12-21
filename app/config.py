@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     verify_short_retry: bool = True    # 补检索后第二次生成用短提示（12-12 采用：质量持平，第二次生成快 1.4 秒，见 decisions/006）
     version_rules: bool = False        # 版本感知检索（app/retrieval/versioning.py）：按 as_of 和问题里的学年标注、补同族版本
     verify_v23: bool = True            # Verifier V2+V3：精确值 / 旧版提醒规则检查，有问题定向重写一次
+    verify_condition_align: bool = False  # T12 通用表格条件与版本对齐检查（默认关闭，盲测后由负责人决定是否启用）
     agent_engine: str = "graph"        # 编排引擎：graph（默认，S2 G1 LangGraph 基线图）/ legacy（独立原流程回滚开关）/ agent（S4 G2 可选实验引擎）
 
 

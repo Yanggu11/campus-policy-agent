@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     verify_v23: bool = True            # Verifier V2+V3：精确值 / 旧版提醒规则检查，有问题定向重写一次
     verify_condition_align: bool = False  # T12 通用表格条件与版本对齐检查（默认关闭，盲测后由负责人决定是否启用）
     agent_engine: str = "graph"        # 编排引擎：graph（默认，S2 G1 LangGraph 基线图）/ legacy（独立原流程回滚开关）/ agent（S4 G2 可选实验引擎）
+    agent_function_calling: bool = False  # T13：在 agent 路径按需启用标准 Function Calling（默认关闭，保留现有结构化路径）
 
 
 settings = Settings()

@@ -41,6 +41,7 @@ class AskOptions:
     short_retry: bool = True
     engine: Engine = "graph"                 # graph（默认，S2 基线图 G1）/ legacy（独立原流程回滚）/ agent（S4 工具选择图 G2）
     condition_align: bool = False            # 放在末尾以保持所有历史位置参数调用兼容
+    function_calling: bool = False           # T13：在 agent 路径按需启用标准 Function Calling（默认关闭）
 
     @classmethod
     def from_settings(cls, *, include_private: bool | None = None, has_vectors: bool = True,
@@ -51,6 +52,7 @@ class AskOptions:
                     has_vectors=has_vectors, versions=settings.version_rules,
                     v1=settings.verify_v1, v23=settings.verify_v23,
                     condition_align=settings.verify_condition_align,
+                    function_calling=settings.agent_function_calling,
                     retry=settings.verify_retry,
                     short_retry=settings.verify_short_retry, engine=settings.agent_engine)
         base.update({key: v for key, v in overrides.items() if v is not None})
@@ -173,6 +175,7 @@ def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
             q_ans, use_hits, tool_ctx, more,
             v1=opts.v1, v23=opts.v23, retry=opts.retry, short_retry=opts.short_retry,
             **cond_kw,
+            function_calling=opts.function_calling,
             initial_llm_calls=init_calls, started=prepared.started, clock=_clock,
             **ev_kw,
         )

@@ -1288,6 +1288,7 @@ def answer_agent(
     retry: str = "all",
     short_retry: bool = True,
     condition_align: bool | None = None,
+    function_calling: bool | None = None,
     initial_llm_calls: int = 0,
     started: float | None = None,
     max_rounds: int = G2_MAX_ROUNDS,
@@ -1296,10 +1297,34 @@ def answer_agent(
     clock: Callable[[], float] | None = None,
     on_event: Callable[[dict], None] | None = None,
 ) -> Answer:
-    """S4 工具自主选择图 G2 入口：仅在 engine='agent' 时启用，预算规则仅对 G2 生效。"""
+    """S4 工具自主选择图 G2 入口：仅在 engine='agent' 时启用，预算规则仅对 G2 生效。
+
+    function_calling=True（或 settings.agent_function_calling=True）时走标准 Function Calling 协议路径；
+    默认 False 保持现有结构化 JSON 工具选择路径不变。
+    """
     if retry not in RETRY_POLICIES:
         raise ValueError(f"未知的补检索策略：{retry}")
     disable_langsmith()
+    use_fc = settings.agent_function_calling if function_calling is None else function_calling
+    if use_fc:
+        from app.agent.fc import answer_agent_fc
+        return answer_agent_fc(
+            q,
+            hits,
+            tool_ctx,
+            v1=v1,
+            v23=v23,
+            condition_align=condition_align,
+            initial_llm_calls=initial_llm_calls,
+            started=started,
+            max_rounds=max_rounds,
+            max_tools_per_round=G2_MAX_TOOLS_PER_ROUND,
+            max_context=G2_MAX_CONTEXT,
+            max_llm_calls=max_llm_calls,
+            time_budget=time_budget,
+            clock=clock,
+            on_event=on_event,
+        )
     _clock = time.perf_counter if clock is None else clock
     init: _G2State = {
         "question": q,

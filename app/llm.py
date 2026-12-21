@@ -140,6 +140,40 @@ def request_body(cfg: RoleConfig, messages: list[dict], max_tokens: int, tempera
     return body
 
 
+def request_body_tools(
+    cfg: RoleConfig,
+    messages: list[dict],
+    max_tokens: int,
+    temperature: float,
+    *,
+    tools: list[dict] | None = None,
+    tool_choice: str | dict | None = None,
+) -> dict:
+    """构造标准 OpenAI 兼容 Function Calling 请求体（复用供应商白名单与思考参数）。"""
+    body: dict = {
+        "model": cfg.model,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    if tools:
+        body["tools"] = tools
+        if tool_choice is not None:
+            body["tool_choice"] = tool_choice
+    if cfg.thinking != "default":
+        body |= PROVIDERS[cfg.provider]["thinking"][cfg.thinking]
+    return body
+
+
+@dataclass
+class ToolChatResponse:
+    """标准 Function Calling 单轮响应。"""
+    content: str
+    tool_calls: list[dict]
+    finish_reason: str
+    raw_message: dict
+
+
 # ---------- 用量记录 ----------
 
 _calls = 0
@@ -328,6 +362,67 @@ def chat_json(prompt: str, *, role: str = "answer", system: str | None = None, m
         _cache.put(role, key, content, {k: v for k, v in entry.items()
                                         if k in ("model", "prompt", "completion", "reasoning", "cache_hit", "peak")})
     return data
+
+
+def chat_with_tools(
+    messages: list[dict],
+    *,
+    tools: list[dict] | None = None,
+    tool_choice: str | dict | None = "auto",
+    role: str = "answer",
+    max_tokens: int = 400,
+    timeout: float | None = None,
+    temperature: float = 0.0,
+    private: bool = False,
+) -> ToolChatResponse:
+    """发一轮支持标准 Function Calling 的对话，解析 content 与 tool_calls。
+
+    严格复用 role_config 白名单、check_private 非公开隔离、collect() 用量记账与异常语义。
+    """
+    global _calls
+    cfg = role_config(role)
+    check_private(cfg, private)
+    body = request_body_tools(
+        cfg,
+        messages,
+        max_tokens,
+        temperature,
+        tools=tools,
+        tool_choice=tool_choice if tools else None,
+    )
+    base = {"role": role, "provider": cfg.provider, "request_model": cfg.model, "thinking": cfg.thinking}
+
+    _calls += 1
+    t0 = time.perf_counter()
+    peak = is_peak(cfg.provider)
+    try:
+        resp = httpx.post(
+            f"{cfg.base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {cfg.api_key}"},
+            json=body,
+            timeout=cfg.timeout if timeout is None else timeout,
+        )
+        resp.raise_for_status()
+        data_body = resp.json()
+        choice = data_body["choices"][0]
+        msg = choice["message"]
+        if not isinstance(msg, dict):
+            raise TypeError("choice.message 不是对象")
+        raw_content = msg.get("content")
+        content = raw_content if isinstance(raw_content, str) else ""
+        raw_tcs = msg.get("tool_calls")
+        tool_calls = list(raw_tcs) if isinstance(raw_tcs, list) else []
+        finish_reason = str(choice.get("finish_reason") or "")
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
+        _record(base | {"seconds": round(time.perf_counter() - t0, 2), "peak": peak, "error": type(e).__name__})
+        raise LLMError(f"{type(e).__name__}: {e}") from e
+
+    entry = base | usage_entry(data_body, time.perf_counter() - t0) | {"peak": peak}
+    _record(entry)
+    if finish_reason == "length":
+        entry["error"] = "truncated"
+        raise LLMFormatError(f"输出被截断（max_tokens={max_tokens} 不够，推理占掉了大部分）", truncated=True)
+    return ToolChatResponse(content=content, tool_calls=tool_calls, finish_reason=finish_reason, raw_message=msg)
 
 
 def first_json(content: str):

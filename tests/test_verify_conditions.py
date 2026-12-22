@@ -496,3 +496,133 @@ def test_replay_subset_false_refusal_summary_handles_offset_and_unmeasured():
     assert summary["old_llm_calls_total"] == 3
     assert summary["new_llm_calls_total"] == 3
     assert summary["extra_llm_calls_total"] == 0
+
+
+# ---------- 11. T12 限时小修四项回归（多学院归属、模糊日期、部分核实、无猜测建议日期） ----------
+
+def test_multi_school_shared_citation_does_not_mask_entity_attribution():
+    # 引用标题和正文前缀同时列出多个学院名（完全使用虚构学院名），仍能准确区分目标学院归属
+    text = (
+        "[Tableau : 列1 / AlphaDept / BetaDept / GammaDept] "
+        "列1: SPRING SEMESTER … "
+        "列1: Start of the semester | "
+        "AlphaDept: February 8, 2027 (Year 1) January 13, 2027 (Year 2) | "
+        "BetaDept: January 25, 2027 (Year 3) February 3, 2027 (Year 4) | "
+        "GammaDept: February 1, 2027 (Year 3, 4 & 5)"
+    )
+    src = [_src(1, text, citation="Guide · Tableau : 列1 / AlphaDept / BetaDept / GammaDept")]
+    q = "BetaDept 四年级春季开学日？"
+
+    res_bad = check_conditions("BetaDept 四年级春季开学日为 February 1, 2027 [1]。", src, question=q)
+    assert res_bad.status == "mismatch"
+    assert [i.kind for i in res_bad.issues] == ["condition_mismatch"]
+    assert "February 3, 2027" in res_bad.issues[0].detail
+
+    res_ok = check_conditions("BetaDept 四年级春季开学日为 February 3, 2027 [1]。", src, question=q)
+    assert res_ok.status == "supported" and res_ok.issues == []
+
+
+def test_fuzzy_dates_check_month_and_period_not_only_year():
+    table = (
+        "SPRING SEMESTER | End of the semester | AlphaDept | Year 5 | Early September, 2027\n"
+        "SPRING SEMESTER | End of the semester | BetaDept | Year 3 | End of September, 2027"
+    )
+    src = [_src(1, table)]
+    q = "AlphaDept 五年级春季结束时间？"
+
+    # 月初 vs 月底：明确冲突，绝不因年份 2027 一致判支持
+    res_bad = check_conditions("AlphaDept 五年级于 End of September, 2027 结束 [1]。", src, question=q)
+    assert res_bad.status == "mismatch"
+    assert [i.kind for i in res_bad.issues] == ["condition_mismatch"]
+    assert "Early September, 2027" in res_bad.issues[0].detail
+
+    # 中/法对应表达：9月初 / début septembre 2027 -> 支持；9月底 / fin septembre 2027 -> 冲突
+    assert check_conditions("AlphaDept 五年级于 2027 年 9 月初结束 [1]。", src, question=q).status == "supported"
+    assert check_conditions("AlphaDept 五年级于 début septembre 2027 结束 [1]。", src, question=q).status == "supported"
+    assert check_conditions("AlphaDept 五年级于 fin septembre 2027 结束 [1]。", src, question=q).status == "mismatch"
+
+    # 证据仅写月份无时段、回答写具体时段 -> 保守无法判断，不误判支持
+    vague_src = [_src(1, "SPRING SEMESTER | End of the semester | AlphaDept | Year 5 | September, 2027\nSPRING SEMESTER | End of the semester | BetaDept | Year 3 | August, 2027")]
+    res_vague = check_conditions("AlphaDept 五年级于 End of September, 2027 结束 [1]。", vague_src, question=q)
+    assert res_vague.status == "indeterminate" and res_vague.issues == []
+
+
+def test_partial_verification_distinguished_from_full_support_and_prose_ignored():
+    s1 = _src(
+        1,
+        "SPRING SEMESTER | Start of the semester | AlphaDept | Year 4 | February 3, 2027\n"
+        "SPRING SEMESTER | Start of the semester | BetaDept | Year 4 | February 1, 2027",
+    )
+    s2 = _src(2, "Registration notice: February 8, 2027.")
+    q = "AlphaDept 四年级春季开学和报到日期？"
+
+    # 第一句已核实，第二句无学院年级无法核实 -> partial（绝非 supported），且保留未核实明细
+    res_part = check_conditions(
+        "AlphaDept 四年级于 February 3, 2027 开学 [1]。报到日是 February 8, 2027 [2]。",
+        [s1, s2],
+        question=q,
+    )
+    assert res_part.status == "partial"
+    assert res_part.issues == []
+    assert res_part.verified_claims == 1
+    assert len(res_part.unverified_claims) == 1
+    assert res_part.unverified_claims[0]["value"] == "February 8, 2027"
+
+    # 普通连接词/说明句不影响全部精确事实已核实的 supported 状态
+    res_full = check_conditions(
+        "根据当前资料说明如下：AlphaDept 四年级于 February 3, 2027 开学 [1]。",
+        [s1],
+        question="AlphaDept 四年级春季开学日？",
+    )
+    assert res_full.status == "supported" and res_full.unverified_claims == []
+
+
+def test_conflict_without_matching_record_gives_no_guessed_suggestion_date():
+    # AlphaDept 只有 Year 3/4，没有 Year 1；BetaDept 有 Year 1 (February 8, 2027)
+    table = (
+        "SPRING SEMESTER | Start of the semester | AlphaDept | Year 4 | February 3, 2027\n"
+        "SPRING SEMESTER | Start of the semester | AlphaDept | Year 3 | January 25, 2027\n"
+        "SPRING SEMESTER | Start of the semester | BetaDept | Year 1 | February 8, 2027"
+    )
+    q = "AlphaDept 一年级春季开学日？"
+    res = check_conditions("AlphaDept 一年级于 January 25, 2027 开学 [1]。", [_src(1, table)], question=q)
+    assert res.status == "mismatch"
+    assert len(res.issues) == 1
+    assert "February 8, 2027" not in res.issues[0].detail
+    assert "未找到同时满足全部条件的适用记录" in res.issues[0].detail
+
+
+def test_public_repair_examples_regression_if_present():
+    p = Path("out/t12-public-repair/examples.json")
+    if not p.exists():
+        return
+    examples = json.loads(p.read_text())["examples"]
+    by_case = {ex["case"]: ex["input"] for ex in examples}
+
+    # 跨列 & 跨列（横向合并） -> mismatch，不得支持
+    for name in ("跨列", "跨列（横向合并）"):
+        inp = by_case[name]
+        res = check_conditions(inp["answer"], inp["sources"], question=inp["question"])
+        assert res.status == "mismatch" and res.issues
+
+    # 时段 -> mismatch，不得支持
+    inp_t = by_case["时段"]
+    res_t = check_conditions(inp_t["answer"], inp_t["sources"], question=inp_t["question"])
+    assert res_t.status == "mismatch" and res_t.issues
+
+    # 部分 -> partial，保留未核实项，不得标 supported
+    inp_p = by_case["部分"]
+    res_p = check_conditions(inp_p["answer"], inp_p["sources"], question=inp_p["question"])
+    assert res_p.status == "partial" and not res_p.issues and len(res_p.unverified_claims) == 1
+
+    # 建议 & 建议（横向合并） -> mismatch 且不得给出 ENSCL 的 February 8, 2027
+    for name in ("建议", "建议（横向合并）"):
+        inp = by_case[name]
+        res = check_conditions(inp["answer"], inp["sources"], question=inp["question"])
+        assert res.status == "mismatch" and res.issues
+        assert all("February 8, 2027" not in iss.detail for iss in res.issues)
+
+    # 正例 -> supported，无误报
+    inp_ok = by_case["正例"]
+    res_ok = check_conditions(inp_ok["answer"], inp_ok["sources"], question=inp_ok["question"])
+    assert res_ok.status == "supported" and res_ok.issues == []

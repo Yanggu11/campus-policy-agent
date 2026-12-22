@@ -415,6 +415,7 @@ def _summarize_public_subset(
     new_llm_calls_total = sum(int(per_q[q].get("new_llm_calls", 0)) for q in measured_qids)
 
     supported_qids = [q for q in qids if per_q[q].get("align_status") == "supported"]
+    partial_qids = [q for q in qids if per_q[q].get("align_status") == "partial"]
     mismatch_qids = [q for q in qids if per_q[q].get("align_status") == "mismatch"]
     indeterminate_qids = [q for q in qids if per_q[q].get("align_status") == "indeterminate"]
     return {
@@ -442,9 +443,11 @@ def _summarize_public_subset(
         "extra_llm_calls_total": new_llm_calls_total - old_llm_calls_total,
         "align_status_counts": {
             "supported": len(supported_qids),
+            "partial": len(partial_qids),
             "mismatch": len(mismatch_qids),
             "indeterminate": len(indeterminate_qids),
         },
+        "partial_qids": partial_qids,
     }
 
 
@@ -515,6 +518,7 @@ def run_public_dev(dev_jsonl: Path, answer_json: Path) -> dict[str, Any]:
                 "new_llm_calls": wf["new_llm_calls"],
                 "align_status": align.status,
                 "verified_claims": align.verified_claims,
+                "unverified_claims": align.unverified_claims,
                 "indeterminate_reasons": list(dict.fromkeys(align.indeterminate_reasons)),
                 "points": scores.get(qid, {}).get("points"),
             }

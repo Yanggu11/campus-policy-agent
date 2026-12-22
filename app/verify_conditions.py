@@ -8,10 +8,11 @@
    - 项目实际 PDF 解析出的横向键值表格行（`列1: 事项 | 项目A: 日期1 (Year 3) 日期2 (Year 4) | 项目B: 日期3 (Year 3, 4 & 5)`）；
    - 同节合并分隔符（` … `）与多行换行拼接；
    - 项目符号键值校历及无冒号短日期校历行。
-4. 严格区分「明确矛盾（mismatch）」「正常支持（supported）」「无法判断（indeterminate）」：
-   - 仅当实际完成条件/版本对齐核验且确认支持时才记为 supported；
-   - 跨语言非数值意译（如法语原文 vs 英语/中文回答）词面不重合不得判为冲突，记为 indeterminate；
-   - 证据非结构化、缺少匹配行或条件不足时保持静默并记为 indeterminate。
+4. 通用准确性保障：
+   - 多实体/多学院归属：剥离 citation 与前缀中的多列并列路径，按记录自身条件计算区分度，防止共享表头污染单条记录；
+   - 模糊日期（月初/月中/月底及英法对应表达）：核对月份、时段与年份，不因仅年份一致而误判支持；
+   - 区分四类状态：supported（全部核实）、partial（部分核实，保留未核实明细）、mismatch（明确冲突）、indeterminate（无法判断）；
+   - 冲突建议保护：仅当存在同时满足全部已激活条件的可靠适用记录时才给建议值，否则只报冲突不给猜测日期。
 """
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ from app.verify import (
     split_sentences,
 )
 
-# ---------- 1. 增强精确值与带年份日期抽取（修复中英文紧邻边界 & 保留年份） ----------
+# ---------- 1. 增强精确日期与模糊日期抽取 ----------
 
 _L_BOUND = r"(?<![A-Za-zÀ-ÿ])"
 _R_BOUND = r"(?![A-Za-zÀ-ÿ])"
@@ -74,6 +75,26 @@ _COMPACT_DAYS_MON = re.compile(
 )
 _AY_RE = re.compile(r"(?<!\d)(20\d{2})\s*[-/–]\s*((?:20)?\d{2})(?!\d)")
 
+# 模糊日期（月初/月中/月底及英法对应表达，或仅含月份+年份）
+_FUZZY_EN_FR_RE = re.compile(
+    rf"(?:(?P<p_early>{_L_BOUND}(?:early|beginning\s+of|start\s+of|d[ée]but(?:\s+(?:de|d'))?){_R_BOUND})|"
+    rf"(?P<p_mid>{_L_BOUND}(?:mid(?:-|\s+)|middle\s+of|mi-|milieu(?:\s+(?:de|d'))?){_R_BOUND})|"
+    rf"(?P<p_late>{_L_BOUND}(?:end\s+of|late|fin(?:\s+(?:de|d'))?){_R_BOUND}))"
+    rf"\s*(?P<mon>{_MON})\.?(?:{_R_BOUND})(?:[\s,]+(?P<yr>(?:19|20)\d{{2}})(?!\d))?",
+    re.I,
+)
+_FUZZY_MONTH_YEAR_EN_FR_RE = re.compile(
+    rf"{_L_BOUND}(?P<mon>{_MON})\.?(?:{_R_BOUND})[\s,]+(?P<yr>(?:19|20)\d{{2}})(?!\d)",
+    re.I,
+)
+_FUZZY_ZH_RE = re.compile(
+    r"(?:(?<!\d)(?P<yr>(?:19|20)\d{2})\s*年\s*)?(?P<mon>1[0-2]|0?[1-9])\s*月\s*"
+    r"(?:(?P<p_early>初|上旬)|(?P<p_mid>中|中旬)|(?P<p_late>底|末|下旬))",
+)
+_FUZZY_ZH_MY_RE = re.compile(
+    r"(?<!\d)(?P<yr>(?:19|20)\d{2})\s*年\s*(?P<mon>1[0-2]|0?[1-9])\s*月(?!\s*\d)",
+)
+
 
 @dataclass(frozen=True)
 class DateVal:
@@ -89,6 +110,32 @@ class DateVal:
         return True
 
 
+@dataclass(frozen=True)
+class FuzzyDateVal:
+    month: int
+    period: str | None = None   # "early" / "mid" / "late" / None
+    year: int | None = None
+
+    def matches(self, other: "FuzzyDateVal") -> bool:
+        if self.month != other.month:
+            return False
+        if self.year is not None and other.year is not None and self.year != other.year:
+            return False
+        # 双方都有时段时必须一致；一方有时段另一方无时段时，不能确认支持
+        if self.period != other.period:
+            return False
+        return True
+
+    def conflicts_with(self, other: "FuzzyDateVal") -> bool:
+        if self.month != other.month:
+            return True
+        if self.year is not None and other.year is not None and self.year != other.year:
+            return True
+        if self.period is not None and other.period is not None and self.period != other.period:
+            return True
+        return False
+
+
 def _norm_year(y: str | None) -> int | None:
     if not y:
         return None
@@ -97,7 +144,7 @@ def _norm_year(y: str | None) -> int | None:
 
 
 def extract_dates(text: str) -> list[tuple[str, DateVal, int, int]]:
-    """抽取文本中所有日期（保留可选年份），返回 [(raw, DateVal, start, end)]。"""
+    """抽取文本中所有精确到日的日期（保留可选年份），返回 [(raw, DateVal, start, end)]。"""
     cleaned = _clean(text)
     out: list[tuple[str, DateVal, int, int]] = []
     occupied: list[tuple[int, int]] = []
@@ -144,6 +191,62 @@ def extract_dates(text: str) -> list[tuple[str, DateVal, int, int]]:
     return out
 
 
+def extract_fuzzy_dates(
+    text: str,
+    exclude_spans: list[tuple[int, int]] | None = None,
+) -> list[tuple[str, FuzzyDateVal, int, int]]:
+    """抽取中/英/法模糊日期（月初/月中/月底或仅含月+年），自动避开精确日期区间。"""
+    cleaned = _clean(text)
+    occupied: list[tuple[int, int]] = list(exclude_spans or [])
+    if exclude_spans is None:
+        occupied.extend((a, b) for _, _, a, b in extract_dates(cleaned))
+    out: list[tuple[str, FuzzyDateVal, int, int]] = []
+
+    def overlaps(a: int, b: int) -> bool:
+        return any(not (b <= oa or a >= ob) for oa, ob in occupied)
+
+    for m in _FUZZY_EN_FR_RE.finditer(cleaned):
+        a, b = m.span()
+        if overlaps(a, b):
+            continue
+        period = "early" if m.group("p_early") else ("mid" if m.group("p_mid") else "late")
+        mo = _MONTHS[m.group("mon").lower().rstrip(".")]
+        yr = _norm_year(m.group("yr"))
+        occupied.append((a, b))
+        out.append((m.group(0).strip(), FuzzyDateVal(mo, period, yr), a, b))
+
+    for m in _FUZZY_ZH_RE.finditer(cleaned):
+        a, b = m.span()
+        if overlaps(a, b):
+            continue
+        period = "early" if m.group("p_early") else ("mid" if m.group("p_mid") else "late")
+        mo = int(m.group("mon"))
+        yr = _norm_year(m.group("yr"))
+        occupied.append((a, b))
+        out.append((m.group(0).strip(), FuzzyDateVal(mo, period, yr), a, b))
+
+    for m in _FUZZY_MONTH_YEAR_EN_FR_RE.finditer(cleaned):
+        a, b = m.span()
+        if overlaps(a, b):
+            continue
+        mo = _MONTHS[m.group("mon").lower().rstrip(".")]
+        yr = _norm_year(m.group("yr"))
+        occupied.append((a, b))
+        out.append((m.group(0).strip(), FuzzyDateVal(mo, None, yr), a, b))
+
+    for m in _FUZZY_ZH_MY_RE.finditer(cleaned):
+        a, b = m.span()
+        if overlaps(a, b):
+            continue
+        mo = int(m.group("mon"))
+        yr = _norm_year(m.group("yr"))
+        occupied.append((a, b))
+        out.append((m.group(0).strip(), FuzzyDateVal(mo, None, yr), a, b))
+
+    out.sort(key=lambda x: x[2])
+    return out
+
+
 def _academic_years_in(text: str) -> list[str]:
     out: list[str] = []
     for m in _AY_RE.finditer(text or ""):
@@ -168,6 +271,11 @@ def _extract_answer_claims(sent_raw: str) -> list[tuple[str, str, Any, int]]:
         claims.append(("dates", raw, dv, a))
         date_spans.append((a, b))
 
+    fuzzy_spans: list[tuple[int, int]] = []
+    for raw, fdv, a, b in extract_fuzzy_dates(cleaned, exclude_spans=date_spans):
+        claims.append(("fuzzy_dates", raw, fdv, a))
+        fuzzy_spans.append((a, b))
+
     ay_spans = [m.span() for m in _AY_RE.finditer(cleaned)]
     grade_spans = [
         m.span()
@@ -177,7 +285,7 @@ def _extract_answer_claims(sent_raw: str) -> list[tuple[str, str, Any, int]]:
             re.I,
         )
     ]
-    blocked = date_spans + ay_spans + grade_spans
+    blocked = date_spans + fuzzy_spans + ay_spans + grade_spans
 
     def in_blocked(pos: int) -> bool:
         return any(a <= pos < b for a, b in blocked)
@@ -207,7 +315,6 @@ _GRADE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("5", re.compile(rf"(?:五年级|5\s*年级|{_L_BOUND}(?:year\s*5|5th\s+year|5A|5(?:e|ème)\s+ann[ée]e){_R_BOUND})", re.I)),
 ]
 
-# 多年级列表表达，例如 "Year 3, 4 & 5" / "Year 1 & 2" / "Years 1-3" / "3、4、5年级"
 _GRADE_LIST_EN_RE = re.compile(
     rf"{_L_BOUND}(?:years?|ann[ée]es?)\s*([1-5](?:\s*(?:,|&|and|et|/|-|–)\s*[1-5])+)(?!\d)",
     re.I,
@@ -255,10 +362,11 @@ _STOP_TOKENS = frozenset({
     "dans", "avec", "sans", "est", "un", "une", "se", "ce", "cette", "ces", "son", "sa",
     "ses", "leur", "leurs", "qui", "que", "where", "when", "what", "which", "who", "how",
     "semester", "semestre", "autumn", "spring", "fall", "automne", "printemps",
-    "start", "end", "begin", "debut", "rentree", "fin", "deadline", "date", "dates",
+    "start", "end", "begin", "beginning", "debut", "rentree", "fin", "deadline", "date", "dates",
     "nomination", "application", "candidature", "results", "result", "communicated", "applicants",
     "before", "after", "until", "between", "during", "year", "years", "annee", "annees",
     "academic", "universitaire", "calendar", "calendrier", "tableau", "table", "early", "late",
+    "mid", "middle", "milieu", "notice", "registration",
     "ects", "credits", "credit", "hours", "hour", "heures", "heure", "weeks", "week", "semaines",
     "days", "day", "jours", "jour", "months", "month", "mois", "eur", "euro", "euros",
     "courses", "course", "cours", "programme", "programmes", "program", "programs", "language",
@@ -302,7 +410,6 @@ def _extract_entity_tokens(text: str) -> set[str]:
 
 def _expand_grade_list(expr: str) -> set[str]:
     out: set[str] = set()
-    # 先处理区间如 3-5 / 3至5
     for m in re.finditer(r"([1-5])\s*(?:-|–|至)\s*([1-5])", expr):
         a, b = int(m.group(1)), int(m.group(2))
         if a <= b:
@@ -335,13 +442,14 @@ class Conditions:
 
 
 def extract_conditions(text: str, extra: dict[str, Any] | None = None) -> Conditions:
-    """从问题、句子或证据条目中抽取通用条件维度。"""
+    """从问题、句子或证据条目中抽取通用条件维度。
+
+    学年仅抽取显式 YYYY-YY / YYYY/YYYY 表达（_academic_years_in），
+    避免把 2026-27 学年延续至 2027 年 9 月的结课日期误推断为 2027-28 学年。
+    """
     c = Conditions()
     s = text or ""
     c.academic_years.update(_academic_years_in(s))
-    ay = target_year(s)
-    if ay:
-        c.academic_years.add(ay)
     for val, pat in _SEMESTER_PATTERNS:
         if pat.search(s):
             c.semesters.add(val)
@@ -390,6 +498,7 @@ _KV_CELL_RE = re.compile(r"^([^:：]{1,60})[:：]\s*(.*)$")
 _ROW_LABEL_KEY_RE = re.compile(r"^(?:列\s*\d+|col(?:umn)?\s*\d+|item|event|rubrique|ligne|row)$", re.I)
 _PAREN_ITEM_RE = re.compile(r"([^()]+?)\(\s*([^()]+?)\s*\)")
 _MERGE_SEP_RE = re.compile(r"\s+…\s+")
+_TABLE_BANNER_SEGMENT_RE = re.compile(r"(?:^|[·›|])\s*(?:tableau|table)\s*[:：][^·›\]]*", re.I)
 
 
 @dataclass
@@ -402,15 +511,17 @@ class EvidenceRecord:
     label_text: str
     value_text: str
     dates: list[DateVal]
+    fuzzy_dates: list[FuzzyDateVal]
     values: Any
     cond: Conditions
+    own_entities: set[str] = field(default_factory=set)   # 仅来自记录自身 label/context_header，避免共享 citation 污染
 
 
 def _is_header_like_line(line: str) -> bool:
     s = line.strip()
     if not s or len(s) > 90:
         return False
-    if extract_dates(s):
+    if extract_dates(s) or extract_fuzzy_dates(s):
         return False
     v = extract(s, strict=True)
     if v.times or v.phones or v.emails or v.urls:
@@ -426,16 +537,32 @@ def _is_header_like_line(line: str) -> bool:
 
 def _is_table_header_row(cells: list[str]) -> bool:
     joined = " ".join(cells)
-    return not extract_dates(joined) and not re.search(r"\d", joined)
+    return not extract_dates(joined) and not extract_fuzzy_dates(joined) and not re.search(r"\d", joined)
 
 
 def _is_table_banner_prefix(prefix: str) -> bool:
-    """识别形如 `CREDIT SYSTEM › Tableau : 列1 / ColA / ColB / ColC` 的整表列名路径前缀。
-    此类前缀列举了整张表的所有列名，不能作为上下文塞进每条数据记录，否则会污染所有行的实体集合。
-    """
+    """识别形如 `CREDIT SYSTEM › Tableau : 列1 / ColA / ColB / ColC` 的整表列名路径前缀。"""
     if not prefix:
         return False
-    return ("tableau" in prefix.lower() or "table :" in prefix.lower()) and prefix.count("/") >= 2
+    low = prefix.lower()
+    if ("tableau" in low or "table :" in low or "table:" in low) and prefix.count("/") >= 1:
+        return True
+    # 通用兜底：若路径段中用 "/" 并列了 >=3 个独立短列名（多学院/多列标题），不作为单行上下文
+    if prefix.count("/") >= 2:
+        slash_parts = [p.strip() for p in prefix.split("/") if p.strip()]
+        if len(slash_parts) >= 3 and all(len(p) <= 40 for p in slash_parts):
+            return True
+    return False
+
+
+def _sanitize_citation_for_cond(citation: str) -> str:
+    """剥离 citation 中包含多列/多学院并列清单的 `Tableau : A / B / C` 片段，保留文档名与学年。"""
+    if not citation:
+        return ""
+    cleaned = _TABLE_BANNER_SEGMENT_RE.sub("", citation)
+    parts = [p.strip() for p in re.split(r"[·›]", cleaned) if p.strip()]
+    kept = [p for p in parts if not _is_table_banner_prefix(p)]
+    return " · ".join(kept)
 
 
 class _HeaderTracker:
@@ -482,15 +609,22 @@ def _build_record(
     label_text: str,
     value_text: str,
 ) -> EvidenceRecord:
-    full_for_cond = f"{citation}\n{context_header}\n{label_text}"
+    safe_cit = _sanitize_citation_for_cond(citation)
+    own_text = f"{context_header}\n{label_text}"
+    full_for_cond = f"{safe_cit}\n{own_text}"
     cond = extract_conditions(full_for_cond)
+    own_entities = _extract_entity_tokens(own_text)
     if structured:
-        # 事项类别只从条目自身的 label_text 抽取，避免文档标题（如 "Apply to..."）污染其他事项行
         cond.events = extract_conditions(label_text).events
     val_scope = f"{label_text} {value_text}" if not structured else value_text
-    dates = [dv for _, dv, _, _ in extract_dates(val_scope)]
-    if not dates and structured:
-        dates = [dv for _, dv, _, _ in extract_dates(raw_text)]
+    exact_matches = extract_dates(val_scope)
+    dates = [dv for _, dv, _, _ in exact_matches]
+    exact_spans = [(a, b) for _, _, a, b in exact_matches]
+    fuzzy_dates = [fdv for _, fdv, _, _ in extract_fuzzy_dates(val_scope, exclude_spans=exact_spans)]
+    if not dates and not fuzzy_dates and structured:
+        raw_exact = extract_dates(raw_text)
+        dates = [dv for _, dv, _, _ in raw_exact]
+        fuzzy_dates = [fdv for _, fdv, _, _ in extract_fuzzy_dates(raw_text, exclude_spans=[(a, b) for _, _, a, b in raw_exact])]
     vals = extract(value_text if structured else raw_text, strict=False)
     return EvidenceRecord(
         source_n=source_n,
@@ -501,8 +635,10 @@ def _build_record(
         label_text=label_text,
         value_text=value_text,
         dates=dates,
+        fuzzy_dates=fuzzy_dates,
         values=vals,
         cond=cond,
+        own_entities=own_entities,
     )
 
 
@@ -512,11 +648,7 @@ def _expand_wide_kv_row(
     ctx_hdr: str,
     citation: str,
 ) -> list[EvidenceRecord]:
-    """展开横向键值表格行：
-    例：`列1: Start of the semester | ColA: Feb 15, 2027 (Year 1 & 2) Mar 30, 2027 (Year 3) | ColB: Feb 1, 2027 (Year 3, 4 & 5)`
-    将每个列单元格按列名（以及单元格内部的括号条件子项）展开为独立 EvidenceRecord。
-    完全数据驱动，不写死任何学院/项目列名。
-    """
+    """展开横向键值表格行，完全数据驱动，不写死任何学院/项目列名。"""
     kv_pairs: list[tuple[str, str]] = []
     for cell in cells:
         m = _KV_CELL_RE.match(cell.strip())
@@ -524,15 +656,18 @@ def _expand_wide_kv_row(
             return []
         kv_pairs.append((m.group(1).strip(), m.group(2).strip()))
 
-    # 识别行标签列：显式行标签列名（列1/Col1/Event 等），或首列无日期且后列有日期/值
     row_labels: list[str] = []
     data_cols: list[tuple[str, str]] = []
     for idx, (k, v) in enumerate(kv_pairs):
         if _ROW_LABEL_KEY_RE.match(k):
             if v:
                 row_labels.append(v)
-        elif idx == 0 and not extract_dates(v) and any(extract_dates(ov) or re.search(r"\d", ov) for _, ov in kv_pairs[1:]):
-            # 兼容首列是行标签但列名非 "列1" 的横向表（例如 "Event: Start of the semester | ..."）
+        elif (
+            idx == 0
+            and not extract_dates(v)
+            and not extract_fuzzy_dates(v)
+            and any(extract_dates(ov) or extract_fuzzy_dates(ov) or re.search(r"\d", ov) for _, ov in kv_pairs[1:])
+        ):
             if v:
                 row_labels.append(v)
         else:
@@ -547,7 +682,6 @@ def _expand_wide_kv_row(
     for col_name, col_val in data_cols:
         if not col_val:
             continue
-        # 检查单元格内部是否包含多个带括号条件子项，如 "January 25, 2027 (Year 3) February 3, 2027 (Year 4)"
         paren_matches = list(_PAREN_ITEM_RE.finditer(col_val))
         expanded_sub = False
         if paren_matches:
@@ -616,7 +750,6 @@ def parse_source_records(source: dict) -> list[EvidenceRecord]:
     if not text:
         return []
 
-    # 先按换行拆分，再按同节合并分隔符 " … " 拆分为逻辑行
     raw_lines: list[str] = []
     for ln in text.splitlines():
         ln = ln.strip()
@@ -644,7 +777,6 @@ def parse_source_records(source: dict) -> list[EvidenceRecord]:
                 if not _is_table_banner_prefix(cand_prefix):
                     prefix = cand_prefix
             if "|" not in body:
-                # 兼容形如 "列1: SPRING SEMESTER" 的分组小标题行
                 m_hdr_kv = _KV_CELL_RE.match(body)
                 hdr_cand = m_hdr_kv.group(2).strip() if (m_hdr_kv and _ROW_LABEL_KEY_RE.match(m_hdr_kv.group(1).strip())) else body
                 if _is_header_like_line(hdr_cand):
@@ -659,7 +791,6 @@ def parse_source_records(source: dict) -> list[EvidenceRecord]:
 
             ctx_hdr = " | ".join(p for p in (prefix, tracker.text()) if p)
 
-            # 1a. 检测横向键值表格行（至少 2 个单元格是 `key: val` 形式，且满足展开条件）
             kv_count = sum(1 for c in cells if _KV_CELL_RE.match(c))
             if kv_count >= 2 and kv_count == len(cells):
                 wide_recs = _expand_wide_kv_row(n, cells, ctx_hdr, citation)
@@ -667,14 +798,12 @@ def parse_source_records(source: dict) -> list[EvidenceRecord]:
                     records.extend(wide_recs)
                     continue
 
-            # 1b. 纵表：若第一条管道行是纯表头且后面还有更多管道行，记为列名
             if idx == 0 and len(pipe_lines) >= 2 and _is_table_header_row(cells):
                 col_names = cells
                 continue
 
-            # 纵表值列选择：优先最后一个含日期的列；其次最后一个含非年级/非学期编号数字的列；否则最后一列
             val_idx = len(cells) - 1
-            date_cols = [ci for ci in range(len(cells)) if extract_dates(cells[ci])]
+            date_cols = [ci for ci in range(len(cells)) if extract_dates(cells[ci]) or extract_fuzzy_dates(cells[ci])]
             if date_cols:
                 val_idx = date_cols[-1]
             else:
@@ -703,7 +832,7 @@ def parse_source_records(source: dict) -> list[EvidenceRecord]:
         if records:
             return records
 
-    # 模式 2：项目符号或换行键值列表（常见于校历、要点表）
+    # 模式 2：项目符号或换行键值列表
     expanded_lines: list[str] = []
     for ln in raw_lines:
         if re.search(r"[•▪●◦]", ln):
@@ -718,12 +847,16 @@ def parse_source_records(source: dict) -> list[EvidenceRecord]:
         body = ln
         m_pre = _PREFIX_BRACKET_RE.match(body)
         if m_pre:
-            tracker.push(m_pre.group(1).strip())
+            cand_pre = m_pre.group(1).strip()
+            if not _is_table_banner_prefix(cand_pre):
+                tracker.push(cand_pre)
             body = body[m_pre.end():].strip()
         if not body:
             continue
         m_kv = _KV_LINE_RE.match(body)
-        if m_kv and len(m_kv.group(2).strip()) <= 160 and (extract_dates(m_kv.group(2)) or re.search(r"\d", m_kv.group(2))):
+        if m_kv and len(m_kv.group(2).strip()) <= 160 and (
+            extract_dates(m_kv.group(2)) or extract_fuzzy_dates(m_kv.group(2)) or re.search(r"\d", m_kv.group(2))
+        ):
             label, val = m_kv.group(1).strip(), m_kv.group(2).strip()
             kv_records.append(
                 _build_record(
@@ -777,9 +910,15 @@ def _date_in_record(dv: DateVal, rec: EvidenceRecord) -> bool:
     return any(dv.matches(rd) for rd in rec.dates)
 
 
+def _fuzzy_date_in_record(fdv: FuzzyDateVal, rec: EvidenceRecord) -> bool:
+    return any(fdv.matches(rf) for rf in rec.fuzzy_dates)
+
+
 def _claim_in_record(kind: str, val: Any, rec: EvidenceRecord) -> bool:
     if kind == "dates":
         return _date_in_record(val, rec)
+    if kind == "fuzzy_dates":
+        return _fuzzy_date_in_record(val, rec)
     if kind == "times":
         return val in rec.values.times or (val[1] == 0 and str(val[0]) in rec.values.numbers)
     if kind == "phones":
@@ -802,11 +941,17 @@ def _date_in_source(dv: DateVal, src_dates: list[DateVal], src_nums: set[str]) -
     return False
 
 
+def _record_entities_for_align(rec: EvidenceRecord, use_own_only: bool) -> set[str]:
+    return rec.own_entities if use_own_only else rec.cond.entities
+
+
 def _score_record(
     rec: EvidenceRecord,
     target: Conditions,
     active_entities: set[str],
     active_concepts: set[str],
+    *,
+    use_own_entities: bool = False,
 ) -> tuple[int, list[str]]:
     score = 0
     conflicts: list[str] = []
@@ -841,18 +986,19 @@ def _score_record(
         else:
             conflicts.append(f"事项({','.join(sorted(target.events))}≠{','.join(sorted(rec.cond.events))})")
 
+    rec_ents = _record_entities_for_align(rec, use_own_entities)
     if active_entities:
-        hit_e = active_entities & rec.cond.entities
+        hit_e = active_entities & rec_ents
         if hit_e:
             score += 2 * len(hit_e)
-        elif rec.cond.entities or rec.cond.concepts:
+        elif rec_ents or rec.cond.concepts:
             conflicts.append(f"对象({','.join(sorted(active_entities))})")
 
     if active_concepts:
         hit_c = active_concepts & rec.cond.concepts
         if hit_c:
             score += 2 * len(hit_c)
-        elif rec.cond.concepts or rec.cond.entities:
+        elif rec.cond.concepts or rec_ents:
             conflicts.append(f"对象({','.join(sorted(active_concepts))})")
 
     return score, conflicts
@@ -861,20 +1007,48 @@ def _score_record(
 def _active_discriminators(
     target: Conditions,
     records: list[EvidenceRecord],
-) -> tuple[set[str], set[str]]:
+) -> tuple[set[str], set[str], bool]:
+    """动态发现具有区分度的实体词项与概念。
+    优先基于记录自身 own_entities 发现区分项，避免共享 citation 中出现的多学院标题抹平区分度。
+    返回 (active_entities, active_concepts, use_own_entities)。
+    """
     if len(records) < 2:
-        return set(), set()
-    active_e: set[str] = set()
+        return set(), set(), False
+    own_active_e: set[str] = set()
     for tok in target.entities:
-        cnt = sum(1 for r in records if tok in r.cond.entities)
+        cnt = sum(1 for r in records if tok in r.own_entities)
         if 0 < cnt < len(records):
-            active_e.add(tok)
+            own_active_e.add(tok)
+
+    use_own = bool(own_active_e)
+    active_e = own_active_e
+    if not active_e:
+        for tok in target.entities:
+            cnt = sum(1 for r in records if tok in r.cond.entities)
+            if 0 < cnt < len(records):
+                active_e.add(tok)
+
     active_c: set[str] = set()
     for con in target.concepts:
         cnt = sum(1 for r in records if con in r.cond.concepts)
         if 0 < cnt < len(records):
             active_c.add(con)
-    return active_e, active_c
+    return active_e, active_c, use_own
+
+
+def _has_unverified_target_entity(target: Conditions, matched: list[EvidenceRecord], all_records: list[EvidenceRecord]) -> bool:
+    """多记录证据包含多个不同实体，但问题指定的实体既不在任何匹配记录的自身实体中、也未被区分确认时，
+    不能将匹配记录误标为已确认归属。"""
+    if not target.entities or len(all_records) < 2:
+        return False
+    all_own_union = set().union(*(r.own_entities for r in all_records))
+    if len(all_own_union) < 2:
+        return False
+    # 若问题里的实体词项在所有记录自身中出现过一部分，但匹配记录里完全没有，说明归属未确认
+    present_in_some = {t for t in target.entities if t in all_own_union}
+    if not present_in_some:
+        return False
+    return not any(present_in_some & r.own_entities for r in matched)
 
 
 _CLAUSE_SEP_RE = re.compile(r"(?:[，,;；]|(?:\s+(?:and|et|while|whereas)\s+)|(?:以及|同时|而|并))", re.I)
@@ -936,7 +1110,6 @@ _LATIN_SPAN_RE = re.compile(r"[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9'’.\-\s]{3,}")
 
 
 def _latin_lang(text: str) -> str | None:
-    """对短拉丁语片段做保守语言判定（fr / en / None）。无法确认时返回 None。"""
     s = (text or "").strip()
     if not s:
         return None
@@ -949,7 +1122,6 @@ def _latin_lang(text: str) -> str | None:
         return "fr"
     if en_hits >= 2 and fr_hits == 0 and not has_accent:
         return "en"
-    # 回退到项目自带 detect_lang（仅当输入足够长时）
     if len(re.findall(r"[A-Za-zÀ-ÿ]+", s)) >= 4:
         return detect_lang(s, "fr+en")
     return None
@@ -969,19 +1141,9 @@ def _check_non_numeric_kv(
     conflicting_records: list[EvidenceRecord],
     question: str,
 ) -> tuple[Issue | None, str]:
-    """核验不含精确数值的结构化键值记录，返回 (Issue | None, outcome)。
-    outcome 取值：'supported' / 'mismatch' / 'indeterminate'。
-
-    跨语言保护原则：
-    - 若回答中的实词与目标行 value_text 重合 -> 'supported'；
-    - 若为多行表格且回答实词明确命中冲突行的 value_text -> 'mismatch'；
-    - 若为单行键值且无重合，仅当「回答外文结论段」与「证据值」可明确判定为**同一种语言**
-      （如两者均为法语或均为英语）时才判 'mismatch'；
-      跨语言（如法语证据 vs 英语/中文回答）或无法判定语言时一律返回 (None, 'indeterminate')，绝不误报！
-    """
     if not matched_records or not all(r.structured for r in matched_records):
         return None, "indeterminate"
-    if any(r.dates or r.values.numbers for r in matched_records):
+    if any(r.dates or r.fuzzy_dates or r.values.numbers for r in matched_records):
         return None, "indeterminate"
 
     q_tokens = _extract_entity_tokens(question)
@@ -996,7 +1158,6 @@ def _check_non_numeric_kv(
     if _tokens_overlap(s_tokens, val_tokens):
         return None, "supported"
 
-    # 多行场景：若明确命中了冲突行的文本值，直接判矛盾（语言无关）
     for cr in conflicting_records:
         cr_tokens = _extract_entity_tokens(cr.value_text)
         if cr_tokens and _tokens_overlap(s_tokens, cr_tokens):
@@ -1011,11 +1172,9 @@ def _check_non_numeric_kv(
                 "mismatch",
             )
 
-    # 单行或未命中其他行：仅当回答外文结论段与证据值可明确确认为**同一种语言**时，词面零重合才判矛盾
     if len(s_tokens) < 2:
         return None, "indeterminate"
 
-    # 提取回答中不在问题里的最长拉丁语结论片段，避免受问题语言干扰
     latin_spans = [m.group(0).strip() for m in _LATIN_SPAN_RE.finditer(sent.text)]
     novel_spans = [sp for sp in latin_spans if _extract_entity_tokens(sp) - q_tokens]
     if not novel_spans:
@@ -1025,7 +1184,6 @@ def _check_non_numeric_kv(
     val_lang = _latin_lang(" ".join(r.value_text for r in matched_records))
 
     if ans_lang is None or val_lang is None or ans_lang != val_lang:
-        # 跨语言意译（如法语 rez-de-chaussée -> 英语 ground floor）或语言不确定：保守记为无法判断
         return None, "indeterminate"
 
     expected = " / ".join(dict.fromkeys(r.value_text for r in matched_records[:2]))
@@ -1045,9 +1203,10 @@ def _check_non_numeric_kv(
 @dataclass
 class AlignResult:
     issues: list[Issue] = field(default_factory=list)
-    status: str = "indeterminate"   # supported / mismatch / indeterminate
+    status: str = "indeterminate"   # supported / partial / mismatch / indeterminate
     checked_claims: int = 0
     verified_claims: int = 0        # 实际完成了条件/版本核验并确认为支持的断言数
+    unverified_claims: list[dict[str, str]] = field(default_factory=list)  # 未能完成核验的具体事实项
     indeterminate_reasons: list[str] = field(default_factory=list)
 
 
@@ -1075,6 +1234,10 @@ def check_conditions(
         n: [dv for _, dv, _, _ in extract_dates(_source_text(s))]
         for n, s in by_n.items()
     }
+    src_fuzzy_dates: dict[int, list[FuzzyDateVal]] = {
+        n: [fdv for _, fdv, _, _ in extract_fuzzy_dates(_source_text(s))]
+        for n, s in by_n.items()
+    }
     src_nums: dict[int, set[str]] = {
         n: extract(_source_text(s), strict=False).numbers
         for n, s in by_n.items()
@@ -1090,6 +1253,10 @@ def check_conditions(
             seen_issue_keys.add(key)
             result.issues.append(issue)
 
+    def mark_unverified(value: str, sentence: str, reason: str) -> None:
+        result.indeterminate_reasons.append(reason)
+        result.unverified_claims.append({"value": value, "sentence": sentence, "reason": reason})
+
     for i, sent in enumerate(sents):
         if _ABSENT.search(sent.text):
             continue
@@ -1102,7 +1269,7 @@ def check_conditions(
         claims = _extract_answer_claims(sent.raw)
         eff_cond_sent = _effective_conditions(q_cond, sent.text)
 
-        # ---- 情况 1：无精确数值，检查结构化键值记录的非数值结论 ----
+        # ---- 情况 1：无精确/模糊数值，检查结构化键值记录的非数值结论 ----
         if not claims:
             struct_recs = [r for n in cited_valid for r in src_records[n] if r.structured]
             if not struct_recs:
@@ -1112,8 +1279,8 @@ def check_conditions(
             if len(struct_recs) == 1:
                 matched_recs = struct_recs
             else:
-                ae, ac = _active_discriminators(eff_cond_sent, struct_recs)
-                scored = [(r, *_score_record(r, eff_cond_sent, ae, ac)) for r in struct_recs]
+                ae, ac, use_own = _active_discriminators(eff_cond_sent, struct_recs)
+                scored = [(r, *_score_record(r, eff_cond_sent, ae, ac, use_own_entities=use_own)) for r in struct_recs]
                 no_conf = [(r, sc) for r, sc, conf in scored if not conf and sc > 0]
                 conflicting_recs = [r for r, _, conf in scored if conf]
                 if no_conf:
@@ -1133,7 +1300,7 @@ def check_conditions(
                 result.indeterminate_reasons.append("non_numeric_indeterminate")
             continue
 
-        # ---- 情况 2：有精确值（日期/数字/时间等） ----
+        # ---- 情况 2：有精确值或模糊日期 ----
         masked_for_clause = _MARK.sub(lambda m: " " * len(m.group(0)), sent.raw)
         for kind, raw, val, pos in claims:
             result.checked_claims += 1
@@ -1141,7 +1308,7 @@ def check_conditions(
             clause = _clause_at(masked_for_clause, pos)
             eff_cond = _effective_conditions(q_cond, sent.text, clause)
 
-            # 2a. 增强日期存在性检查（中英文边界 + 年份）
+            # 2a. 精确日期 / 模糊日期存在性检查
             if kind == "dates":
                 if not any(_date_in_source(val, src_dates[n], src_nums[n]) for n in cited):
                     if not any(_date_in_source(val, src_dates[n], src_nums[n]) for n in cited_valid):
@@ -1151,6 +1318,21 @@ def check_conditions(
                                 sent.text,
                                 raw,
                                 f"所引 [{']['.join(map(str, cited))}] 里没有该日期或年份不符",
+                            )
+                        )
+                        continue
+            elif kind == "fuzzy_dates":
+                # 仅当所引证据中全部模糊日期都与回答明确冲突（无同月兼容项）时，在来源级直接报冲突；
+                # 否则交给后续 2c 行级条件对齐精确判定（避免因其他行月份不同而误伤同月缺时段的保守情况）
+                all_cited_fuzzy = [fd for n in cited_valid for fd in src_fuzzy_dates[n]]
+                if all_cited_fuzzy and not any(val.matches(fd) for fd in all_cited_fuzzy):
+                    if all(val.conflicts_with(fd) for fd in all_cited_fuzzy):
+                        add_issue(
+                            Issue(
+                                "condition_mismatch",
+                                sent.text,
+                                raw,
+                                f"所引 [{']['.join(map(str, cited))}] 中的月份或时段与「{raw}」不一致",
                             )
                         )
                         continue
@@ -1199,44 +1381,50 @@ def check_conditions(
                 if version_checked_ok:
                     result.verified_claims += 1
                 else:
-                    result.indeterminate_reasons.append("unstructured_or_single_record")
+                    mark_unverified(raw, sent.text, "unstructured_or_single_record")
                 continue
 
             if not eff_cond.has_any():
-                result.indeterminate_reasons.append("no_conditions")
+                mark_unverified(raw, sent.text, "no_conditions")
                 continue
 
-            active_e, active_c = _active_discriminators(eff_cond, app_records)
-            scored = [(r, *_score_record(r, eff_cond, active_e, active_c)) for r in app_records]
+            active_e, active_c, use_own = _active_discriminators(eff_cond, app_records)
+            scored = [(r, *_score_record(r, eff_cond, active_e, active_c, use_own_entities=use_own)) for r in app_records]
 
             no_conflict = [(r, sc) for r, sc, conf in scored if not conf and sc > 0]
-            if not no_conflict:
-                result.indeterminate_reasons.append("no_matching_record")
-                continue
-            best_score = max(sc for _, sc in no_conflict)
-            matched = [r for r, sc in no_conflict if sc == best_score]
+            matched: list[EvidenceRecord] = []
+            if no_conflict:
+                best_score = max(sc for _, sc in no_conflict)
+                matched = [r for r, sc in no_conflict if sc == best_score]
 
-            if any(_claim_in_record(kind, val, r) for r in matched):
+            # 保护 1：多实体证据中若无法确认目标记录的实体归属，绝不标为支持
+            if matched and _has_unverified_target_entity(eff_cond, matched, app_records):
+                mark_unverified(raw, sent.text, "unverified_entity_attribution")
+                continue
+
+            # 情况 A：存在可靠的零冲突匹配记录，且回答值在其中 -> 核实支持
+            if matched and any(_claim_in_record(kind, val, r) for r in matched):
                 result.verified_claims += 1
                 continue
 
+            # 情况 B：回答值明确出现在冲突记录中（无论是否存在可靠的适用记录）
             val_in_conflicting = [
                 (r, conf) for r, _, conf in scored if conf and _claim_in_record(kind, val, r)
             ]
             if val_in_conflicting:
                 dims = list(dict.fromkeys(d for _, conf in val_in_conflicting for d in conf))
-                matched_vals = " / ".join(dict.fromkeys(r.value_text for r in matched[:2]))
-                add_issue(
-                    Issue(
-                        "condition_mismatch",
-                        sent.text,
-                        raw,
-                        f"条件错配（{'、'.join(dims[:3])}）：「{raw}」属于其他条件行，适用记录应为「{matched_vals}」",
-                    )
-                )
+                if matched:
+                    # 只有存在同时满足全部已激活条件的可靠适用记录时，才给出具体建议值
+                    matched_vals = " / ".join(dict.fromkeys(r.value_text for r in matched[:2]))
+                    detail = f"条件错配（{'、'.join(dims[:3])}）：「{raw}」属于其他条件行，适用记录应为「{matched_vals}」"
+                else:
+                    # 无同时满足全部条件的适用记录：只报冲突，绝不给其他学院/年级的猜测日期
+                    detail = f"条件错配（{'、'.join(dims[:3])}）：「{raw}」属于其他条件行，且所引资料中未找到同时满足全部条件的适用记录"
+                add_issue(Issue("condition_mismatch", sent.text, raw, detail))
                 continue
 
-            if kind == "dates" and any(r.dates for r in matched):
+            # 情况 C：存在可靠适用记录，但回答给出精确/模糊日期与之冲突
+            if matched and kind == "dates" and any(r.dates for r in matched):
                 matched_vals = " / ".join(dict.fromkeys(r.value_text for r in matched[:2]))
                 add_issue(
                     Issue(
@@ -1248,13 +1436,30 @@ def check_conditions(
                 )
                 continue
 
-            result.indeterminate_reasons.append("claim_not_aligned")
+            if matched and kind == "fuzzy_dates" and any(r.fuzzy_dates for r in matched):
+                if any(val.conflicts_with(rf) for r in matched for rf in r.fuzzy_dates):
+                    matched_vals = " / ".join(dict.fromkeys(r.value_text for r in matched[:2]))
+                    add_issue(
+                        Issue(
+                            "condition_mismatch",
+                            sent.text,
+                            raw,
+                            f"月份或时段与适用记录不符：适用记录为「{matched_vals}」",
+                        )
+                    )
+                    continue
+                mark_unverified(raw, sent.text, "fuzzy_date_indeterminate")
+                continue
 
-    # 严格状态判定：只有实际完成了至少 1 次条件/版本核验且无冲突时，才标记为 supported
+            mark_unverified(raw, sent.text, "no_matching_record" if not matched else "claim_not_aligned")
+
+    # 严格四态判定：mismatch > supported（全部核实） > partial（部分核实） > indeterminate（无事实完成核实）
     if result.issues:
         result.status = "mismatch"
-    elif result.verified_claims > 0:
+    elif result.verified_claims > 0 and not result.unverified_claims:
         result.status = "supported"
+    elif result.verified_claims > 0 and result.unverified_claims:
+        result.status = "partial"
     else:
         result.status = "indeterminate"
         if not result.indeterminate_reasons:

@@ -55,6 +55,7 @@ from app.answer import (  # noqa: E402
     SYSTEM_G2,
     Answer,
     _fix_note,
+    _partial_align_note,
     _user_note,
     generate,
     has_key,
@@ -66,7 +67,7 @@ from app.llm import collect  # noqa: E402
 from app.retrieval.hits import Hit  # noqa: E402
 from app.retrieval.pipeline import _same  # noqa: E402
 from app.retrieval.versioning import target_year  # noqa: E402
-from app.verify import Issue, check  # noqa: E402
+from app.verify import Issue, check, check_with_meta  # noqa: E402
 
 RECURSION_LIMIT = 12
 G2_RECURSION_LIMIT = 24
@@ -260,14 +261,20 @@ def _g1_rewrite(state: _G1State, config: RunnableConfig) -> dict:
 def _g1_check_final(state: _G1State, config: RunnableConfig) -> dict:
     a: Answer = state["answer"]  # type: ignore[assignment]
     use_cond: bool = bool(config["configurable"].get("condition_align", False))
-    left, timing, usage, ms = _run_stage(
+    (left, align_meta), timing, usage, ms = _run_stage(
         state,
         "check_final",
-        lambda: check(a.text, a.sources, question=state["question"], condition_align=use_cond),
+        lambda: check_with_meta(a.text, a.sources, question=state["question"], condition_align=use_cond),
     )
     info = dict(state["info"])
     info["issues_left"] = [asdict(i) for i in left]
-    a.warnings = list(a.warnings) + [_user_note(i) for i in left]
+    if align_meta is not None:
+        info["condition_align"] = align_meta
+    warnings = list(a.warnings) + [_user_note(i) for i in left]
+    pnote = _partial_align_note(align_meta)
+    if pnote:
+        warnings.append(pnote)
+    a.warnings = warnings
     _emit(config, {"stage": "check_final", "status": "done", "issues_left": len(left), "ms": ms})
     return {"answer": a, "info": info, "timing": timing, "usage": usage}
 
@@ -1203,7 +1210,7 @@ def _g2_check_final(state: _G2State, config: RunnableConfig) -> dict:
     use_cond: bool = bool(config["configurable"].get("condition_align", False))
     best: Answer = state["best"]  # type: ignore[assignment]
     t0 = clock()
-    left = check(best.text, best.sources, question=state["question"], condition_align=use_cond)
+    left, align_meta = check_with_meta(best.text, best.sources, question=state["question"], condition_align=use_cond)
     elapsed = clock() - t0
     ms = round(elapsed * 1000)
     _emit(config, {"stage": "check_final", "status": "done", "issues_left": len(left), "ms": ms})
@@ -1211,7 +1218,13 @@ def _g2_check_final(state: _G2State, config: RunnableConfig) -> dict:
     timing["check_final"] = round(elapsed, 2)
     info = dict(state["info"])
     info["issues_left"] = [asdict(i) for i in left]
-    best.warnings = list(best.warnings) + [_user_note(i) for i in left]
+    if align_meta is not None:
+        info["condition_align"] = align_meta
+    warnings = list(best.warnings) + [_user_note(i) for i in left]
+    pnote = _partial_align_note(align_meta)
+    if pnote:
+        warnings.append(pnote)
+    best.warnings = warnings
     trace = list(state.get("trace") or [])
     trace.append({"node": "check_final", "issues_left": len(left), "ms": ms})
     return {"best": best, "info": info, "timing": timing, "trace": trace}

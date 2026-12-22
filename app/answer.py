@@ -17,7 +17,7 @@ import time
 from app.llm import LLMError, LLMFormatError, chat_json, collect, has_key
 from app.retrieval.diversify import MAX_SECTION_CHARS
 from app.retrieval.hits import Hit
-from app.verify import Issue, check
+from app.verify import Issue, check, check_with_meta
 from app.version_status import needs_notice, source_note
 
 # 一条结果最长多少字：长度在检索去重时就控制好了（按得分挑块），这里只是保险，正常不会再截
@@ -324,6 +324,20 @@ def _fix_note(i: Issue) -> str:
     return "引用了标有 archived 的资料，正文要说明它是旧版本、可能已过期。"
 
 
+def _partial_align_note(meta: dict | None) -> str | None:
+    """部分核实（partial）时生成克制的待核实提示，不计为冲突、不触发重写或拒答。"""
+    if not meta or meta.get("status") != "partial":
+        return None
+    vals = list(dict.fromkeys(
+        str(c.get("value") or "").strip()
+        for c in (meta.get("unverified_claims") or [])
+        if str(c.get("value") or "").strip()
+    ))
+    if not vals:
+        return "部分事实已完成条件核验，其余内容尚缺少可对齐条件记录，请核对原文"
+    return f"部分事实已完成条件核验，以下内容尚缺少可对齐条件记录、待核实：{'、'.join(vals[:4])}"
+
+
 def _user_note(i: Issue) -> str:
     """给用户看的警告（编号是回答里的新编号）。"""
     if i.kind == "not_in_cited":
@@ -445,8 +459,16 @@ def answer_verified(q: str, hits: list[Hit], more: Callable[[list[str], int], li
             if info["rewritten"]:
                 a = c
             emit({"stage": "rewrite", "status": "done", "rewritten": info["rewritten"], "ms": st.last_ms})
-        left = st.run("check_final", lambda: check(a.text, a.sources, question=q, condition_align=use_cond))
+        left, align_meta = st.run(
+            "check_final",
+            lambda: check_with_meta(a.text, a.sources, question=q, condition_align=use_cond),
+        )
         info["issues_left"] = [asdict(i) for i in left]
+        if align_meta is not None:
+            info["condition_align"] = align_meta
         a.warnings += [_user_note(i) for i in left]
+        pnote = _partial_align_note(align_meta)
+        if pnote:
+            a.warnings.append(pnote)
         emit({"stage": "check_final", "status": "done", "issues_left": len(left), "ms": st.last_ms})
     return done(a)

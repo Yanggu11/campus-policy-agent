@@ -295,6 +295,39 @@ def _source_text(s: dict) -> str:
     return f"{s.get('citation', '')}\n{s.get('text', '')}"
 
 
+def check_with_meta(
+    answer: str,
+    sources: list[dict],
+    *,
+    question: str = "",
+    conditions: dict | None = None,
+    condition_align: bool = False,
+) -> tuple[list[Issue], dict | None]:
+    """与 check() 相同，但在 condition_align=True 时一并返回最终对齐状态与未核实明细。
+
+    默认 condition_align=False 时返回 (issues, None)，与既有行为完全一致。
+    """
+    issues = check(answer, sources, question=question, conditions=conditions, condition_align=False)
+    if not condition_align:
+        return issues, None
+    from app.verify_conditions import check_conditions
+    align = check_conditions(answer, sources, question=question, conditions=conditions)
+    seen = {(i.kind, i.sentence, i.value) for i in issues}
+    for i in align.issues:
+        key = (i.kind, i.sentence, i.value)
+        if key not in seen:
+            seen.add(key)
+            issues.append(i)
+    meta = {
+        "status": align.status,
+        "checked_claims": align.checked_claims,
+        "verified_claims": align.verified_claims,
+        "unverified_claims": list(align.unverified_claims),
+        "indeterminate_reasons": list(dict.fromkeys(align.indeterminate_reasons)),
+    }
+    return issues, meta
+
+
 def check(
     answer: str,
     sources: list[dict],

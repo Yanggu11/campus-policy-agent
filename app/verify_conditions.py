@@ -1036,15 +1036,159 @@ def _active_discriminators(
     return active_e, active_c, use_own
 
 
-def _has_unverified_target_entity(target: Conditions, matched: list[EvidenceRecord], all_records: list[EvidenceRecord]) -> bool:
-    """多记录证据包含多个不同实体，但问题指定的实体既不在任何匹配记录的自身实体中、也未被区分确认时，
-    不能将匹配记录误标为已确认归属。"""
-    if not target.entities or len(all_records) < 2:
+_SENT_START_RE = re.compile(r"(?:^|[.!?。！？:：\n]\s*)$")
+_IDENTITY_HINT_BEFORE_RE = re.compile(
+    r"(?:school\s+of|programme|program|department\s+of|faculty\s+of|campus\s+de|[ée]cole|fili[èe]re)\s+$",
+    re.I,
+)
+_IDENTITY_HINT_AFTER_RE = re.compile(
+    r"^\s*(?:学院|项目|专业|校区|系|school|programme|program|department|faculty|campus)",
+    re.I,
+)
+_DAY_WORDS = frozenset({
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche",
+})
+
+
+def _extract_question_identity_tokens(question: str, extra: dict[str, Any] | None = None) -> set[str]:
+    """仅从问题（及显式会话条件）中提取具备可靠专有身份特征的词项，避免把普通英法文词汇当成学院名。
+
+    可靠特征（不依赖扩充停用词表，不硬编码学院名）：
+    1. 显式会话条件中的 school / campus；
+    2. 全大写或含 ≥2 个大写字母的缩写/驼峰标识（如 GAMMA、EC-Lille、AlphaDept）；
+    3. 含字母与数字混合的专有代码（排除已被年级/学期维度识别的短代码）；
+    4. 非句首的首字母大写专名词（排除月份、星期及基础功能词）；
+    5. 紧邻通用身份指示词（学院/项目/校区/school/campus/école 等）的词项。
+    """
+    ids: set[str] = set()
+    if extra:
+        for k in ("school", "campus"):
+            if extra.get(k):
+                ids.update(_extract_entity_tokens(str(extra[k])))
+
+    s = question or ""
+    for m in _ENTITY_TOKEN_RE.finditer(s):
+        raw = m.group(0)
+        low = _fold_ascii(raw)
+        if len(low) < 2 or low in _STOP_TOKENS or low in _DAY_WORDS or low in _MONTHS:
+            continue
+        if re.fullmatch(r"\d+(?:st|nd|rd|th|er|re|e|eme)", low) or re.fullmatch(r"p\d+", low):
+            continue
+        # 排除年级/学期代码（如 Year1/1A/G1/L1/S1-S10）
+        if _SEMESTER_NUM_RE.fullmatch(raw) or any(pat.fullmatch(raw) for _, pat in _GRADE_PATTERNS):
+            continue
+
+        upper_cnt = sum(1 for ch in raw if ch.isupper())
+        has_digit = any(ch.isdigit() for ch in raw)
+        prefix = s[:m.start()]
+        suffix = s[m.end():]
+        at_sent_start = bool(_SENT_START_RE.search(prefix))
+        near_hint = bool(_IDENTITY_HINT_BEFORE_RE.search(prefix) or _IDENTITY_HINT_AFTER_RE.search(suffix))
+
+        is_acronym_or_camel = upper_cnt >= 2
+        is_alnum_code = has_digit and any(ch.isalpha() for ch in raw)
+        is_mid_proper = (upper_cnt == 1 and raw[0].isupper() and not at_sent_start)
+
+        if is_acronym_or_camel or is_alnum_code or is_mid_proper or near_hint:
+            ids.add(low)
+            if "-" in low:
+                compact = low.replace("-", "")
+                if len(compact) >= 3 and compact not in _STOP_TOKENS:
+                    ids.add(compact)
+    return ids
+
+
+def _table_discriminating_entities(records: list[EvidenceRecord]) -> set[str]:
+    """收集在结构化多记录表中具有行间区分度的记录自身实体（出现在部分而非全部记录中）。"""
+    if len(records) < 2:
+        return set()
+    all_own = set().union(*(r.own_entities for r in records))
+    return {
+        tok for tok in all_own
+        if 0 < sum(1 for r in records if tok in r.own_entities) < len(records)
+    }
+
+
+def _missing_target_entity_in_multi_entity_table(
+    question_identities: set[str],
+    records: list[EvidenceRecord],
+) -> set[str]:
+    """当证据是按多个实体分列的结构化表（存在 >=2 个行间区分实体），
+    且问题中具备可靠专有身份特征的词项未命中任何表格区分实体及出处时，返回缺失的目标身份集合。
+    """
+    if not question_identities or len(records) < 2:
+        return set()
+    table_ents = _table_discriminating_entities(records)
+    if len(table_ents) < 2:
+        return set()
+    if question_identities & table_ents:
+        return set()
+    doc_union = set().union(*(r.cond.entities for r in records))
+    return {t for t in question_identities if t not in doc_union}
+
+
+def _safe_suggestion_value(
+    matched: list[EvidenceRecord],
+    target: Conditions,
+    active_entities: set[str],
+    active_concepts: set[str],
+    all_records: list[EvidenceRecord],
+    *,
+    use_own_entities: bool,
+) -> str | None:
+    """仅当存在唯一且正向确认全部必要条件的适用记录时，才返回具体建议值；否则返回 None。
+
+    防止以下两类误建议：
+    1. 问题指定了年级/学院/学期/事项，但候选记录缺少该条件信息（未知不等于匹配）；
+    2. 问题未指定年级，目标学院下多条不同年级记录对应多个不同日期（存在歧义）。
+    """
+    if not matched:
+        return None
+    any_has_sem = any(r.cond.semesters for r in all_records)
+    any_has_ev = any(r.cond.events for r in all_records)
+    confirmed: list[EvidenceRecord] = []
+    for r in matched:
+        if target.grades and not (r.cond.grades & target.grades):
+            continue
+        if target.academic_years and not (r.cond.academic_years & target.academic_years):
+            continue
+        if target.semesters and any_has_sem and not (r.cond.semesters & target.semesters):
+            continue
+        if target.semester_nums and not (r.cond.semester_nums & target.semester_nums):
+            continue
+        if target.events and any_has_ev and not (r.cond.events & target.events):
+            continue
+        if active_entities and not (_record_entities_for_align(r, use_own_entities) & active_entities):
+            continue
+        if active_concepts and not (r.cond.concepts & active_concepts):
+            continue
+        confirmed.append(r)
+
+    if not confirmed:
+        return None
+    distinct_vals = list(dict.fromkeys(r.value_text.strip() for r in confirmed if r.value_text.strip()))
+    if len(distinct_vals) != 1:
+        return None
+    return distinct_vals[0]
+
+
+def _has_unverified_target_entity(
+    target: Conditions,
+    question_identities: set[str],
+    matched: list[EvidenceRecord],
+    all_records: list[EvidenceRecord],
+) -> bool:
+    """多记录证据包含多个不同实体，但问题指定的可靠目标身份未在任何匹配记录中得到正向确认时返回 True。"""
+    if len(all_records) < 2:
+        return False
+    if _missing_target_entity_in_multi_entity_table(question_identities, all_records):
+        return True
+    if not target.entities:
         return False
     all_own_union = set().union(*(r.own_entities for r in all_records))
     if len(all_own_union) < 2:
         return False
-    # 若问题里的实体词项在所有记录自身中出现过一部分，但匹配记录里完全没有，说明归属未确认
     present_in_some = {t for t in target.entities if t in all_own_union}
     if not present_in_some:
         return False
@@ -1244,6 +1388,7 @@ def check_conditions(
     }
 
     q_cond = extract_conditions(question, extra=conditions)
+    q_identities = _extract_question_identity_tokens(question, extra=conditions)
     sents = split_sentences(answer)
     seen_issue_keys: set[tuple[str, str, str]] = set()
 
@@ -1389,6 +1534,13 @@ def check_conditions(
                 continue
 
             active_e, active_c, use_own = _active_discriminators(eff_cond, app_records)
+            missing_ents = _missing_target_entity_in_multi_entity_table(q_identities, app_records)
+            if missing_ents:
+                # 问题中明确提出的专有目标身份在多实体表中完全缺席：保守记为无法判断，绝不退化为错误支持，
+                # 也不因为未收录词项臆断回答使用了其他学院的日期
+                mark_unverified(raw, sent.text, "missing_target_entity")
+                continue
+
             scored = [(r, *_score_record(r, eff_cond, active_e, active_c, use_own_entities=use_own)) for r in app_records]
 
             no_conflict = [(r, sc) for r, sc, conf in scored if not conf and sc > 0]
@@ -1398,7 +1550,7 @@ def check_conditions(
                 matched = [r for r, sc in no_conflict if sc == best_score]
 
             # 保护 1：多实体证据中若无法确认目标记录的实体归属，绝不标为支持
-            if matched and _has_unverified_target_entity(eff_cond, matched, app_records):
+            if matched and _has_unverified_target_entity(eff_cond, q_identities, matched, app_records):
                 mark_unverified(raw, sent.text, "unverified_entity_attribution")
                 continue
 
@@ -1407,46 +1559,47 @@ def check_conditions(
                 result.verified_claims += 1
                 continue
 
+            # 计算可安全给出的唯一建议值（必须正向确认全部必要条件且无多日期歧义）
+            suggestion = _safe_suggestion_value(
+                matched,
+                eff_cond,
+                active_e,
+                active_c,
+                app_records,
+                use_own_entities=use_own,
+            )
+
             # 情况 B：回答值明确出现在冲突记录中（无论是否存在可靠的适用记录）
             val_in_conflicting = [
                 (r, conf) for r, _, conf in scored if conf and _claim_in_record(kind, val, r)
             ]
             if val_in_conflicting:
                 dims = list(dict.fromkeys(d for _, conf in val_in_conflicting for d in conf))
-                if matched:
-                    # 只有存在同时满足全部已激活条件的可靠适用记录时，才给出具体建议值
-                    matched_vals = " / ".join(dict.fromkeys(r.value_text for r in matched[:2]))
-                    detail = f"条件错配（{'、'.join(dims[:3])}）：「{raw}」属于其他条件行，适用记录应为「{matched_vals}」"
+                if suggestion is not None:
+                    detail = f"条件错配（{'、'.join(dims[:3])}）：「{raw}」属于其他条件行，适用记录应为「{suggestion}」"
                 else:
-                    # 无同时满足全部条件的适用记录：只报冲突，绝不给其他学院/年级的猜测日期
-                    detail = f"条件错配（{'、'.join(dims[:3])}）：「{raw}」属于其他条件行，且所引资料中未找到同时满足全部条件的适用记录"
+                    detail = f"条件错配（{'、'.join(dims[:3])}）：「{raw}」属于其他条件行，且所引资料中未能唯一确认同时满足全部条件的适用记录"
                 add_issue(Issue("condition_mismatch", sent.text, raw, detail))
                 continue
 
             # 情况 C：存在可靠适用记录，但回答给出精确/模糊日期与之冲突
             if matched and kind == "dates" and any(r.dates for r in matched):
-                matched_vals = " / ".join(dict.fromkeys(r.value_text for r in matched[:2]))
-                add_issue(
-                    Issue(
-                        "condition_mismatch",
-                        sent.text,
-                        raw,
-                        f"日期与适用记录不符：适用记录为「{matched_vals}」",
-                    )
+                detail = (
+                    f"日期与适用记录不符：适用记录为「{suggestion}」"
+                    if suggestion is not None
+                    else f"日期「{raw}」与适用记录不符，且未能唯一确认满足全部条件的替代日期"
                 )
+                add_issue(Issue("condition_mismatch", sent.text, raw, detail))
                 continue
 
             if matched and kind == "fuzzy_dates" and any(r.fuzzy_dates for r in matched):
                 if any(val.conflicts_with(rf) for r in matched for rf in r.fuzzy_dates):
-                    matched_vals = " / ".join(dict.fromkeys(r.value_text for r in matched[:2]))
-                    add_issue(
-                        Issue(
-                            "condition_mismatch",
-                            sent.text,
-                            raw,
-                            f"月份或时段与适用记录不符：适用记录为「{matched_vals}」",
-                        )
+                    detail = (
+                        f"月份或时段与适用记录不符：适用记录为「{suggestion}」"
+                        if suggestion is not None
+                        else f"月份或时段「{raw}」与适用记录不符，且未能唯一确认满足全部条件的替代日期"
                     )
+                    add_issue(Issue("condition_mismatch", sent.text, raw, detail))
                     continue
                 mark_unverified(raw, sent.text, "fuzzy_date_indeterminate")
                 continue

@@ -589,7 +589,7 @@ def test_conflict_without_matching_record_gives_no_guessed_suggestion_date():
     assert res.status == "mismatch"
     assert len(res.issues) == 1
     assert "February 8, 2027" not in res.issues[0].detail
-    assert "未找到同时满足全部条件的适用记录" in res.issues[0].detail
+    assert "未能唯一确认同时满足全部条件的适用记录" in res.issues[0].detail
 
 
 def test_public_repair_examples_regression_if_present():
@@ -626,3 +626,140 @@ def test_public_repair_examples_regression_if_present():
     inp_ok = by_case["正例"]
     res_ok = check_conditions(inp_ok["answer"], inp_ok["sources"], question=inp_ok["question"])
     assert res_ok.status == "supported" and res_ok.issues == []
+
+
+# ---------- 12. 复核返修回归：目标学院缺席、缺年级/歧义年级不误建议、真实入口保留 partial 明细 ----------
+
+def test_missing_school_missing_grade_and_ambiguous_grade_guards():
+    def run_tbl(school: str, grade: str, val: str, rows: list[str]):
+        topic = f"{school} {grade}春季开学日"
+        text = "\n".join("SPRING SEMESTER | Start of the semester | " + r for r in rows)
+        return check_conditions(
+            f"{topic}为 {val} [1]。",
+            [_src(1, text, citation="公开简章")],
+            question=f"{topic}？",
+        )
+
+    # 1) 目标学院完全缺席多学院表 -> 不得仅凭年级/日期判 supported
+    r_miss = run_tbl("GAMMA", "三年级", "February 8, 2027", [
+        "ALPHA | Year 2 | February 3, 2027",
+        "BETA | Year 3 | February 8, 2027",
+    ])
+    assert r_miss.status != "supported"
+
+    # 2) 问题明确指定年级，目标学院记录缺年级 -> 报冲突但不建议该缺年级日期
+    r_no_grade = run_tbl("ALPHA", "三年级", "February 8, 2027", [
+        "ALPHA | February 3, 2027",
+        "BETA | Year 3 | February 8, 2027",
+    ])
+    assert r_no_grade.status == "mismatch" and r_no_grade.issues
+    assert all("February 3, 2027" not in i.detail for i in r_no_grade.issues)
+
+    # 3) 问题未指定年级，目标学院不同年级有多个日期 -> 报冲突但不给未经区分的多个建议日期
+    r_ambig = run_tbl("ALPHA", "", "February 8, 2027", [
+        "ALPHA | Year 2 | February 3, 2027",
+        "ALPHA | Year 3 | February 5, 2027",
+        "BETA | Year 3 | February 8, 2027",
+    ])
+    assert r_ambig.status == "mismatch" and r_ambig.issues
+    assert all("February 3, 2027" not in i.detail and "February 5, 2027" not in i.detail for i in r_ambig.issues)
+
+    # 4) 正例：学院、年级、事项、日期全部匹配 -> supported 且无报警
+    r_ok = run_tbl("ALPHA", "三年级", "February 5, 2027", [
+        "ALPHA | Year 2 | February 3, 2027",
+        "ALPHA | Year 3 | February 5, 2027",
+        "BETA | Year 3 | February 8, 2027",
+    ])
+    assert r_ok.status == "supported" and not r_ok.issues
+
+
+def test_real_entry_preserves_partial_verification_details_without_extra_llm_call(monkeypatch):
+    from app.agent.run import Prepared, answer_prepared
+
+    h1 = _make_hit(
+        "SPRING SEMESTER | Start of the semester | AlphaDept | Year 4 | February 3, 2027\n"
+        "SPRING SEMESTER | Start of the semester | BetaDept | Year 4 | February 1, 2027"
+    )
+    h2 = Hit(
+        chunk_id="c-2",
+        score=0.9,
+        text="Registration notice: February 8, 2027.",
+        lang="en",
+        doc_id="custom-002",
+        title="Notice",
+        path=["Notice"],
+        page=1,
+        version=None,
+        effective_from=None,
+        validity="current",
+        access="public",
+        source_url="",
+        section_id="sec-2",
+    )
+    q = "AlphaDept 四年级春季开学和报到日期？"
+    ans_text = "AlphaDept 四年级于 February 3, 2027 开学 [1]。报到日是 February 8, 2027 [2]。"
+
+    monkeypatch.setattr("app.answer.has_key", lambda role="answer": True)
+    calls = {"n": 0}
+
+    def fake_chat_json(*a, **k):
+        calls["n"] += 1
+        return {"found": True, "answer": ans_text, "sufficiency": "full", "missing": []}
+
+    monkeypatch.setattr("app.answer.chat_json", fake_chat_json)
+    prepared = Prepared(question=q, rewrite=Rewrite(q, [q], "none"), hits=[h1, h2], mode="bm25", timing_retrieve=0.01)
+
+    # 1) 默认关闭（condition_align=False）：不写入 condition_align，无新增警告
+    calls["n"] = 0
+    opts_off = AskOptions(k=6, include_private=False, has_vectors=False, v1=False, v23=True, engine="graph", condition_align=False)
+    res_off = answer_prepared(None, None, lambda: None, "m", prepared, opts_off)
+    assert calls["n"] == 1
+    assert res_off.answer.found is True
+    assert "condition_align" not in res_off.answer.verify
+    assert res_off.answer.warnings == []
+
+    # 2) 开启（condition_align=True）：保留 partial 状态与未核实明细，不计为冲突，不触发额外模型调用或拒答
+    calls["n"] = 0
+    opts_on = AskOptions(k=6, include_private=False, has_vectors=False, v1=False, v23=True, engine="graph", condition_align=True)
+    res_on = answer_prepared(None, None, lambda: None, "m", prepared, opts_on)
+    assert calls["n"] == 1
+    assert res_on.answer.found is True
+    assert res_on.answer.verify["issues_left"] == []
+    align = res_on.answer.verify["condition_align"]
+    assert align["status"] == "partial"
+    assert align["verified_claims"] == 1 and align["checked_claims"] == 2
+    assert len(align["unverified_claims"]) == 1
+    assert align["unverified_claims"][0]["value"] == "February 8, 2027"
+    assert any("待核实" in w and "February 8, 2027" in w for w in res_on.answer.warnings)
+
+
+def test_ordinary_english_and_french_phrasing_not_flagged_as_missing_school():
+    from app.verify import check_with_meta
+
+    src = [
+        _src(
+            1,
+            "SPRING SEMESTER | Nomination deadline | ALPHA | October 15, 2026\n"
+            "SPRING SEMESTER | Nomination deadline | BETA | October 15, 2026",
+            citation="Public exchange table",
+        )
+    ]
+    cases = [
+        ("When is the spring nomination deadline?", "The spring nomination deadline is October 15, 2026 [1]."),
+        ("When is the spring nomination deadline?", "For the spring intake, the nomination deadline is October 15, 2026 [1]."),
+        ("When is the spring nomination deadline?", "The published schedule confirms the spring nomination deadline is October 15, 2026 [1]."),
+        ("Quelle est la date limite de nomination pour le semestre de printemps ?", "La date limite de nomination pour le semestre de printemps est le 15 octobre 2026 [1]."),
+    ]
+    for q, ans in cases:
+        issues, meta = check_with_meta(ans, src, question=q, condition_align=True)
+        assert not issues and meta is not None and meta["status"] != "mismatch", (q, ans, issues, meta)
+
+    # 明确指定缺席专有学院时，仍不得误判为 supported（保守返回 indeterminate）
+    issues_miss, meta_miss = check_with_meta(
+        "GAMMA spring nomination deadline is October 15, 2026 [1].",
+        src,
+        question="When is the GAMMA spring nomination deadline?",
+        condition_align=True,
+    )
+    assert meta_miss is not None and meta_miss["status"] == "indeterminate"
+    assert not issues_miss

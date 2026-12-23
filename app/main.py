@@ -12,7 +12,7 @@ from pathlib import Path
 
 import psycopg
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse, Response
 from pydantic import BaseModel, Field
 
 from app.agent.chat import MAX_MESSAGE_CHARS, ChatError, ChatService, ChatTurnOutput
@@ -20,7 +20,8 @@ from app.agent.run import AskOptions, AskResult, Engine, answer_question
 from app.answer import _SAFE_FORMAT_REASONS, _TRUSTED_ERROR_CODES
 from app.config import settings
 from app.db import connect
-from app.llm import check_llm_config, has_key, llm_summary
+from app.feedback import record, router as feedback_router
+from app.llm import collect, check_llm_config, has_key, llm_summary
 from app.retrieval.bm25 import BM25Index, build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import Mode, retrieve
@@ -59,6 +60,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Campus Policy Agent", version="0.1.0", lifespan=lifespan)
+app.include_router(feedback_router)
 
 INDEX_HTML = Path(__file__).parent / "static" / "index.html"   # 单个静态页面，直接调 /ask，不需要前端构建
 
@@ -229,12 +231,15 @@ def _sse_frame(event: str, data: dict) -> str:
 def ask(q: str = Query(..., min_length=1, description="问题，中英法都可以；用提问的语言回答"),
         k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6"),
         as_of: date | None = Query(None, description="按哪天判断版本状态（比如问去年的规定），默认今天"),
-        engine: Engine | None = Query(None, description="可选覆盖编排引擎：legacy / graph / agent，默认沿用 AGENT_ENGINE")) -> dict:
+        engine: Engine | None = Query(None, description="可选覆盖编排引擎：legacy / graph / agent，默认沿用 AGENT_ENGINE"),
+        response: Response = None) -> dict:
     """检索 → 生成带引用的回答。回答里的 [n] 对应 sources 里同编号的出处。"""
-    with connect() as conn:
+    with connect() as conn, collect() as calls:
         opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of, engine=engine)
         r = answer_question(conn, get_index(), embedder, settings.embedding_model, q, opts)
-    return _build_ask_payload(q, r, opts.engine)
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
+    return record(_build_ask_payload(q, r, opts.engine), calls)
 
 
 @app.get("/ask/stream")
@@ -252,13 +257,13 @@ def ask_stream(q: str = Query(..., min_length=1, description="问题，中英法
 
     def worker() -> None:
         try:
-            with connect() as conn:
+            with connect() as conn, collect() as calls:
                 opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of, engine=engine)
                 r = answer_question(
                     conn, get_index(), embedder, settings.embedding_model, q, opts,
                     on_event=lambda ev: push("stage", ev),
                 )
-            push("done", _build_ask_payload(q, r, opts.engine))
+            push("done", record(_build_ask_payload(q, r, opts.engine), calls))
         except Exception as exc:  # noqa: BLE001  SSE 流内不能裸抛栈或原文，统一转脱敏 error 事件
             push("error", _safe_stream_error(exc))
         finally:
@@ -288,7 +293,7 @@ def ask_stream(q: str = Query(..., min_length=1, description="问题，中英法
     return StreamingResponse(
         event_gen(),
         media_type="text/event-stream; charset=utf-8",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"},
     )
 
 
@@ -355,7 +360,7 @@ def chat(req: ChatRequest, request: Request,
     _reject_session_in_url(request)
     sid = req.session_id or x_chat_session
     try:
-        with connect() as conn:
+        with connect() as conn, collect() as calls:
             opts = AskOptions.from_settings(
                 k=req.k, has_vectors=has_embeddings(conn), as_of=req.as_of, engine="graph",
             )
@@ -377,7 +382,7 @@ def chat(req: ChatRequest, request: Request,
                 )
     except ChatError as exc:
         raise HTTPException(exc.status_code, exc.message) from exc
-    return _format_chat_response(out)
+    return record(_format_chat_response(out), calls)
 
 
 @app.delete("/chat")

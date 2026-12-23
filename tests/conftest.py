@@ -8,6 +8,8 @@ from app.llm import ROLES
 
 @pytest.fixture(autouse=True)
 def default_llm_config(monkeypatch):
+    monkeypatch.setattr(settings, "feedback_public_url", "")
+    monkeypatch.setattr(settings, "feedback_private_url", "")
     monkeypatch.setattr(settings, "deepseek_api_key", "")
     monkeypatch.setattr(settings, "qwen_api_key", "")
     monkeypatch.setattr(settings, "llm_preset", "formal")

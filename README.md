@@ -2,7 +2,7 @@
 
 面向国际学生的多语种（中 / 英 / 法）校园制度问答 Agent：用中文提问，检索学校的法语或英语原文条款，用提问的语言回答并附原文出处；没有依据时拒答，依据过期时提醒。
 
-> 当前以 Centrale Lille 为目标学校，已接入混合检索、版本判断、证据校验、LangGraph 多轮会话和主动追问。当前重点是验证系统能否发现有引用但适用条件错误的回答。v1.0 排期和验收标准见[任务表](TASKS.md)。
+> 当前以 Centrale Lille 为目标学校，已接入混合检索、版本判断、证据校验、LangGraph 多轮会话和主动追问。已实现并验证标准工具调用协议与只读 MCP。v1.0 排期和验收标准见[任务表](TASKS.md)。
 
 ## 条件核验的局限
 
@@ -13,6 +13,7 @@
 ## 文档
 
 - [需求文档](docs/prd.md)
+- [离线 CI、问答记录与反馈](docs/feedback.md)（记录默认关闭）
 - [条款 schema](docs/schema.md)
 - [设计决策记录](docs/decisions/)
 - [Verifier 设计](docs/verifier-design.md)

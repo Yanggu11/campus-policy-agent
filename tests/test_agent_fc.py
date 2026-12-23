@@ -160,9 +160,14 @@ def test_full_protocol_roundtrip_via_httpx_post(monkeypatch):
     req1, req2 = sent_bodies
     assert len(req1["messages"]) == 2
     assert [m["role"] for m in req1["messages"]] == ["system", "user"]
+    prompt = req1["messages"][0]["content"]
+    assert "资料不足以回答时，found 设为 false" not in prompt
+    assert "必须先调用合适的工具" in prompt
+    assert "工具预算已用尽" in prompt
     assert "tools" in req1 and len(req1["tools"]) == 3
     tool_names = [t["function"]["name"] for t in req1["tools"]]
     assert tool_names == ["search_more", "read_section", "lookup_versions"]
+    assert all(name in prompt for name in tool_names)
     for schema in req1["tools"]:
         params = schema["function"]["parameters"]
         assert params["additionalProperties"] is False

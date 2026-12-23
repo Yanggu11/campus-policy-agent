@@ -3123,6 +3123,54 @@ function renderOutcomeAndTrace(data) {
   ));
 }
 
+function appendFeedback(parent, data) {
+  const [fix, erase, saved, failed, hint, confirmErase] = {
+    zh: ["纠错", "删除记录", "反馈已保存", "暂时无法保存", "请输入纠错内容，请勿填写个人信息", "删除这条问答和反馈记录？"],
+    en: ["Correct", "Delete record", "Feedback saved", "Unable to save", "Enter a correction without personal information", "Delete this record and its feedback?"],
+    fr: ["Corriger", "Supprimer", "Avis enregistré", "Échec de l’enregistrement", "Correction sans données personnelles", "Supprimer cet échange et son avis ?"],
+  }[state.lang];
+  if (data.feedback_unavailable) parent.append(el("div", "note warn", failed));
+  if (!data.feedback_token) return;
+  const row = el("div", "feedback-row");
+  const msg = el("span", "pill neutral");
+  msg.setAttribute("role", "status");
+  for (const [label, vote] of [["👍", 1], ["👎", -1], [fix, 0], [erase, null]]) {
+    const btn = el("button", "example-chip", label);
+    btn.type = "button";
+    btn.addEventListener("click", async () => {
+      const body = {feedback_token: data.feedback_token};
+      if (vote === null && !confirm(confirmErase)) return;
+      if (vote) body.vote = vote;
+      if (vote === 0) {
+        body.correction = prompt(hint)?.trim();
+        if (!body.correction) return;
+      }
+      const buttons = row.querySelectorAll("button");
+      buttons.forEach(b => b.disabled = true);
+      try {
+        const r = await fetch("/feedback", {
+          method: vote === null ? "DELETE" : "POST",
+          headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+        });
+        if (!r.ok) throw new Error();
+        if (vote === null) {
+          delete data.feedback_token;
+          row.remove();
+        } else {
+          msg.textContent = saved;
+        }
+      } catch {
+        msg.textContent = failed;
+      } finally {
+        buttons.forEach(b => b.disabled = false);
+      }
+    });
+    row.append(btn);
+  }
+  row.append(msg);
+  parent.append(row);
+}
+
 function renderResponse(data) {
   const L = t();
   const sources = Array.isArray(data.sources) ? data.sources : [];
@@ -3156,6 +3204,7 @@ function renderResponse(data) {
     notes.append(errBox);
   }
 
+  appendFeedback(notes, data);
   renderOutcomeAndTrace(data);
   renderSources(sources);
   $("answer").hidden = false;
@@ -3629,6 +3678,7 @@ function renderChatTurn(item) {
       card.append(ansBox);
     }
 
+    appendFeedback(card, item);
     for (const w of (Array.isArray(item.warnings) ? item.warnings : [])) {
       card.append(el("div", "note warn", w));
     }

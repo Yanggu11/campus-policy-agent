@@ -1,0 +1,33 @@
+name: 公开环境离线测试
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python 3.12 --extra mcp
+      - name: 在临时数据库中运行全部测试，列出跳过原因
+        env:
+          DATABASE_URL: postgresql://postgres:ci@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres
+          DEEPSEEK_API_KEY: ""
+          QWEN_API_KEY: ""
+          INCLUDE_PRIVATE: "false"
+          HF_HUB_OFFLINE: "1"
+          LANGSMITH_TRACING: "false"
+        run: .venv/bin/python -m scripts.public_ci

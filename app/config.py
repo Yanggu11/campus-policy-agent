@@ -10,6 +10,10 @@ class Settings(BaseSettings):
     # 事实库：PostgreSQL + pgvector，见 docs/decisions/001
     database_url: str = "postgresql://campus:campus@localhost:5433/campus"
 
+    # 单独配置问答记录库。未设置时关闭记录和反馈。
+    feedback_public_url: str = ""
+    feedback_private_url: str = ""
+
     # 原始文档放在仓库外面（manifest.csv 所在的文件夹），只读挂载进容器
     docs_dir: Path = Path("/data/docs")
 

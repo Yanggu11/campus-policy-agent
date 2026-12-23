@@ -54,6 +54,30 @@ curl -G http://localhost:8001/ask --data-urlencode "q=考试缺席了怎么办"
 - 回答生成：会把检索到的原文片段发给大模型（见[决策 005](docs/decisions/005-cited-answer.md)）。
 - 不填 key 或大模型失败时：查询改写只用原句和术语表关键词，`/ask` 只返回检索到的原文。
 
+## 本地只读 MCP
+
+已有公开资料库时，在仓库根目录运行以下联调命令。它会启动独立客户端和服务进程，依次检查工具发现、检索、扩读、版本核对和非法请求拒绝，随后退出。无需模型密钥。
+
+```bash
+uv run --locked --extra mcp python -m evals.mcp_smoke
+```
+
+连接其他支持 stdio 的客户端时，将工作目录设为仓库根目录，命令设为 `uv`，参数如下。
+
+```json
+["run", "--locked", "--extra", "mcp", "python", "-m", "app.mcp_server"]
+```
+
+客户端按需启动服务，无需开放端口。配置沿用项目的 `DATABASE_URL`。每个进程只能读取公开资料，即使问答应用允许加载非公开文档。
+
+| 工具 | 用法 |
+|---|---|
+| `search_more` | 传入 `query`，用原文语言关键词搜索，最多返回 4 条带出处和临时 `source` 的片段 |
+| `read_section` | 使用本会话返回的 `source` 扩读同节内容。若没有新增片段则返回 `no_new` |
+| `lookup_versions` | 使用 `source` 和可选的 `academic_year`（如 `2025-26`）核对版本，说明保存在 `version_note` |
+
+本地服务采用 BM25，跨语言检索能力有限。每个进程保留最近 32 个来源标识，最多处理 64 次工具请求，拒绝的请求也计数。进程退出后来源标识失效。默认问答流程仍为 graph。详见[设计与验证](docs/decisions/013-mcp.md)。
+
 ## 已知局限
 
 英文交换项目介绍第 3 页用图形标出选修课、法语和研究项目的学分。当前 PDF 解析器会打乱标签和数字的对应关系。即使总学分正确，也不能据此确认各项分值。请按原图核对分配。v1.0 保留此限制，详见[解析器对照](docs/decisions/012-docling.md)。

@@ -452,6 +452,7 @@ class _C1State(TypedDict, total=False):
     calls_rewrite: int
     calls_generate: int
     extra_notes: list[str]
+    unresolved_columns: tuple[str, ...]
     row_semesters: dict[str, str | None]
     row_hints: dict[str, str]
     triggered_rule: str | None
@@ -717,6 +718,9 @@ def _c1_gate(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
         row_hints.update(dec.row_hints)
         triggered_rule = dec.triggered_rule
         boundary_note = dec.boundary_note
+        if dec.unresolved_columns:
+            return {"unresolved_columns": dec.unresolved_columns,
+                    "triggered_rule": dec.triggered_rule, "boundary_note": dec.boundary_note}
         payload = dec.clarify_payload
 
     def _ensure_row_semesters(cur_hits: list[Hit], force: bool = False) -> None:
@@ -802,6 +806,18 @@ def _c1_answer(state: _C1State, config: RunnableConfig) -> dict[str, Any]:
     opts: AskOptions = cfg["opts"]
     rw = dict_to_rewrite(state["rewrite_data"]) if state.get("rewrite_data") else Rewrite(state["standalone"])
     hits = [dict_to_hit(d) for d in (state.get("hits_data") or [])]
+    if state.get("unresolved_columns"):
+        labels = ", ".join(state["unresolved_columns"])
+        message = {
+            "en": f"I cannot match these columns to a school or programme. Please check the original table ({labels}).",
+            "fr": f"Je ne peux pas associer ces colonnes à une école ou formation. Consultez le tableau original ({labels}).",
+        }.get(state.get("lang"), f"暂时无法确认以下列对应的学院或项目，请核对原表（{labels}）。")
+        return {
+            "answer_payload": {"answer": message, "found": False, "sources": [],
+                               "warnings": [], "error": None, "verify": {},
+                               "rewrite": {"source": rw.source, "queries": rw.queries}},
+            "citations_meta": [], "timing_generate": 0.0, "calls_generate": 0,
+        }
     prepared = Prepared(
         question=state["standalone"],
         rewrite=rw,
@@ -887,6 +903,7 @@ def _c1_commit(state: _C1State) -> dict[str, Any]:
     # 立即清空暂存检索结果与行片段，不把原文正文留存在状态中
     return {
         "hits_data": [],
+        "unresolved_columns": (),
         "rewrite_data": None,
         "row_semesters": {},
         "row_hints": {},

@@ -13,6 +13,7 @@
 ## 文档
 
 - [需求文档](docs/prd.md)
+- [基础 RAG 与主流程的 12 题对照](docs/basic-rag.md)
 - [离线 CI、问答记录与反馈](docs/feedback.md)（记录默认关闭）
 - [条款 schema](docs/schema.md)
 - [设计决策记录](docs/decisions/)

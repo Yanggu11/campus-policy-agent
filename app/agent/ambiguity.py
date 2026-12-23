@@ -102,6 +102,7 @@ class GateDecision:
     extra_notes: list[str] = field(default_factory=list)
     triggered_rule: Literal["V", "T", "C"] | None = None
     boundary_note: str | None = None
+    unresolved_columns: tuple[str, ...] = ()
     row_semesters: dict[str, str | None] = field(default_factory=dict)
     row_hints: dict[str, str] = field(default_factory=dict)
 
@@ -351,10 +352,11 @@ class ParsedTableRow:
     chunk_id: str
     seq: int
     row_label: str
-    cells: dict[str, str]             # canonical school -> raw cell value
+    cells: dict[str, str]             # 已知学院用标准名，未知列沿用原名
     has_ec_lille_label_col: bool
     semester: Literal["autumn", "spring"] | None = None
     academic_year: str | None = None
+    unmapped: tuple[str, ...] = ()
 
 
 def parse_table_row(text: str, *, doc_id: str, section_id: str, chunk_id: str, seq: int,
@@ -393,14 +395,20 @@ def parse_table_row(text: str, *, doc_id: str, section_id: str, chunk_id: str, s
     elif ":" not in first:
         row_label = first.strip()
         start = 1
-    for p in parts[start:]:
-        m_col = _SCHOOL_COL_RE.match(p)
-        if m_col:
-            sc = _canon_school_col(m_col.group(1))
-            val = m_col.group(2).strip()
-            if sc and val:
-                cells[sc] = val
-    if len(cells) < 2:
+    unmapped: list[str] = []
+    for part in parts[start:]:
+        label, sep, value = part.partition(":")
+        label, value = label.strip(), value.strip()
+        if not sep or not label or not value:
+            continue
+        match = _SCHOOL_COL_RE.fullmatch(part)
+        school = _canon_school_col(label) if match else None
+        if school is None:
+            unmapped.append(label)
+        cells[school or label] = value
+    # 有学院列或明确的校历事项才按学院表处理，避免误收普通键值表。
+    has_school = bool(cells.keys() - set(unmapped))
+    if len(cells) < 2 or not (has_school or detect_row_table_item(row_label)):
         return None
     return ParsedTableRow(
         doc_id=doc_id,
@@ -409,6 +417,7 @@ def parse_table_row(text: str, *, doc_id: str, section_id: str, chunk_id: str, s
         seq=seq,
         row_label=row_label,
         cells=cells,
+        unmapped=tuple(unmapped),
         has_ec_lille_label_col=has_ec_label,
         academic_year=academic_year,
     )
@@ -702,6 +711,18 @@ def evaluate_gate(
             eligible_rows = []
 
         note_rows = eligible_rows if eligible_rows else sem_rows
+
+        # 未登记的标签不能作为可恢复的会话槽位。不得只列出部分学院供选择。
+        unresolved = []
+        for row in eligible_rows:
+            if known_school in row.cells and known_school not in row.unmapped:
+                continue
+            unresolved.extend(row.unmapped)
+        if unresolved:
+            dec.triggered_rule = "T"
+            dec.boundary_note = "unmapped_school_columns"
+            dec.unresolved_columns = tuple(dict.fromkeys(unresolved))
+            return dec
 
         # 3d) 旧错位格式 EC-Lille 缺值保护（Codex A.5 第 5 条）：仅对未重新入库的旧行生效；
         #     新格式已有真实 EC-Lille 列，不触发此保护。

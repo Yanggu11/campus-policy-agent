@@ -19,6 +19,7 @@ import json
 from collections import Counter
 from dataclasses import asdict, dataclass
 
+from app.config import settings
 from app.db import connect
 from app.llm import collect, llm_summary, use_cache
 from app.retrieval.bm25 import build_index

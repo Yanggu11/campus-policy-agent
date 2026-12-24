@@ -7,6 +7,7 @@ v0.1 的校验只做格式层面：编号是否存在、有没有标出处、依
 "引用的条款里确实有这个结论"留到 v0.5 的校验步骤。
 """
 import re
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from typing import Callable
 
@@ -123,6 +124,14 @@ def normalize_markers(text: str) -> str:
     return _GROUP.sub(lambda m: "".join(f"[{n}]" for n in re.findall(r"\d+", m.group(1))), text)
 
 
+def has_substantive_body(text: str) -> bool:
+    """去掉全部引用编号后，按 Unicode 字符类别判断是否仍包含字母或数字（实质正文）。"""
+    if not isinstance(text, str):
+        return False
+    cleaned = _ONE.sub("", normalize_markers(text))
+    return any(unicodedata.category(ch)[0] in ("L", "N") for ch in cleaned)
+
+
 def renumber(text: str, n_sources: int) -> tuple[str, list[int], list[int]]:
     """按第一次出现的顺序把编号改成 1、2、3……；不存在的编号删掉。
 
@@ -159,16 +168,21 @@ def source_entry(n: int, h: Hit) -> dict:
 RETRY_TEMPERATURE = 0.2       # 温度 0 时同样的提示很可能原样再坏一次
 
 
-def answer_checker(sufficiency: bool):
+def answer_checker(sufficiency: bool, *, require_substantive: bool = False):
     """生成的必要字段：found 是布尔值，answer 是字符串，found=true 时正文不能为空；V1 提示还要有合法的 sufficiency。
-    {} 以前会被当成拒答存进缓存，现在算格式错误，重试一次，也不缓存。正常拒答（found=false）照样有效。"""
+    {} 以前会被当成拒答存进缓存，现在算格式错误，重试一次，也不缓存。正常拒答（found=false）照样有效。
+    require_substantive=True 时要求 found=true 的回答在清理引用标记和纯标点后仍有实质正文。"""
     def check(data: dict) -> str | None:
         if not isinstance(data.get("found"), bool):
             return "found 不是布尔值"
         if not isinstance(data.get("answer"), str):
             return "answer 不是字符串"
-        if data["found"] and not data["answer"].strip():
-            return "found=true 但正文为空"
+        if data["found"]:
+            if require_substantive:
+                if not has_substantive_body(data["answer"]):
+                    return "found=true 但清理引用后无实质正文"
+            elif not data["answer"].strip():
+                return "found=true 但正文为空"
         if sufficiency and data.get("sufficiency") not in SUFFICIENCY:
             return "sufficiency 不合法"
         return None
@@ -279,15 +293,31 @@ def generate(q: str, hits: list[Hit], sufficiency: bool = False,
     try:
         system = system_override if system_override is not None else ((SYSTEM_V1_SHORT if short else SYSTEM_V1) if sufficiency else SYSTEM)
         data, retried = call_with_format_retry(prompt, system, private=any(h.access != "public" for h in hits),
-                                               check=answer_checker(sufficiency), max_retries=max_format_retries)
+                                               check=answer_checker(sufficiency, require_substantive=True),
+                                               max_retries=max_format_retries)
     except LLMError as e:
         return Answer("", False, error=f"大模型调用失败（{safe_llm_error_code(e)}）；下面是检索到的原文",
                       sources=[source_entry(i, h) for i, h in enumerate(hits, 1)])
 
     raw = data.get("answer") if isinstance(data.get("answer"), str) else ""
     suff = data.get("sufficiency") if sufficiency and data.get("sufficiency") in SUFFICIENCY else None
-    found = data.get("found") is not False and bool(raw.strip()) and suff != "none"
+    raw_found = data.get("found")
+    all_sources = [source_entry(i, h) for i, h in enumerate(hits, 1)]
+    if not isinstance(raw_found, bool) or not isinstance(data.get("answer"), str):
+        return Answer("", False, sources=all_sources,
+                      error="大模型调用失败（输出缺必要字段）；下面是检索到的原文",
+                      context=all_sources)
     text, order, invalid = renumber(raw, len(hits))
+    if raw_found and suff != "none" and not has_substantive_body(text):
+        bad_warnings = []
+        if retried:
+            bad_warnings.append(f"第一次输出格式有误，已重试一次（{retried}）")
+        if invalid:
+            bad_warnings.append(f"去掉了不存在的引用编号：{invalid}")
+        return Answer("", False, sources=all_sources, warnings=bad_warnings,
+                      error="大模型调用失败（输出缺必要字段）；下面是检索到的原文",
+                      context=all_sources)
+    found = raw_found and suff != "none"
     sources = [source_entry(i, hits[old - 1]) for i, old in enumerate(order, 1)]
 
     warnings = []

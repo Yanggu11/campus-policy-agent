@@ -287,3 +287,124 @@ def test_short_retry_prompt_and_stage_timing(monkeypatch):
     assert "missing_queries" not in ans.SYSTEM_V1_SHORT and "sufficiency" in ans.SYSTEM_V1_SHORT
     assert {"generate_1", "retrieve_more", "generate_2", "check", "check_final"} <= set(a.verify["timing"])
     assert a.verify["used_retry"] and a.verify["short_retry"]
+
+
+# ---------- P0-2：空正文与纯引用标记拦截 ----------
+
+def test_empty_or_citation_only_answers_are_format_errors(monkeypatch):
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    one_hit = [HITS[0]]
+
+    # 清理引用后按通用字符类别没有字母或数字：绝不能判 found=True，且必须明确走格式错误（error 非空）
+    for hits_in, raw_text in [
+        (one_hit, "[99]"),
+        (one_hit, "[1]"),
+        (one_hit, "[1]。"),
+        (one_hit, "（[1]）"),
+        (one_hit, "**[1]**"),
+        (one_hit, "…"),
+        (one_hit, "[1]\u3000"),
+        (HITS, "[1][2] [1, 3]【2】；。"),
+    ]:
+        monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": raw_text}))
+        a = ans.generate("缺勤怎么办？", hits_in)
+        assert a.found is False and a.text == "" and a.error is not None
+        assert "输出缺必要字段" in a.error
+
+    # 保留正常短回答（数字、金额、日期、中英法短词、前置引用）
+    for short_text in ("105 € [1]", "2026-10-15 [1]", "0 [1]", "是 [1]", "Yes [1]", "Été [1]"):
+        monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": short_text}))
+        ok_short = ans.generate("费用或日期？", one_hit)
+        assert ok_short.found is True and ok_short.error is None and ok_short.text == short_text
+
+    # 正常前置引用 + 有效正文：正常保留并重排引用
+    monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": "[1] 需要提交证明。"}))
+    ok_front = ans.generate("缺勤怎么办？", one_hit)
+    assert ok_front.found is True and ok_front.error is None
+    assert ok_front.text == "[1] 需要提交证明。" and [s["doc_id"] for s in ok_front.sources] == ["cl-001"]
+
+    # 正常拒答：found=False 且 error=None，不误判格式错误
+    for refuse_text in ("", "资料中没有提到相关规定。"):
+        monkeypatch.setattr(ans, "chat_json", fake_llm({"found": False, "answer": refuse_text}))
+        ref = ans.generate("食堂几点开门？", one_hit)
+        assert ref.found is False and ref.error is None and ref.text
+
+    # 无引用但有实质正文：仍判定有效回答并保留无出处警告
+    monkeypatch.setattr(ans, "chat_json", fake_llm({"found": True, "answer": "需要在 48 小时内提交证明。"}))
+    uncited = ans.generate("缺勤怎么办？", one_hit)
+    assert uncited.found is True and uncited.error is None
+    assert "回答没有标出处，可能不可靠" in uncited.warnings
+
+
+def test_citation_only_triggers_format_retry_and_is_not_cached(monkeypatch, tmp_path):
+    """走真实 chat_json + answer_checker：纯引用输出触发 V0 格式重试且不进缓存。"""
+    import httpx
+    from app import llm
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    replies = [
+        '{"found": true, "answer": "[99]"}',
+        '{"found": true, "answer": "[1]。"}',
+    ]
+    calls = []
+
+    def fake_post(url, **kw):
+        calls.append(kw["json"])
+        content = replies[len(calls) - 1]
+        return httpx.Response(
+            200,
+            json={"model": "deepseek-flash", "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+                  "choices": [{"finish_reason": "stop", "message": {"content": content}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    for bad_a, bad_b in [
+        ("[99]", "[1]。"),
+        ("（[1]）", "**[1]**"),
+        ("…", "[1]\u3000"),
+    ]:
+        replies[:] = [
+            f'{{"found": true, "answer": "{bad_a}"}}',
+            f'{{"found": true, "answer": "{bad_b}"}}',
+        ]
+        calls.clear()
+        with llm.use_cache(tmp_path, {"answer"}):
+            a = ans.generate("缺勤怎么办？", [HITS[0]])
+        assert len(calls) == 2
+        assert a.found is False and a.error is not None and "输出缺必要字段" in a.error
+        assert not (tmp_path / "answer.jsonl").exists()
+
+    # 第二次重试返回有效回答时恢复成功
+    replies[:] = ['{"found": true, "answer": "[1]"}', '{"found": true, "answer": "[1] 需提交证明。"}']
+    calls.clear()
+    a2 = ans.generate("缺勤怎么办？", [HITS[0]])
+    assert len(calls) == 2
+    assert a2.found is True and a2.error is None and a2.text == "[1] 需提交证明。"
+    assert any("重试" in w for w in a2.warnings)
+
+
+def test_empty_citation_only_consistent_across_legacy_graph_and_non_fc_agent(monkeypatch):
+    """兼容 legacy、graph 与非 FC agent 三条路径，均将纯引用空正文判为格式错误。"""
+    from app.agent.graph import answer_agent, answer_graph
+    from app.agent.tools import ToolCtx
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "x")
+    payload = {"sufficiency": "full", "missing": [], "missing_queries": [], "need": [],
+               "found": True, "answer": "[99]"}
+    hits = [verified_hits()[0]]
+
+    monkeypatch.setattr(ans, "chat_json", seq_llm(payload))
+    a_legacy = ans.answer_verified("CVEC？", hits, None)
+    assert a_legacy.found is False and a_legacy.error is not None
+
+    monkeypatch.setattr(ans, "chat_json", seq_llm(payload))
+    a_graph = answer_graph("CVEC？", hits, None)
+    assert a_graph.found is False and a_graph.error is not None
+
+    monkeypatch.setattr(ans, "chat_json", seq_llm(payload))
+    ctx = ToolCtx(conn=None, index=None, get_embedder=lambda: None, model="m",  # type: ignore[arg-type]
+                  question="CVEC？", rewrite=Rewrite("CVEC？"), context=hits, include_private=False)
+    a_agent = answer_agent("CVEC？", hits, ctx, None, function_calling=False)
+    assert a_agent.found is False and a_agent.error is not None
+    assert a_agent.verify["stop_reason"] == "error"

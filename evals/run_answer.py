@@ -36,7 +36,7 @@ import statistics
 import time
 
 from app.agent.run import AskOptions, answer_question, rewrite_budget_calls
-from app.answer import MAX_SOURCE_CHARS, source_note
+from app.answer import MAX_SOURCE_CHARS, has_substantive_body, source_note
 from app.config import settings
 from app.db import connect
 from app.llm import LLMError, LLMFormatError, chat_json, collect, llm_summary, use_cache
@@ -149,10 +149,22 @@ def missing_status(it: dict, j: dict) -> tuple[bool, bool]:
     return leaked, unstated
 
 
-def score_item(it: dict, row: dict) -> dict:
-    """单题分数。row 里有 found / sources / judge。生成接口报错单列 generation_error，不计入正确拒答或误拒。"""
+def _is_empty_found_row(row: dict, *, require_answer: bool = False) -> bool:
+    """历史或异常结果里 found=True 但缺失 answer 或清理引用后没有实质正文的坏行，按生成异常处理。"""
+    if not row.get("found"):
+        return False
+    if "answer" not in row:
+        return require_answer
+    return not has_substantive_body(row["answer"])
+
+
+def score_item(it: dict, row: dict, *, require_answer: bool = False) -> dict:
+    """单题分数。row 里有 found / sources / judge。生成接口报错或 found=True 却无实质正文单列 generation_error，
+    不计入正确拒答、误拒或评判失败。"""
     if row.get("error"):
         return {"refused": False, "generation_error": True}
+    if _is_empty_found_row(row, require_answer=require_answer):
+        return {"refused": False, "generation_error": True, "empty_answer": True}
     rk = refuse_kind(it)
     out = {"refused": not row["found"]}
     j = row.get("judge")
@@ -312,7 +324,7 @@ def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool =
         row.pop("judge", None)
         row.pop("judge_error", None)
         row["usage_judge"] = []
-        if not row.get("error") and row["answer"].strip():
+        if not row.get("error") and not _is_empty_found_row(row, require_answer=True) and isinstance(row.get("answer"), str) and row["answer"].strip():
             answered = has_evidence(it) and row["found"]
             # 非公开题、引用或没引用的资料里有非公开片段，都算带非公开内容（旧结果的未引用片段没记 access，按非公开算）
             private = it.get("private", False) or any(s.get("access") != "public"
@@ -327,7 +339,7 @@ def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool =
                     row["judge_error"] = str(e)
             row["usage_judge"] = calls
             print(f"  评判 {it['id']}{'（命中缓存）' if calls and all(c.get('cached') for c in calls) else ''}")
-    scores = {it["id"]: score_item(it, rows[it["id"]]) for it in items}
+    scores = {it["id"]: score_item(it, rows[it["id"]], require_answer=True) for it in items}
     lat0 = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
     lat = [x + rows[it["id"]]["latency"].get("rewrite", 0.0) for x, it in zip(lat0, items)]
     calls = [rows[it["id"]]["llm_calls"] for it in items if "llm_calls" in rows[it["id"]]]

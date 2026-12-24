@@ -127,3 +127,59 @@ def test_ungrounded_claims_counted_on_refusals_and_unanswerable():
 def test_judge_prompt_shows_uncited_context_separately():
     p = judge_prompt("q", "a [1]。", SRC, [], uncited=[{"doc_id": "cl-001", "citation": "[cl-001 · X]", "text": "背景"}])
     assert "【系统看到但没有引用的资料】\n[U1] 出处：[cl-001 · X]\n背景" in p
+
+
+def test_historical_empty_found_row_counted_as_generation_error_not_refusal_or_judge_failed(monkeypatch):
+    """历史 found=True 但无实质正文的坏行应单列生成异常，不误计正常拒答、误拒或评判失败。"""
+    from evals import run_answer as ra
+
+    it_ok = dict(ITEM, id="ok", question="CVEC 多少钱？")
+    it_empty = dict(ITEM, id="bad-empty", question="CVEC 多少钱？")
+    it_cite = dict(ITEM, id="bad-cite", question="CVEC 多少钱？")
+    it_missing_field = dict(ITEM, id="bad-missing-field", question="CVEC 多少钱？")
+    it_ins = {"id": "bad-ins", "question": "CVEC 多少钱以及能否退款？", "answerable": False,
+              "refuse_kind": "insufficient", "answer_points": ["105 欧元"], "missing_point": ["是否可退"],
+              "evidence": ITEM["evidence"]}
+    it_none = dict(UNANS, id="none-ok", question="校外地铁票多少钱？")
+    items = [it_ok, it_empty, it_cite, it_missing_field, it_ins, it_none]
+
+    base_lat = {"retrieve": 0.1, "generate": 0.2}
+    rows = {
+        "ok": {"question": "q", "answer": "CVEC 为 105 欧元 [1]，2025/26 学年适用 [1]。",
+               "found": True, "sources": SRC, "latency": base_lat, "llm_calls": 1},
+        "bad-empty": {"question": "q", "answer": "", "found": True, "sources": [], "latency": base_lat, "llm_calls": 1},
+        "bad-cite": {"question": "q", "answer": "（[1]）", "found": True, "sources": SRC, "latency": base_lat, "llm_calls": 1},
+        "bad-missing-field": {"question": "q", "found": True, "sources": [], "latency": base_lat, "llm_calls": 1},
+        "bad-ins": {"question": "q", "answer": "[99]", "found": True, "sources": [], "latency": base_lat, "llm_calls": 1},
+        "none-ok": {"question": "q", "answer": "资料中未找到相关依据。", "found": False, "sources": [],
+                    "latency": base_lat, "llm_calls": 1},
+    }
+
+    judged_qs = []
+
+    def fake_judge(question, answer, sources, points, **kw):
+        judged_qs.append(answer)
+        if points:
+            return {"claims": [{"citations": [1], "supported": True, "grounded": True}],
+                    "points": [{"covered": True} for _ in points]}
+        return {"claims": [], "points": []}
+
+    monkeypatch.setattr(ra, "judge", fake_judge)
+    scores, summ = ra.judge_and_score(items, rows)
+
+    # 仅正常有正文行进入评判，4 条历史空正文/缺 answer 字段坏行均跳过评判并单列 generation_error
+    assert len(judged_qs) == 2
+    for bad_id in ("bad-empty", "bad-cite", "bad-missing-field", "bad-ins"):
+        assert scores[bad_id] == {"refused": False, "generation_error": True, "empty_answer": True}
+    assert summ["n_generation_errors"] == 4
+    assert summ["n_judge_failed"] == 0
+    assert summ["false_refusal_rate"] == 0.0
+    assert summ["refusal_rate"] == 1.0
+    assert summ["miss_refusal_rate"] == 0.0
+    assert summ["point_coverage"] == 1.0
+    assert summ["citation_precision"] == 1.0
+
+    # 直接调用 score_item 仍兼容省略 answer 字段的精简单测输入
+    compact = score_item(ITEM, {"found": True, "sources": SRC, "judge": {
+        "claims": [{"citations": [1], "supported": True}], "points": [{"covered": True}] * 2}})
+    assert not compact.get("generation_error") and compact["points"] == 1.0

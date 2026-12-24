@@ -153,7 +153,8 @@ def draft_one(slot: dict, s: Section, neighbors: list[Section]) -> dict:
         parts.append(f"【原文 {tag}】（{n.doc_id} · {n.title} · {n.path}）\n{n.text[:MAX_CHARS // 2]}")
     prompt = ("\n\n".join(parts) + f"\n\n【任务】{TASK[slot['type']]}\n提问语言：{LANG_NAME[slot['lang']]}。"
               f"\n输出格式：{FORMAT}")
-    return llm.chat_json(prompt, system=SYSTEM, max_tokens=3000, timeout=90, temperature=0.3)
+    private = slot.get("access") != "public" or any(x.access != "public" for x in (s, *neighbors))
+    return llm.chat_json(prompt, system=SYSTEM, max_tokens=3000, timeout=90, temperature=0.3, private=private)
 
 
 def quotes_ok(data: dict, texts: list[str]) -> list[str]:

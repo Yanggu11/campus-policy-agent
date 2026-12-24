@@ -49,7 +49,7 @@ def retrieve(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[
     if campus is None:
         campus = question_campus(q)
     if rw is None:
-        rw = rewrite(q) if use_rewrite else Rewrite(q)
+        rw = rewrite(q, private=include_private) if use_rewrite else Rewrite(q)
     n = max(30, k * 6)                                    # 多取候选，去重会合并掉一部分
     bm25_lists: list[list[tuple[str, float]]] = []
     if mode in ("bm25", "hybrid"):

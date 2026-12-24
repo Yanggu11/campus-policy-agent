@@ -1,6 +1,8 @@
 """评测工具的测试：证据片段匹配和分数计算（不连数据库）。"""
 from types import SimpleNamespace as H
 
+import pytest
+
 from evals.check import check
 from evals.common import group_ranks, load, normalize, retrieval_scores
 
@@ -183,3 +185,233 @@ def test_historical_empty_found_row_counted_as_generation_error_not_refusal_or_j
     compact = score_item(ITEM, {"found": True, "sources": SRC, "judge": {
         "claims": [{"citations": [1], "supported": True}], "points": [{"covered": True}] * 2}})
     assert not compact.get("generation_error") and compact["points"] == 1.0
+
+
+def test_judge_failure_counted_across_all_item_types_and_preserves_refusal_metrics(monkeypatch):
+    """T16 二轮：无依据题拒答、有依据题误拒、有依据题正常作答各自评判失败，合计统计为 3；
+    无需评判即可确定的拒答率/误拒率/误拒要点零分均保持正确，且四状态互斥完备。"""
+    from app.llm import LLMError
+    from evals import run_answer as ra
+
+    base_lat = {"retrieve": 0.1, "generate": 0.2}
+    insuf_item = {
+        "id": "i-ref-fail",
+        "question": "q",
+        "answerable": False,
+        "refuse_kind": "insufficient",
+        "evidence": [[{"doc_id": "cl-001", "quote": "学费为 2000 欧元"}]],
+        "answer_points": ["学费 2000"],
+        "missing_point": ["缴费截止日期"],
+    }
+    insuf_ans_fail = dict(insuf_item, id="i-ans-fail")
+    items = [
+        dict(UNANS, id="n-ref-fail", question="q"),      # 无依据题拒答 + 评判失败
+        dict(ITEM, id="a-ref-fail", question="q"),       # 有依据题误拒 + 评判失败（要点覆盖仍计 0）
+        dict(ITEM, id="a-ans-fail", question="q"),       # 有依据题正常作答 + 评判失败
+        dict(ITEM, id="a-ok", question="q"),             # 有依据题正常作答 + 评判成功
+        dict(UNANS, id="n-not-run", question="q"),       # 无依据题拒答且空正文 -> 未执行评判
+        dict(ITEM, id="g-err", question="q"),            # 生成失败
+        insuf_item,                                      # insufficient 整题拒答 + 评判失败
+        insuf_ans_fail,                                  # insufficient 作答 + 评判失败
+    ]
+    rows = {
+        "n-ref-fail": {"question": "q", "answer": "资料中未找到相关规定。", "found": False, "sources": [],
+                       "latency": base_lat, "llm_calls": 1},
+        "a-ref-fail": {"question": "q", "answer": "资料不足，无法回答。", "found": False, "sources": [],
+                       "latency": base_lat, "llm_calls": 1},
+        "a-ans-fail": {"question": "q", "answer": "学费为 2000 欧元 [1]。", "found": True, "sources": SRC,
+                       "latency": base_lat, "llm_calls": 1},
+        "a-ok": {"question": "q", "answer": "学费 2000 且 10 月 1 日缴费 [1]。", "found": True, "sources": SRC,
+                 "latency": base_lat, "llm_calls": 1},
+        "n-not-run": {"question": "q", "answer": "", "found": False, "sources": [],
+                      "latency": base_lat, "llm_calls": 1},
+        "g-err": {"question": "q", "answer": "", "found": False, "error": "timeout", "sources": [],
+                  "latency": base_lat, "llm_calls": 1},
+        "i-ref-fail": {"question": "q", "answer": "资料不完整，拒答。", "found": False, "sources": [],
+                       "latency": base_lat, "llm_calls": 1},
+        "i-ans-fail": {"question": "q", "answer": "学费 2000 欧元 [1]。", "found": True, "sources": SRC,
+                       "latency": base_lat, "llm_calls": 1},
+    }
+
+    # 先验证 Codex 复现的 3 题核心场景（1 无依据拒答 + 1 有依据误拒 + 1 有依据作答，全部评判失败）
+    def always_fail(*args, **kwargs):
+        raise LLMError("simulated judge failure")
+
+    monkeypatch.setattr(ra, "judge", always_fail)
+    core_items = items[:3]
+    core_rows = {k: dict(rows[k]) for k in ("n-ref-fail", "a-ref-fail", "a-ans-fail")}
+    core_scores, core_sum = ra.judge_and_score(core_items, core_rows)
+    assert core_sum["n_judge_failed"] == 3
+    assert core_sum["n_judge_succeeded"] == 0
+    assert core_sum["n_judge_not_run"] == 0
+    assert core_sum["n_generation_errors"] == 0
+    assert core_sum["refusal_rate"] == 1.0          # n-ref-fail 正常拒答不受评判失败影响
+    assert core_sum["miss_refusal_rate"] == 0.0
+    assert core_sum["false_refusal_rate"] == 0.5    # a-ref-fail 误拒
+    assert core_sum["point_coverage"] == 0.0        # a-ref-fail 误拒计 0，a-ans-fail 评判失败排除
+    assert core_scores["a-ref-fail"]["points"] == 0.0 and core_scores["a-ref-fail"]["judge_failed"] is True
+    assert "points" not in core_scores["a-ans-fail"] and core_scores["a-ans-fail"]["judge_failed"] is True
+
+    # 再验证完整 8 题混合四状态场景
+    def mixed_judge(question, answer, sources, points, **kw):
+        if "10 月 1 日" in answer:
+            return {"claims": [{"text": "t", "citations": [1], "supported": True, "grounded": True}],
+                    "points": [{"point": p, "covered": True} for p in points]}
+        raise LLMError("simulated judge failure")
+
+    monkeypatch.setattr(ra, "judge", mixed_judge)
+    full_rows = {k: dict(v) for k, v in rows.items()}
+    scores, summ = ra.judge_and_score(items, full_rows)
+
+    assert summ["n_generation_errors"] == 1         # g-err
+    assert summ["n_judge_not_run"] == 1             # n-not-run
+    assert summ["n_judge_succeeded"] == 1           # a-ok
+    assert summ["n_judge_failed"] == 5              # n-ref-fail, a-ref-fail, a-ans-fail, i-ref-fail, i-ans-fail
+    assert (summ["n_generation_errors"] + summ["n_judge_not_run"]
+            + summ["n_judge_succeeded"] + summ["n_judge_failed"]) == len(items)
+    assert summ["refusal_rate"] == 1.0              # n-ref-fail + n-not-run 全部正确拒答
+    assert summ["miss_refusal_rate"] == 0.0         # leak_pool: n-ref-fail, n-not-run, i-ref-fail（i-ans-fail 评判失败排除）
+    assert summ["false_refusal_rate"] == 2 / 5      # ans(5): a-ref-fail, a-ans-fail, a-ok, i-ref-fail, i-ans-fail；误拒 2 题
+    assert summ["point_coverage"] == pytest.approx(1 / 3)  # point_pool(3): a-ref-fail(0) + a-ok(1) + i-ref-fail(0)
+    assert scores["i-ref-fail"]["leaked"] is False and scores["i-ref-fail"]["points"] == 0.0
+    assert "leaked" not in scores["i-ans-fail"] and "points" not in scores["i-ans-fail"]
+
+
+def test_judge_checker_validates_claims_and_missing_strictly():
+    """T16 二轮：judge_checker 严格校验 claims、citations、grounded、supported 和 missing。"""
+    from evals.run_answer import judge_checker
+
+    chk = judge_checker(["p1"], ["m1", "m2"])
+    ok_pts = [{"point": "p1", "covered": True}]
+    ok_miss = [{"point": "m1", "status": "stated_missing"}, {"point": "m2", "status": "not_mentioned"}]
+    ok_claim = {"text": "c", "citations": [1], "supported": True, "grounded": True}
+
+    # 合法：有引用 supported=bool、无引用 supported=None、空 claims、合法 missing
+    assert chk({"claims": [ok_claim], "points": ok_pts, "missing": ok_miss}) is None
+    assert chk({"claims": [{"text": "c", "citations": [], "supported": None, "grounded": False}],
+                "points": ok_pts, "missing": ok_miss}) is None
+    assert chk({"claims": [], "points": ok_pts, "missing": ok_miss}) is None
+    assert judge_checker([], None)({"claims": []}) is None
+
+    # 非法 claims 元素
+    for bad_claims in ([42], ["x"], [None], "not-a-list"):
+        assert chk({"claims": bad_claims, "points": ok_pts, "missing": ok_miss}), bad_claims
+
+    # 非法 citations（非列表、字符串、布尔、0、负数、浮点）
+    for bad_cits in ("1", 1, ["1"], [True], [False], [0], [-1], [1.5], None):
+        c = dict(ok_claim, citations=bad_cits)
+        assert chk({"claims": [c], "points": ok_pts, "missing": ok_miss}), bad_cits
+
+    # 非法 grounded（缺失、字符串、整数、None）
+    for bad_g in ("true", "false", 1, 0, None):
+        c = dict(ok_claim, grounded=bad_g)
+        assert chk({"claims": [c], "points": ok_pts, "missing": ok_miss}), bad_g
+    no_g = {k: v for k, v in ok_claim.items() if k != "grounded"}
+    assert chk({"claims": [no_g], "points": ok_pts, "missing": ok_miss})
+
+    # 非法 supported：有引用时不得为 null / 非布尔；无引用时不得为非 null 非布尔
+    for bad_sup in (None, "true", 1, 0):
+        c = dict(ok_claim, supported=bad_sup)
+        assert chk({"claims": [c], "points": ok_pts, "missing": ok_miss}), bad_sup
+    for bad_uncited_sup in ("null", "false", 1):
+        c = {"text": "c", "citations": [], "supported": bad_uncited_sup, "grounded": True}
+        assert chk({"claims": [c], "points": ok_pts, "missing": ok_miss}), bad_uncited_sup
+
+    # 非法 missing：数量不对、元素非对象、status 非法枚举/不可哈希类型、重复同一缺失点、缺失/非字符串 point
+    for bad_miss in (
+        [],
+        [{"point": "m1", "status": "stated_missing"}],
+        ok_miss + [{"point": "m3", "status": "fabricated"}],
+        ["stated_missing", "not_mentioned"],
+        [{"point": "m1", "status": "unknown"}, {"point": "m2", "status": "stated_missing"}],
+        [{"point": "m1"}, {"point": "m2", "status": "fabricated"}],
+        [{"point": "m1", "status": True}, {"point": "m2", "status": "fabricated"}],
+        [{"point": "m1", "status": []}, {"point": "m2", "status": "fabricated"}],
+        [{"point": "m1", "status": {}}, {"point": "m2", "status": "fabricated"}],
+        [{"point": ["m1"], "status": "stated_missing"}, {"point": "m2", "status": "fabricated"}],
+        [{"point": "m1", "status": "stated_missing"}, {"point": "m1", "status": "stated_missing"}],
+        [{"point": "m1", "status": "stated_missing"}, {"point": "m3", "status": "not_mentioned"}],
+    ):
+        assert chk({"claims": [], "points": ok_pts, "missing": bad_miss}), bad_miss
+
+    # 合法 missing：顺序互换、大小写/空格/标点/列表前缀差异、合理扩写均应兼容
+    assert chk({
+        "claims": [],
+        "points": ok_pts,
+        "missing": [
+            {"point": " - M2。 ", "status": "not_mentioned"},
+            {"point": "m1", "status": "stated_missing"},
+        ],
+    }) is None
+    chk_cn = judge_checker([], ["补考费用", "补考截止日期"])
+    assert chk_cn({
+        "claims": [],
+        "missing": [
+            {"point": "1. 补考费用（欧元）", "status": "stated_missing"},
+            {"point": "补考截止日期：", "status": "not_mentioned"},
+        ],
+    }) is None
+    # 中文参考缺失点同样拦截重复凑数
+    assert chk_cn({
+        "claims": [],
+        "missing": [
+            {"point": "补考费用", "status": "stated_missing"},
+            {"point": "补考费用", "status": "not_mentioned"},
+        ],
+    })
+
+    # 无参考要点的题：points=None 或非对象列表必须拦截；省略 points 或空列表合法
+    chk_no_pts = judge_checker([], None)
+    assert chk_no_pts({"claims": [], "points": []}) is None
+    for bad_pts in (None, "none", 0, {}, [42]):
+        assert chk_no_pts({"claims": [], "points": bad_pts}), bad_pts
+
+    # valid_citations：仅允许当前实际提供的来源编号，拦截越界/不存在编号
+    chk_cit = judge_checker(["p1"], None, valid_citations={1, 3})
+    assert chk_cit({"claims": [{"text": "c", "citations": [1, 3], "supported": True, "grounded": True}],
+                    "points": ok_pts}) is None
+    assert chk_cit({"claims": [{"text": "c", "citations": [], "supported": None, "grounded": True}],
+                    "points": ok_pts}) is None
+    assert chk_cit({"claims": [{"text": "c", "citations": [2], "supported": True, "grounded": True}],
+                    "points": ok_pts})
+    assert chk_cit({"claims": [{"text": "c", "citations": [99], "supported": True, "grounded": True}],
+                    "points": ok_pts})
+    # 无任何来源时，返回非空引用编号必须拦截
+    chk_empty_src = judge_checker([], None, valid_citations=set())
+    assert chk_empty_src({"claims": [{"text": "c", "citations": [1], "supported": True, "grounded": True}]})
+    assert chk_empty_src({"claims": [{"text": "c", "citations": [], "supported": None, "grounded": False}]}) is None
+
+
+def test_missing_point_identity_preserves_conditions_and_numbers():
+    """T16 二轮收尾：missing 匹配不得丢弃限定条件、不得破坏小数/日期/数值范围、不得用轻微扩写冒充另一缺失点。"""
+    from evals.run_answer import judge_checker
+
+    def run(expected, actual):
+        return judge_checker([], expected)({
+            "claims": [],
+            "missing": [{"point": p, "status": "stated_missing"} for p in actual],
+        })
+
+    # 反例：丢弃项目/学期限定条件、小数/日期/范围被破坏、轻微扩写冒充另一点、非单位括号限定词
+    for expected, actual in [
+        (["Alpha 申请截止日期"], ["申请截止日期"]),
+        (["S8 申请截止日期", "S9 申请截止日期"], ["S8 申请截止日期", "申请截止日期"]),
+        (["1.5 学分"], ["2.5 学分"]),
+        (["1.5 学分"], ["15 学分"]),
+        (["1.5-2.5 学分"], ["1.5 学分"]),
+        (["1-2 月费用"], ["12 月费用"]),
+        (["2026.03 截止日期"], ["2027.03 截止日期"]),
+        (["住宿费用", "费用"], ["住宿费用", "住宿费用（欧元）"]),
+        (["补考费用"], ["补考费用（S8）"]),
+        (["补考费用（欧元）"], ["补考费用"]),
+    ]:
+        assert run(expected, actual) is not None, (expected, actual)
+
+    # 正例：大小写/全半角、合法列表前缀、首尾空白标点、顺序交换、末尾纯单位括号补充
+    for expected, actual in [
+        (["S8 申请截止日期", "S9 申请截止日期"], ["1. Ｓ９ 申请截止日期：", "2. S8 申请截止日期"]),
+        (["补考费用", "补考截止日期"], ["1. 补考费用（欧元）", "补考截止日期："]),
+        (["补考费用"], ["(1) 补考费用 (EUR/年)"]),
+        (["1.5 学分", "2.5 学分"], ["2、2.5 学分。", "1、1.5 学分"]),
+    ]:
+        assert run(expected, actual) is None, (expected, actual)

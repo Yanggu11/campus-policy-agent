@@ -83,13 +83,18 @@ def test_generation_format_failure_not_cached_and_retried_next_run(monkeypatch, 
 
 # ---------- 评判缓存：回答、要点、证据和版本说明、评判规则变了都失效 ----------
 
-def judge_ok(n: int) -> str:
-    """n 个参考要点时的合格评判输出（要点逐条判，条数一致）。"""
-    return json.dumps({"claims": [], "points": [{"point": f"p{i}", "covered": True} for i in range(n)], "missing": []})
+def judge_ok(n: int, missing: list[str] | None = None) -> str:
+    """n 个参考要点、指定参考缺失点时的合格评判输出（逐项对应、status 合法）。"""
+    return json.dumps({
+        "claims": [],
+        "points": [{"point": f"p{i}", "covered": True} for i in range(n)],
+        "missing": [{"point": pt, "status": "stated_missing"} for pt in (missing or [])],
+    })
 
 
 def test_judge_cache_invalidated_by_answer_points_sources_and_rules(monkeypatch, tmp_path, keys):
-    post = fake_post([judge_ok(1), judge_ok(1), judge_ok(2), judge_ok(1)])   # 第 3 次请求是两个要点
+    # 第 3 次请求 2 个要点，第 6 次请求 1 个要点 + 缺失点 ["m"]，第 7 次请求 1 个要点
+    post = fake_post([judge_ok(1), judge_ok(1), judge_ok(2), judge_ok(1), judge_ok(1), judge_ok(1, ["m"]), judge_ok(1)])
     monkeypatch.setattr(llm.httpx, "post", post)
     src = [{"n": 1, "doc_id": "cl-001", "citation": "[cl-001]", "validity": "active", "text": "t", "version_note": ""}]
     with llm.use_cache(tmp_path, {"judge"}) as c:
@@ -343,8 +348,170 @@ def test_judge_missing_points_or_missing_list_is_invalid():
     assert check({}) and check({"claims": [], "points": [{"point": "p1"}], "missing": []})
     two = [{"point": "p1", "covered": True}, {"point": "p2", "covered": False}]
     assert check({"claims": [], "points": two})                                          # insufficient 缺 missing
-    assert check({"claims": [], "points": two, "missing": []}) is None
+    assert check({"claims": [], "points": two, "missing": []})                           # insufficient missing 条数不对
+    assert check({"claims": [], "points": two, "missing": [{"point": "m", "status": "stated_missing"}]}) is None
     assert ra.judge_checker([], None)({"claims": []}) is None                            # 应拒答题：没有要点可判
+
+
+def test_judge_malformed_claims_and_missing_retried_not_cached_and_tracks_retries(monkeypatch, tmp_path, keys):
+    """T16 二轮：非法 claims/supported/missing 走格式错误重试且不写缓存；失败题数与请求重试次数分开统计。"""
+    bad_claims = json.dumps({"claims": [42], "points": [{"point": "p", "covered": True}]})
+    good_ans = json.dumps({
+        "claims": [{"text": "x", "citations": [], "supported": None, "grounded": True}],
+        "points": [{"point": "p", "covered": True}],
+    })
+    bad_sup = json.dumps({
+        "claims": [{"text": "x", "citations": [1], "supported": None, "grounded": True}],
+        "points": [{"point": "p", "covered": True}],
+        "missing": [{"point": "m", "status": "stated_missing"}],
+    })
+    bad_miss = json.dumps({
+        "claims": [],
+        "points": [{"point": "p", "covered": True}],
+        "missing": [{"point": "m", "status": "invalid_enum"}],
+    })
+    bad_none = json.dumps({"claims": [42]})
+
+    items = [
+        {"id": "a-retry-ok", "question": "q1", "answerable": True,
+         "evidence": [[{"doc_id": "d", "quote": "t"}]], "answer_points": ["p"]},
+        {"id": "i-fail", "question": "q2", "answerable": False, "refuse_kind": "insufficient",
+         "evidence": [[{"doc_id": "d", "quote": "t"}]], "answer_points": ["p"], "missing_point": ["m"]},
+        {"id": "n-fail", "question": "q3", "answerable": False, "refuse_kind": "none",
+         "evidence": [], "answer_points": []},
+    ]
+    src = {"n": 1, "doc_id": "d", "access": "public", "text": "t", "citation": "[d]"}
+    rows = {
+        "a-retry-ok": {"answer": "a [1]", "found": True, "error": None, "sources": [src], "uncited_context": [],
+                       "latency": {"retrieve": 0.1, "generate": 0.1}, "llm_calls": 1},
+        "i-fail": {"answer": "b [1]", "found": True, "error": None, "sources": [src], "uncited_context": [],
+                   "latency": {"retrieve": 0.1, "generate": 0.1}, "llm_calls": 1},
+        "n-fail": {"answer": "资料中未找到相关说明。", "found": False, "error": None, "sources": [], "uncited_context": [],
+                   "latency": {"retrieve": 0.1, "generate": 0.1}, "llm_calls": 1},
+    }
+    # a-retry-ok: 1 次非法 + 1 次合法（成功，1 次重试）
+    # i-fail: 2 次非法（失败，1 次重试）
+    # n-fail: 2 次非法（失败，1 次重试）
+    post = fake_post([bad_claims, good_ans, bad_sup, bad_miss, bad_none, bad_none])
+    monkeypatch.setattr(llm.httpx, "post", post)
+    with llm.use_cache(tmp_path, {"judge"}):
+        scores, summary = ra.judge_and_score(items, rows)
+
+    assert len(post.calls) == 6
+    assert scores["a-retry-ok"]["judge_status"] == "succeeded" and scores["a-retry-ok"]["points"] == 1.0
+    assert scores["i-fail"]["judge_status"] == "failed" and scores["i-fail"]["judge_failed"] is True
+    assert scores["n-fail"]["judge_status"] == "failed" and scores["n-fail"]["judge_failed"] is True
+    assert summary["n_judge_succeeded"] == 1
+    assert summary["n_judge_failed"] == 2
+    assert summary["n_judge_not_run"] == 0
+    assert summary["n_judge_calls"] == 6
+    assert summary["n_judge_retries"] == 3
+    assert summary["n_judge_cache_hits"] == 0
+    assert summary["refusal_rate"] == 1.0               # n-fail 正常拒答不受评判失败影响
+    # 缓存中只能写入合法的那 1 条，非法输出均被禁止写入缓存
+    cached = [json.loads(line)["content"] for line in (tmp_path / "judge.jsonl").read_text().splitlines()]
+    assert cached == [good_ans]
+
+
+def test_judge_cache_hits_excluded_from_live_calls_and_batch_survives_malformed_items(monkeypatch, tmp_path, keys):
+    """T16 二轮复核：
+    1) 缓存命中不计入 n_judge_calls 与 n_judge_retries，单独记入 n_judge_cache_hits；
+    2) 首次失败（points=null）重试成功仍正确记录真实请求次数、重试次数与费用用量；
+    3) 连续多题中出现 status=[]/{}、points=null 耗尽、citations=[99] 或把 uncited U1 当引用时，
+       不中断整批，单列该题评判失败、不写入缓存，后续题目正常完成评判。"""
+    src1 = {"n": 1, "doc_id": "d1", "access": "public", "text": "t1", "citation": "[d1]"}
+    uncited_bg = {"n": 2, "doc_id": "d2", "access": "public", "text": "bg", "citation": "[d2]"}
+
+    # 场景 A：缓存命中 vs 首次失败重试成功
+    it_ok = {"id": "ok1", "question": "q-ok", "answerable": False, "refuse_kind": "none",
+             "evidence": [], "answer_points": []}
+    row_ok = lambda: {"answer": "资料中未找到相关规定。", "found": False, "error": None, "sources": [],
+                      "uncited_context": [], "latency": {"retrieve": 0.1, "generate": 0.1}, "llm_calls": 1}
+    null_pts = json.dumps({"claims": [], "points": None})
+    valid_none = json.dumps({"claims": [], "points": []})
+    post_a = fake_post([null_pts, valid_none])
+    monkeypatch.setattr(llm.httpx, "post", post_a)
+    with llm.use_cache(tmp_path, {"judge"}):
+        _, s1 = ra.judge_and_score([it_ok], {"ok1": row_ok()})
+        _, s2 = ra.judge_and_score([it_ok], {"ok1": row_ok()})
+
+    assert len(post_a.calls) == 2
+    assert s1["n_judge_succeeded"] == 1 and s1["n_judge_failed"] == 0
+    assert s1["n_judge_calls"] == 2 and s1["n_judge_retries"] == 1 and s1["n_judge_cache_hits"] == 0
+    assert s1["cost"]["judge"]["calls"] == 2
+    assert s2["n_judge_succeeded"] == 1 and s2["n_judge_failed"] == 0
+    assert s2["n_judge_calls"] == 0 and s2["n_judge_retries"] == 0 and s2["n_judge_cache_hits"] == 1
+    assert [json.loads(line)["content"] for line in (tmp_path / "judge.jsonl").read_text().splitlines()] == [valid_none]
+
+    # 场景 B：连续 5 题混合——前 4 题分别触发不同非法响应并重试耗尽，第 5 题正常评判成功
+    items = [
+        {"id": "q-null-pts", "question": "q1", "answerable": False, "refuse_kind": "none",
+         "evidence": [], "answer_points": []},
+        {"id": "q-bad-status", "question": "q2", "answerable": False, "refuse_kind": "insufficient",
+         "evidence": [[{"doc_id": "d1", "quote": "t1"}]], "answer_points": ["p"], "missing_point": ["m1", "m2"]},
+        {"id": "q-bad-cit", "question": "q3", "answerable": True,
+         "evidence": [[{"doc_id": "d1", "quote": "t1"}]], "answer_points": ["p"]},
+        {"id": "q-uncited-ref", "question": "q4", "answerable": True,
+         "evidence": [[{"doc_id": "d1", "quote": "t1"}]], "answer_points": ["p"]},
+        {"id": "q-tail-ok", "question": "q5", "answerable": True,
+         "evidence": [[{"doc_id": "d1", "quote": "t1"}]], "answer_points": ["p"]},
+    ]
+    rows = {
+        "q-null-pts": row_ok(),
+        "q-bad-status": {"answer": "a [1]", "found": True, "error": None, "sources": [src1], "uncited_context": [],
+                         "latency": {"retrieve": 0.1, "generate": 0.1}, "llm_calls": 1},
+        "q-bad-cit": {"answer": "a [1]", "found": True, "error": None, "sources": [src1], "uncited_context": [],
+                      "latency": {"retrieve": 0.1, "generate": 0.1}, "llm_calls": 1},
+        "q-uncited-ref": {"answer": "a [1]", "found": True, "error": None, "sources": [src1],
+                          "uncited_context": [uncited_bg], "latency": {"retrieve": 0.1, "generate": 0.1}, "llm_calls": 1},
+        "q-tail-ok": {"answer": "a [1]", "found": True, "error": None, "sources": [src1], "uncited_context": [],
+                      "latency": {"retrieve": 0.1, "generate": 0.1}, "llm_calls": 1},
+    }
+    bad_status_list = json.dumps({
+        "claims": [], "points": [{"point": "p", "covered": True}],
+        "missing": [{"point": "m1", "status": []}, {"point": "m2", "status": "stated_missing"}],
+    })
+    bad_status_dict = json.dumps({
+        "claims": [], "points": [{"point": "p", "covered": True}],
+        "missing": [{"point": "m1", "status": {}}, {"point": "m2", "status": "stated_missing"}],
+    })
+    bad_cit_99 = json.dumps({
+        "claims": [{"text": "x", "citations": [99], "supported": True, "grounded": True}],
+        "points": [{"point": "p", "covered": True}],
+    })
+    bad_cit_u1_str = json.dumps({
+        "claims": [{"text": "x", "citations": ["U1"], "supported": True, "grounded": True}],
+        "points": [{"point": "p", "covered": True}],
+    })
+    bad_cit_uncited_n2 = json.dumps({
+        "claims": [{"text": "x", "citations": [2], "supported": True, "grounded": True}],
+        "points": [{"point": "p", "covered": True}],
+    })
+    good_tail = json.dumps({
+        "claims": [{"text": "x", "citations": [1], "supported": True, "grounded": True}],
+        "points": [{"point": "p", "covered": True}],
+    })
+
+    cache_b = tmp_path / "batch"
+    post_b = fake_post([
+        null_pts, null_pts,
+        bad_status_list, bad_status_dict,
+        bad_cit_99, bad_cit_99,
+        bad_cit_u1_str, bad_cit_uncited_n2,
+        good_tail,
+    ])
+    monkeypatch.setattr(llm.httpx, "post", post_b)
+    with llm.use_cache(cache_b, {"judge"}):
+        scores_b, sum_b = ra.judge_and_score(items, rows)
+
+    assert len(post_b.calls) == 9
+    for fid in ("q-null-pts", "q-bad-status", "q-bad-cit", "q-uncited-ref"):
+        assert scores_b[fid]["judge_status"] == "failed" and scores_b[fid]["judge_failed"] is True
+        assert rows[fid].get("judge_error")
+    assert scores_b["q-tail-ok"]["judge_status"] == "succeeded" and scores_b["q-tail-ok"]["points"] == 1.0
+    assert sum_b["n_judge_failed"] == 4 and sum_b["n_judge_succeeded"] == 1
+    assert sum_b["n_judge_calls"] == 9 and sum_b["n_judge_retries"] == 4 and sum_b["n_judge_cache_hits"] == 0
+    assert [json.loads(line)["content"] for line in (cache_b / "judge.jsonl").read_text().splitlines()] == [good_tail]
 
 
 def test_judge_points_must_match_count_and_be_boolean():
@@ -391,7 +558,7 @@ def test_cached_over_count_judge_entry_skipped(monkeypatch, tmp_path, keys):
     good = json.dumps({"claims": [], "points": [{"point": "p", "covered": True}]})
     src = [{"n": 1, "doc_id": "d", "citation": "[d]", "validity": "active", "text": "t", "version_note": ""}]
     with llm.use_cache(tmp_path, {"judge"}):
-        monkeypatch.setattr(ra, "judge_checker", lambda points, missing: (lambda d: None))   # 模拟修复前写进缓存
+        monkeypatch.setattr(ra, "judge_checker", lambda *a, **kw: (lambda d: None))   # 模拟修复前写进缓存
         monkeypatch.setattr(llm.httpx, "post", fake_post([over]))
         ra.judge("q", "a [1]", src, ["p"])
     monkeypatch.undo()

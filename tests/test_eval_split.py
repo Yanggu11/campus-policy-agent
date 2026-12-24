@@ -5,7 +5,8 @@ import pytest
 
 from evals import common
 from evals.ablation import group_table
-from evals.check import check, check_quote_leak, check_source, dev_used_docs, leak_groups, pool
+from evals.check import (TEST_EXCLUDED, check, check_evidence_leak, check_quote_leak, check_source,
+                         dev_used_docs, leak_groups, pool)
 from evals.common import load, load_cache, normalize, save_cache
 from evals.run_answer import judge_prompt, score_item, summarize
 from evals.run_retrieval import summarize_groups
@@ -95,6 +96,78 @@ def test_test_quote_must_not_appear_in_dev_docs():
     it = {"id": "t", "evidence": [[ev("cl-128", "date limite : 1er mars 2026")]]}
     assert check_quote_leak(it, DOCS, {"cl-128"})
     assert check_quote_leak(it, DOCS, {"cl-112"}) == []
+
+
+def test_evidence_doc_id_isolation_catches_excluded_and_dev_docs():
+    """T16 二轮：完全合成文档与题目验证——合法 source_doc 搭配非法附加/第二组证据不得放行，正常多证据组不被误拦截。"""
+    excluded_id = next(iter(TEST_EXCLUDED))
+    syn_docs = {
+        "syn-src": {"access": "public", "translation_of": None, "family_id": "fam-src",
+                    "sections": {"syn-src#s1": normalize("synthetic alpha policy rule 2027")}},
+        "syn-ok2": {"access": "public", "translation_of": None, "family_id": "fam-ok2",
+                    "sections": {"syn-ok2#s1": normalize("synthetic beta calendar date 15 march")}},
+        "syn-dev-en": {"access": "public", "translation_of": "syn-dev-fr", "family_id": "fam-dev",
+                       "sections": {"syn-dev-en#s1": normalize("english dev handbook clause")}},
+        "syn-dev-fr": {"access": "public", "translation_of": "syn-dev-en", "family_id": "fam-dev",
+                       "sections": {"syn-dev-fr#s1": normalize("clause francaise distincte")}},
+        excluded_id: {"access": "public", "translation_of": None, "family_id": "fam-excl",
+                      "sections": {f"{excluded_id}#s1": normalize("excluded catalog unique sentence")}},
+    }
+    dev_items = [BASE | {"id": "d-syn", "split": "dev",
+                         "evidence": [[ev("syn-dev-en", "english dev handbook clause")]]}]
+    dev_docs = dev_used_docs(dev_items, syn_docs)
+    assert dev_docs == {"syn-dev-en", "syn-dev-fr"}
+
+    # 1. 合法出题文档 + 合法第一组证据 + 非法第二组证据（TEST_EXCLUDED）-> 必须拦截
+    item_excl = BASE | {
+        "id": "t-syn-excl",
+        "split": "test",
+        "source_doc": "syn-src",
+        "evidence": [
+            [ev("syn-src", "synthetic alpha policy rule 2027")],
+            [ev(excluded_id, "excluded catalog unique sentence")],
+        ],
+    }
+    errs_excl = check([item_excl], "test", syn_docs, dev_docs=dev_docs)
+    assert any(excluded_id in e and "第 2 组" in e for e in errs_excl)
+
+    # 2. 合法出题文档 + 合法第一组证据 + 非法第二组证据（开发集泄漏组中的翻译文档，原文不重合）-> 必须拦截
+    item_dev_leak = BASE | {
+        "id": "t-syn-dev",
+        "split": "test",
+        "source_doc": "syn-src",
+        "evidence": [
+            [ev("syn-src", "synthetic alpha policy rule 2027")],
+            [ev("syn-dev-fr", "clause francaise distincte")],
+        ],
+    }
+    errs_dev = check([item_dev_leak], "test", syn_docs, dev_docs=dev_docs)
+    assert any("syn-dev-fr" in e and "泄漏组" in e and "第 2 组" in e for e in errs_dev)
+
+    # 3. 附加证据（_extra=True）落在排除名单或开发集泄漏组 -> 同样拦截
+    item_extra = BASE | {
+        "id": "t-syn-extra",
+        "split": "test",
+        "source_doc": "syn-src",
+        "evidence": [[
+            ev("syn-src", "synthetic alpha policy rule 2027"),
+            ev(excluded_id, "excluded catalog unique sentence") | {"_extra": True},
+        ]],
+    }
+    assert any(excluded_id in e for e in check_evidence_leak(item_extra, dev_docs))
+    assert any(excluded_id in e for e in check([item_extra], "test", syn_docs, private=True, dev_docs=dev_docs))
+
+    # 4. 合法出题文档 + 多组合法证据 -> 0 错误，不被误拦截
+    item_clean = BASE | {
+        "id": "t-syn-ok",
+        "split": "test",
+        "source_doc": "syn-src",
+        "evidence": [
+            [ev("syn-src", "synthetic alpha policy rule 2027")],
+            [ev("syn-ok2", "synthetic beta calendar date 15 march")],
+        ],
+    }
+    assert check([item_clean], "test", syn_docs, dev_docs=dev_docs) == []
 
 
 # ---------- 公开题和非公开证据 ----------

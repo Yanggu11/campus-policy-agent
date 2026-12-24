@@ -173,6 +173,21 @@ def dev_used_docs(dev_items: list[dict], docs: Docs, overlaps: dict | None = Non
     return used
 
 
+def check_evidence_leak(it: dict, dev_docs: set[str]) -> list[str]:
+    """测试题每组 evidence 里的每个 doc_id（含附加证据）都不能落在 TEST_EXCLUDED 或开发集泄漏组。"""
+    iid, errors = it["id"], []
+    for g, group in enumerate(it.get("evidence", []), 1):
+        for ev in group:
+            doc_id = ev.get("doc_id")
+            if not doc_id:
+                continue
+            if doc_id in TEST_EXCLUDED:
+                errors.append(f"{iid}: 第 {g} 组证据文档 {doc_id} 不能用于测试题：{TEST_EXCLUDED[doc_id]}")
+            if doc_id in dev_docs:
+                errors.append(f"{iid}: 第 {g} 组证据文档 {doc_id} 和开发集用过的文档在同一泄漏组（同族、翻译或正文高度重合），会泄漏")
+    return errors
+
+
 def check_quote_leak(it: dict, docs: Docs, dev_docs: set[str]) -> list[str]:
     """测试题的证据片段不能出现在开发集用过的文档里（同样的原文开发集已经见过）。"""
     errors = []
@@ -280,7 +295,8 @@ def check(items: list[dict], split: str, docs: Docs, private: bool = False,
         if meta is not None:
             errors += check_applicable(it, meta)
         if split == "test":
-            errors += check_source(it, docs, dev_docs or set()) + check_quote_leak(it, docs, dev_docs or set())
+            dd = dev_docs or set()
+            errors += check_source(it, docs, dd) + check_evidence_leak(it, dd) + check_quote_leak(it, docs, dd)
     return errors
 
 

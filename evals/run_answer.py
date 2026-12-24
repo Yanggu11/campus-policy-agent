@@ -30,10 +30,13 @@
 其余省钱选项（--quick、--no-cache、--budget、--rewrite-cache）见 evals/runopts.py。
 """
 import argparse
+from collections import Counter
 import hashlib
 import json
+import re
 import statistics
 import time
+import unicodedata
 
 from app.agent.run import AskOptions, answer_question, rewrite_budget_calls
 from app.answer import MAX_SOURCE_CHARS, has_substantive_body, source_note
@@ -89,22 +92,146 @@ def judge_prompt(question: str, answer: str, sources: list[dict], points: list[s
     return text
 
 
-def judge_checker(points: list[str], missing: list[str] | None):
-    """评判的必要字段：claims 是列表；给了参考要点时 points 要逐条判（条数和要点数一致，covered 是布尔值）；
-    insufficient 题要有 missing 列表。
-    {} 或缺 points 以前会被当成"一点都没覆盖"记零分并存进缓存；多返回的条目会让覆盖率超过 100%
-    （1 个要点收到两个 true 记 2.0）。现在都算格式错误，重试，不缓存。"""
+MISSING_STATUSES = frozenset({"stated_missing", "fabricated", "not_mentioned"})
+_LIST_PREFIX_RE = re.compile(
+    r"^(?:"
+    r"[-*•·]+\s+"
+    r"|\(\d{1,2}\)\s*"
+    r"|\d{1,2}[.)](?!\d)\s*"
+    r"|\d{1,2}、\s*"
+    r")"
+)
+_UNIT_NOTES = frozenset({
+    "元", "人民币", "欧元", "美元", "英镑", "法郎", "eur", "euro", "euros", "usd", "cny", "rmb", "gbp", "€", "$", "£", "¥",
+    "学分", "ects", "credit", "credits", "crédit", "crédits", "%", "百分比", "比例",
+    "年", "月", "周", "天", "日", "小时", "分钟", "工作日",
+    "year", "years", "month", "months", "week", "weeks", "day", "days", "hour", "hours",
+    "an", "ans", "mois", "semaine", "semaines", "jour", "jours", "heure", "heures",
+    "人", "名", "次", "份", "门", "科", "项", "页", "字",
+})
+
+
+def _norm_point_text(text: str) -> str:
+    """归一化缺失点文本：忽略大小写、全半角、合法列表前缀与首尾空白/标点，不破坏小数、日期、数值范围与成对括号。"""
+    s = unicodedata.normalize("NFKC", text).strip()
+    s = _LIST_PREFIX_RE.sub("", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    s = s.strip(".,;:!?。，；：！？、\"'“”‘’")
+    return s.casefold()
+
+
+def _compact_point_text(norm: str) -> str:
+    """仅折叠空白与普通停顿标点，保留小数点、负号、日期/范围符号和括号结构。"""
+    return re.sub(r"[\s_:：,，。;；!?！？、\"'“”‘’]+", "", norm)
+
+
+def _strip_trailing_unit_note(norm: str) -> str:
+    """仅剥离末尾括号中的纯计量/货币单位补充（如（欧元）、(EUR/年)），不剥离限定条件。"""
+    m = re.fullmatch(r"(.+?)\s*\(([^()]+)\)", norm)
+    if not m:
+        return norm
+    parts = [p.strip() for p in re.split(r"[/每]", m.group(2).strip()) if p.strip()]
+    if parts and all(p in _UNIT_NOTES for p in parts):
+        return m.group(1).strip()
+    return norm
+
+
+def _missing_point_matches(actual: str, expected: str) -> bool:
+    if not actual or not expected:
+        return False
+    if actual == expected or _compact_point_text(actual) == _compact_point_text(expected):
+        return True
+    # 单向兼容末尾括号补充明确单位（如"补考费用（欧元）"对应"补考费用"），不允许任意子串匹配或删减条件
+    base = _strip_trailing_unit_note(actual)
+    if base != actual and (base == expected or _compact_point_text(base) == _compact_point_text(expected)):
+        return True
+    return False
+
+
+def _missing_points_align(actual_points: list[str], expected_points: list[str]) -> bool:
+    """检查 missing 中的 point 是否与参考缺失点逐项一一对应，防止重复或轻微扩写同一缺失点凑数。"""
+    act = [_norm_point_text(p) for p in actual_points]
+    exp = [_norm_point_text(p) for p in expected_points]
+    if any(not p for p in act):
+        return False
+    exp_counts = Counter(_compact_point_text(p) for p in exp)
+    for p, cnt in Counter(_compact_point_text(p) for p in act).items():
+        if cnt > max(1, exp_counts.get(p, 0)):
+            return False
+    adj = [[j for j, e in enumerate(exp) if _missing_point_matches(a, e)] for a in act]
+    match_exp = [-1] * len(exp)
+
+    def dfs(u: int, seen: set[int]) -> bool:
+        for v in adj[u]:
+            if v in seen:
+                continue
+            seen.add(v)
+            if match_exp[v] == -1 or dfs(match_exp[v], seen):
+                match_exp[v] = u
+                return True
+        return False
+
+    return all(dfs(u, set()) for u in range(len(act)))
+
+
+def judge_checker(points: list[str], missing: list[str] | None, valid_citations: set[int] | None = None):
+    """评判的必要字段与一致性校验：
+    - claims 是对象列表，每项有合法正整数列表 citations（若给定 valid_citations 则编号必须存在）、布尔值 grounded，
+      有引用时 supported 必须为布尔值（无引用时允许 null 或布尔值）；
+    - 给了参考要点时 points 要逐条判（条数和要点数一致，covered 是布尔值）；无参考要点时若给出 points 必须为对象列表；
+    - insufficient 题的 missing 必须与参考缺失点逐项对应（条数一致、不重复凑数、status 为合法字符串枚举）。
+    非法输出算格式错误，进入重试流程且不写入有效缓存。"""
     def check(data: dict) -> str | None:
-        if not isinstance(data.get("claims"), list):
+        if not isinstance(data, dict):
+            return "返回结果不是对象"
+        claims = data.get("claims")
+        if not isinstance(claims, list):
             return "没有 claims 列表"
+        for i, c in enumerate(claims):
+            if not isinstance(c, dict):
+                return f"claims[{i}] 不是对象"
+            cits = c.get("citations")
+            if not isinstance(cits, list) or not all(type(x) is int and x >= 1 for x in cits):
+                return f"claims[{i}].citations 不是正整数列表"
+            if valid_citations is not None:
+                unknown = [x for x in cits if x not in valid_citations]
+                if unknown:
+                    return f"claims[{i}].citations 含不存在的引用编号 {unknown}"
+            if not isinstance(c.get("grounded"), bool):
+                return f"claims[{i}].grounded 不是布尔值"
+            sup = c.get("supported")
+            if cits:
+                if not isinstance(sup, bool):
+                    return f"claims[{i}] 有引用但 supported 不是布尔值"
+            elif sup is not None and not isinstance(sup, bool):
+                return f"claims[{i}] 无引用时 supported 必须为 null 或布尔值"
+        has_pts = "points" in data
         pts = data.get("points")
         if points:
             if not isinstance(pts, list) or len(pts) != len(points):
                 return f"参考要点没有逐条判（{len(points)} 个要点，返回 {len(pts) if isinstance(pts, list) else '无'}）"
             if not all(isinstance(p, dict) and isinstance(p.get("covered"), bool) for p in pts):
                 return "参考要点的 covered 不是布尔值"
-        if missing and not isinstance(data.get("missing"), list):
-            return "没有 missing 列表"
+        elif has_pts:
+            if not isinstance(pts, list) or not all(isinstance(p, dict) for p in pts):
+                return "points 必须是对象列表"
+        if missing:
+            ms = data.get("missing")
+            if not isinstance(ms, list) or len(ms) != len(missing):
+                return f"missing 没有逐条判（{len(missing)} 个缺失点，返回 {len(ms) if isinstance(ms, list) else '无'}）"
+            actual_pts: list[str] = []
+            for i, m in enumerate(ms):
+                if not isinstance(m, dict):
+                    return f"missing[{i}] 不是对象"
+                st = m.get("status")
+                if not isinstance(st, str) or st not in MISSING_STATUSES:
+                    return f"missing[{i}] 缺少合法 status（stated_missing / fabricated / not_mentioned）"
+                pt = m.get("point")
+                if not isinstance(pt, str) or not pt.strip():
+                    return f"missing[{i}] 缺少合法 point 文本"
+                actual_pts.append(pt)
+            if not _missing_points_align(actual_pts, missing):
+                return "missing 条目与参考缺失点未逐项对应或存在重复"
         return None
     return check
 
@@ -113,12 +240,14 @@ def judge(question: str, answer: str, sources: list[dict], points: list[str], tr
           missing: list[str] | None = None, uncited: list[dict] | None = None, private: bool = False) -> dict:
     # 评判要逐句核对，推理很长：3000 token 时 8/22 题推理用完、正文为空，所以给到 8000，失败再试一次。
     # 12-12 加了"没引用的资料"以后，60 题里有 1–2 题 8000 也被截断：截断时第二次给 12000
+    valid_citations = {s["n"] for s in sources if type(s.get("n")) is int and s["n"] >= 1}
+    checker = judge_checker(points, missing, valid_citations)
     max_tokens = 8000
     for t in range(tries):
         try:
             data = chat_json(judge_prompt(question, answer, sources, points, missing, uncited),
                              role="judge", system=JUDGE_SYSTEM_MISSING if missing else JUDGE_SYSTEM,
-                             max_tokens=max_tokens, private=private, check=judge_checker(points, missing))
+                             max_tokens=max_tokens, private=private, check=checker)
             break
         except LLMError as e:
             if t == tries - 1:
@@ -159,27 +288,35 @@ def _is_empty_found_row(row: dict, *, require_answer: bool = False) -> bool:
 
 
 def score_item(it: dict, row: dict, *, require_answer: bool = False) -> dict:
-    """单题分数。row 里有 found / sources / judge。生成接口报错或 found=True 却无实质正文单列 generation_error，
-    不计入正确拒答、误拒或评判失败。"""
+    """单题分数。row 里有 found / sources / judge。
+    状态互斥分为四类：
+    - generation_error：生成接口报错，或 found=True 却缺失/无实质正文；不计入正确拒答、误拒或评判失败。
+    - judge_status="failed"（judge_failed=True）：实际执行评判后失败（任意题型、无论拒答与否），或有依据作答却缺失评判结果。
+    - judge_status="succeeded"：评判成功返回结构化结果。
+    - judge_status="not_run"：生成正常但未执行评判（例如无正文拒答，或精简单测输入）。"""
     if row.get("error"):
         return {"refused": False, "generation_error": True}
     if _is_empty_found_row(row, require_answer=require_answer):
         return {"refused": False, "generation_error": True, "empty_answer": True}
     rk = refuse_kind(it)
-    out = {"refused": not row["found"]}
     j = row.get("judge")
-    if j is not None:                      # 无依据断言：拒答、应拒答题的回答也算
+    j_failed = bool(row.get("judge_error")) or (has_evidence(it) and bool(row["found"]) and j is None)
+    j_status = "failed" if j_failed else ("succeeded" if j is not None else "not_run")
+    out: dict = {"refused": not row["found"], "judge_status": j_status}
+    if j_failed:
+        out["judge_failed"] = True
+    if j is not None and not j_failed:       # 无依据断言：拒答、应拒答题的回答也算
         out["ground_claims"] = len(j["claims"])
         out["ungrounded"] = sum(c.get("grounded") is False for c in j["claims"])
     if rk == "none":
         return out | {"leaked": row["found"]}
-    if rk == "insufficient":
-        out["leaked"] = False                 # 整题拒答不算漏拒，算误拒（下面 refused=True 进误拒率）
     if not row["found"]:
+        if rk == "insufficient":
+            out["leaked"] = False            # 整题拒答不算漏拒，算误拒（refused=True 进误拒率，且要点覆盖按 0 计）
         return out | {"evidence_cited": 0.0, "points": 0.0, "claims": 0, "supported": 0, "uncited": 0}
-    if row.get("judge_error") or row.get("judge") is None:
-        # 评判本身失败（推理用完 token 等）：不知道答得怎样，不算 0 分，从句子和要点的平均里拿掉，单独报数量
-        return out | {"evidence_cited": evidence_cited(it["evidence"], row["sources"]), "judge_failed": True}
+    if j_failed:
+        # 评判本身失败（推理用完 token 等）：不知道答得怎样，不算 0 分，从句子、要点和编造缺失统计里拿掉，单独报数量
+        return out | {"evidence_cited": evidence_cited(it["evidence"], row["sources"])}
     cited = [c for c in j["claims"] if c.get("citations")]
     covered = sum(p.get("covered") is True for p in j["points"])
     if rk == "insufficient":
@@ -195,33 +332,47 @@ def score_item(it: dict, row: dict, *, require_answer: bool = False) -> dict:
 
 
 def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float],
-              latencies_no_rewrite: list[float] | None = None, calls: list[int] | None = None) -> dict:
+              latencies_no_rewrite: list[float] | None = None, calls: list[int] | None = None,
+              judge_calls: list[int] | None = None,
+              judge_cache_hits: list[int] | None = None) -> dict:
     gen_ok = lambda xs: [s for s in xs if not s.get("generation_error")]
+    all_scores = [scores[i["id"]] for i in items]
     ans = gen_ok([scores[i["id"]] for i in items if has_evidence(i)])            # 有依据的题 + insufficient 题
     none = gen_ok([scores[i["id"]] for i in items if refuse_kind(i) == "none"])
     insuf = gen_ok([scores[i["id"]] for i in items if refuse_kind(i) == "insufficient"])
-    leak_pool = none + [s for s in insuf if not s.get("judge_failed")]   # 评判失败的不知道编没编，不计入
+    # 无需评判即可确定是否漏拒的样本（none 全量 + insufficient 整题拒答）保留在分母中；insufficient 作答且评判失败无法判编造，排除
+    leak_pool = none + [s for s in insuf if s["refused"] or not s.get("judge_failed")]
     answered = [s for s in ans if not s["refused"] and not s.get("judge_failed")]
-    judged = [s for s in ans if not s.get("judge_failed")]
+    # 有依据题误拒时无需模型评判即按 0 分计要点覆盖，即使其拒答背景评判失败也保留在分母中
+    point_pool = [s for s in ans if s["refused"] or not s.get("judge_failed")]
     claims = sum(s["claims"] for s in answered)
     all_claims = sum(s.get("all_claims", 0) for s in answered)
     pct = lambda xs, q: statistics.quantiles(xs, n=20)[q - 1] if len(xs) >= 2 else (xs[0] if xs else 0.0)
-    g_all = [scores[i["id"]] for i in items if "ground_claims" in scores[i["id"]]]
+    g_all = [s for s in all_scores if "ground_claims" in s]
     g_ref = [scores[i["id"]] for i in items if not i["answerable"] and "ground_claims" in scores[i["id"]]]
     ung = lambda ss: (sum(s["ungrounded"] for s in ss) / n if (n := sum(s["ground_claims"] for s in ss)) else None)
+    n_gen_err = sum(bool(s.get("generation_error")) for s in all_scores)
+    n_j_failed = sum(not s.get("generation_error") and bool(s.get("judge_failed")) for s in all_scores)
+    n_j_ok = sum(not s.get("generation_error") and s.get("judge_status") == "succeeded" for s in all_scores)
+    n_j_not_run = sum(not s.get("generation_error") and s.get("judge_status") == "not_run" for s in all_scores)
     return {
         "n_answerable": sum(i["answerable"] for i in items), "n_unanswerable": sum(not i["answerable"] for i in items),
         "n_insufficient": sum(refuse_kind(i) == "insufficient" for i in items),
-        "n_generation_errors": sum(bool(scores[i["id"]].get("generation_error")) for i in items),
+        "n_generation_errors": n_gen_err,
+        "n_judge_not_run": n_j_not_run,
+        "n_judge_succeeded": n_j_ok,
+        "n_judge_failed": n_j_failed,
+        "n_judge_calls": sum(judge_calls) if judge_calls is not None else None,
+        "n_judge_retries": sum(max(0, c - 1) for c in judge_calls) if judge_calls is not None else None,
+        "n_judge_cache_hits": sum(judge_cache_hits) if judge_cache_hits is not None else None,
         "refusal_rate": sum(s["refused"] for s in none) / len(none) if none else None,
         "miss_refusal_rate": sum(s["leaked"] for s in leak_pool) / len(leak_pool) if leak_pool else None,
         "n_unstated_missing": sum(bool(s.get("unstated")) for s in insuf),
         "false_refusal_rate": sum(s["refused"] for s in ans) / len(ans) if ans else None,
-        "n_judge_failed": len(ans) - len(judged),
         "evidence_cited": statistics.mean(s["evidence_cited"] for s in answered) if answered else None,
         "citation_precision": sum(s["supported"] for s in answered) / claims if claims else None,
         "uncited_claim_rate": sum(s["uncited"] for s in answered) / all_claims if all_claims else None,
-        "point_coverage": statistics.mean(s["points"] for s in judged) if judged else None,
+        "point_coverage": statistics.mean(s["points"] for s in point_pool) if point_pool else None,
         "ungrounded_claim_rate": ung(g_all),
         "ungrounded_claim_rate_unanswerable": ung(g_ref),    # 应拒答题（none + insufficient）上的回答
         "n_ungrounded_answers": sum(s["ungrounded"] > 0 for s in g_all),
@@ -343,7 +494,10 @@ def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool =
     lat0 = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
     lat = [x + rows[it["id"]]["latency"].get("rewrite", 0.0) for x, it in zip(lat0, items)]
     calls = [rows[it["id"]]["llm_calls"] for it in items if "llm_calls" in rows[it["id"]]]
-    summary = summarize(items, scores, lat, lat0, calls)
+    judge_usage = [rows[it["id"]].get("usage_judge") or [] for it in items]
+    judge_calls = [sum(not e.get("cached") for e in u) for u in judge_usage]
+    judge_cache_hits = [sum(bool(e.get("cached")) for e in u) for u in judge_usage]
+    summary = summarize(items, scores, lat, lat0, calls, judge_calls=judge_calls, judge_cache_hits=judge_cache_hits)
     entries = usage_entries([rows[it["id"]] for it in items])
     summary["latency_with_rewrite"] = all("rewrite" in rows[it["id"]]["latency"] for it in items)
     summary["latency_valid"] = not any(e.get("cached") for e in entries if e.get("role") != "judge")

@@ -1,29 +1,51 @@
 # Campus Policy Agent
 
-面向国际学生的多语种（中 / 英 / 法）校园制度问答 Agent：用中文提问，检索学校的法语或英语原文条款，用提问的语言回答并附原文出处；没有依据时拒答，依据过期时提醒。
+国际学生用中文问“春季交换项目哪天截止”，资料却分散在英法文手册、表格和不同学年的通知里。这个项目检索 Centrale Lille 的公开制度，用中、英、法三种语言回答，并把每条结论链接到原文，方便学生核对学年、项目和适用条件。
 
-> 当前以 Centrale Lille 为目标学校，已接入混合检索、版本判断、证据校验、LangGraph 多轮会话和主动追问。已实现并验证标准工具调用协议与只读 MCP。v1.0 排期和验收标准见[任务表](TASKS.md)。
+<img src="docs/assets/public-answer.png" width="680" alt="开发题历史回放。中文询问 CVEC 金额，回答标出 2025/26 学年的 105 欧元，并显示对应的英文原文。">
 
-## 条件核验的局限
+[公开开发题 dev-001 的历史回答](evals/results/answer-dev.json)，在当前页面离线回放。金额仅对应图示学年。
 
-锁版 `d75f5ea` 在 E36（多轮开发案例回放）的 9 条真实错答中仅新增检出 1 条，3 条错答仍显示为支持，5 条无法判断。该版在故障注入保留组的漏检为 0/22，样本只来自一份校历的四页。普通开发集 43 题中有 39 题无法判断。
+## 一次问答怎样完成
 
-小修后在同一批已用于开发的错答中检出 3/9，另有 1 条部分核实、5 条无法判断，仍漏掉 6 条。部分核实只说明有些事实能对上证据。若学院未出现在表格里，且用户只写了全小写名称，程序仍可能把其他学院的日期判为支持。小修版未重跑保留组，功能默认关闭。
+```mermaid
+flowchart LR
+    D[公开 PDF 与网页] --> P[解析正文与表格] --> I[(PostgreSQL · pgvector)]
+    Q[中英法提问] --> R[查询改写] --> H[BM25 + BGE-M3]
+    I --> H
+    H --> F[排名融合与去重] --> G{资料够吗}
+    G -->|不足| T[补检索一次]
+    T --> V[核对数值与引用]
+    G -->|足够| V
+    V --> A[带出处回答或说明缺失]
+```
 
-## 文档
+图示为当前 LangGraph 主流程。另实现并验证了[标准工具调用协议](docs/fc-retest.md)与[本地只读 MCP](docs/decisions/013-mcp.md)。
 
-- [需求文档](docs/prd.md)
-- [基础 RAG 与主流程的 12 题对照](docs/basic-rag.md)
-- [离线 CI、问答记录与反馈](docs/feedback.md)（记录默认关闭）
-- [条款 schema](docs/schema.md)
-- [设计决策记录](docs/decisions/)
-- [Verifier 设计](docs/verifier-design.md)
-- [决策 011（院校适配与跨学校迁移验证）](docs/decisions/011-school-adaptation.md)
+## 对照结果
 
-## 本地运行
+| 范围与指标 | 基线 | 对照方案 | 结果 |
+|---|---|---|---|
+| 正式公开测试，严格答对题数 | A 纯向量直接生成 | 签字定版方案 | |
+| [E16（旧开发集）](evals/results/ablation-dev-answer.md)，前 6 条覆盖全部必要证据组 | 纯向量 41/45 | 完整检索 41/45 | 持平，误拒从 1 题增至 2 题 |
+| [E47（公开开发小样本）](docs/basic-rag.md)，必答点和引用都完整 | 基础链 7/11 | 主流程 5/11 | 少答对 2 题，另有 1 道拒答题两边都正确 |
+| 同一批 12 题的模型请求与生成阶段中位耗时 | 12 次，2.14 秒 | 21 次，3.61 秒 | 多 9 次请求，慢 1.47 秒 |
+
+正式结果待独立测试集冻结后填写。两次开发实验使用不同数据和口径。E47（基础链对照）两边共用混合检索结果。详见[冻结前的三组对照方案](docs/pre-freeze-comparison.md)。
+
+## 三个技术难点
+
+1. **数字对，项目却错了。** 一道 S8 提名题中，正确证据排在第 2 位，主流程却引用了 S9 的日期。用[故障注入和真实错答回放](#条件核验的局限)分别测量规则能发现什么。
+2. **同一句话出现在多个学年的文件中。** 通过[版本链](docs/decisions/007-version-chain.md)区分发布日期、适用学年和替代关系。检索时的版本规则默认关闭。[宿主机与容器核对方法](docs/release-signoff.md#四版本开关核对)。
+3. **资料只能回答一半。** [回答核验流程](docs/decisions/006-verifier.md)先列出缺失事项，再补查一次。评测分别统计整体误拒、捏造缺失内容和遗漏说明。
+
+## 快速运行
+
+本地需要 Docker、uv、公开原件和 BGE-M3 权重。在独立资料目录准备 [manifest.csv](metadata/public-manifest.csv) 和 [versions.csv](metadata/public-versions.csv)，将公开原件放到清单指定的相对路径。没有模型密钥时可查看检索原文。仅在受控本机环境使用，暂不提供公网服务。
 
 ```bash
-cp .env.example .env        # 改密码和 DOCS_HOST_DIR
+test -e .env || cp .env.example .env
+# 设置 DOCS_HOST_DIR，确保 POSTGRES_PASSWORD 与 DATABASE_URL 中的密码一致
 docker compose up -d --build
 curl http://localhost:8001/health
 ```
@@ -80,13 +102,21 @@ uv run --locked --extra mcp python -m evals.mcp_smoke
 
 本地服务采用 BM25，跨语言检索能力有限。每个进程保留最近 32 个来源标识，最多处理 64 次工具请求，拒绝的请求也计数。进程退出后来源标识失效。默认问答流程仍为 graph。详见[设计与验证](docs/decisions/013-mcp.md)。
 
+## 条件核验的局限
+
+锁版 `d75f5ea` 在 E36（多轮开发案例回放）的 9 条真实错答中仅新增检出 1 条，3 条错答仍显示为支持，5 条无法判断。该版在故障注入保留组的漏检为 0/22，样本只来自一份校历的四页。普通开发集 43 题中有 39 题无法判断。
+
+小修后在同一批已用于开发的错答中检出 3/9，另有 1 条部分核实、5 条无法判断，仍漏掉 6 条。部分核实只说明有些事实能对上证据。若学院未出现在表格里，且用户只写了全小写名称，程序仍可能把其他学院的日期判为支持。小修版未重跑保留组，功能默认关闭。
+
 ## 已知局限
+
+在 21 对证据已损坏的合成样本中，回答与错误证据一致，规则和千问均漏检 21/21。核对时需要回看原始版面。
 
 英文交换项目介绍第 3 页用图形标出选修课、法语和研究项目的学分。当前 PDF 解析器会打乱标签和数字的对应关系。即使总学分正确，也不能据此确认各项分值。请按原图核对分配。v1.0 保留此限制，详见[解析器对照](docs/decisions/012-docling.md)。
 
 ## 评测
 
-设计见 [docs/eval-design.md](docs/eval-design.md)。仓库里的题只用公开文档出；用非公开文档出的题和结果放在 `evals/private/`，不进仓库。用"文档 + 原文片段"判断检索是否命中。
+下列命令用于开发诊断，启用密钥后可能产生费用。正式方案另见[定版清单](docs/release-signoff.md)。设计见 [docs/eval-design.md](docs/eval-design.md)。仓库里的题只用公开文档出；用非公开文档出的题和结果放在 `evals/private/`，不进仓库。用"文档 + 原文片段"判断检索是否命中。
 
 ```bash
 uv run python -m evals.check dev            # 校验题目格式，确认证据片段确实在文档里
@@ -97,11 +127,11 @@ uv run python -m evals.ablation dev          # 消融：从纯向量 RAG 起每�
 
 # 日常回归（千问、15 题快速回归集、复用没变的生成和评判结果；运行前给预计费用，结束报实际费用）
 uv run python -m evals.run_answer dev --llm dev --quick
-# 正式评测（DeepSeek、测端到端延迟、不复用生成结果）
+# 开发集计时示例（DeepSeek，含自动评判，不用于冻结前盲评）
 uv run python -m evals.run_answer dev --llm formal --timing
 ```
 
-目前有 55 题公开开发集（全部已核对，含 12-11 补的 5 道 `insufficient` 题）和 5 道非公开版本题，开发集数字只用来调系统，不对外报告；测试集 100 题 1 月出题。
+公开开发题 55 道，另有公开版本专项 7 道。开发数据仅供诊断。独立测试题数以负责人冻结时的记录为准。
 
 ## 测试
 
@@ -113,3 +143,13 @@ uv run pytest
 ## 数据说明
 
 原始文档不在本仓库里。仓库只包含代码和设计文档；评测和演示只使用学校官网公开的资料。非公开文档默认不加载（`INCLUDE_PRIVATE=false`）。
+
+## 文档
+
+- [需求文档](docs/prd.md)
+- [基础 RAG 与主流程的 12 题对照](docs/basic-rag.md)
+- [离线 CI、问答记录与反馈](docs/feedback.md)（记录默认关闭）
+- [条款 schema](docs/schema.md)
+- [设计决策记录](docs/decisions/)
+- [Verifier 设计](docs/verifier-design.md)
+- [决策 011（院校适配与跨学校迁移验证）](docs/decisions/011-school-adaptation.md)

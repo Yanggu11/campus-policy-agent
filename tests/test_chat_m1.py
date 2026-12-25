@@ -843,3 +843,80 @@ def test_history_rewrite_mock_success_and_degradation_paths(monkeypatch):
     assert degraded.uses_history is False
     assert degraded.standalone == "那什么时候开学？"
     assert degraded.rewrite.source in ("glossary", "none(llm 失败)")
+
+
+# ---------- 10. 演示前接口检查：/chat 全路径响应与错误响应 Cache-Control: no-store ----------
+
+def test_chat_and_ask_responses_carry_no_store_cache_control(monkeypatch):
+    """覆盖 /chat 正常回答、主动追问、恢复追问、删除会话及 400/405/409/422 错误响应均含 Cache-Control: no-store，
+    且单轮 /ask 与流式 /ask/stream 既有缓存保护不退化、原接口状态码与会话隔离保持不变。"""
+    h1 = _hit("cl-001#h1:0", "cl-001", "[Doc › CVEC] The CVEC fee is 105 euros.")
+    _patch_chat_env(monkeypatch, [h1])
+    monkeypatch.setattr(ans_mod, "chat_json", lambda *a, **kw: {
+        "found": True, "answer": "The CVEC fee is 105 euros [1].", "sufficiency": "full", "missing": [],
+    })
+
+    def gate_school(q, hits, slots):
+        if "school" in slots:
+            return None
+        return {
+            "slot": "school",
+            "question": "Which school?",
+            "options": [
+                {"value": "ITEEM", "label": "ITEEM"},
+                {"value": "IG2I", "label": "IG2I"},
+            ],
+        }
+
+    svc = ChatService(gate_fn=gate_school)
+    monkeypatch.setattr(main, "chat_service", svc)
+    client = TestClient(main.app)
+
+    # 1) 单轮 /ask 与流式 /ask/stream 既有缓存保护不退化
+    r_ask = client.get("/ask", params={"q": "CVEC?"})
+    assert r_ask.status_code == 200
+    assert r_ask.headers.get("cache-control") == "no-store"
+
+    r_stream = client.get("/ask/stream", params={"q": "CVEC?"})
+    assert r_stream.status_code == 200
+    assert "no-store" in (r_stream.headers.get("cache-control") or "")
+    assert "no-cache" in (r_stream.headers.get("cache-control") or "")
+
+    # 2) POST /chat 正常回答（200）
+    r_ok = client.post("/chat", json={"message": "CVEC?"})
+    assert r_ok.status_code == 200
+    assert r_ok.headers.get("cache-control") == "no-store"
+    sid = r_ok.json()["session_id"]
+    assert r_ok.json()["status"] == "completed" and r_ok.json()["found"] is True
+
+    # 3) POST /chat 主动追问（200）与恢复追问（200）
+    r_clarify = client.post("/chat", json={"message": "Spring start?", "enable_clarify": True})
+    assert r_clarify.status_code == 200
+    assert r_clarify.headers.get("cache-control") == "no-store"
+    assert r_clarify.json()["status"] == "clarify"
+    sid2, pid2 = r_clarify.json()["session_id"], r_clarify.json()["pending_id"]
+
+    r_resume = client.post("/chat", json={"session_id": sid2, "clarify_choice": "ITEEM", "pending_id": pid2})
+    assert r_resume.status_code == 200
+    assert r_resume.headers.get("cache-control") == "no-store"
+    assert r_resume.json()["status"] == "completed"
+
+    # 4) DELETE /chat 正常删除（200）
+    r_del_ok = client.request("DELETE", "/chat", json={"session_id": sid})
+    assert r_del_ok.status_code == 200
+    assert r_del_ok.headers.get("cache-control") == "no-store"
+    assert r_del_ok.json() == {"deleted": True}
+
+    # 5) 错误响应：400（缺令牌 / URL 带令牌 / 缺消息）、405（方法不允许）、409（重复恢复）、422（参数校验失败）
+    err_cases = [
+        (client.delete("/chat"), 400),
+        (client.post("/chat?session_id=tok123", json={"message": "CVEC?"}), 400),
+        (client.delete("/chat?session_id=tok123"), 400),
+        (client.post("/chat", json={}), 400),
+        (client.get("/chat"), 405),
+        (client.post("/chat", json={"session_id": sid2, "clarify_choice": "ITEEM", "pending_id": pid2}), 409),
+        (client.post("/chat", json={"k": 99}), 422),
+    ]
+    for resp, expected_code in err_cases:
+        assert resp.status_code == expected_code, (resp.request.method, resp.request.url, resp.status_code)
+        assert resp.headers.get("cache-control") == "no-store", (expected_code, resp.headers)

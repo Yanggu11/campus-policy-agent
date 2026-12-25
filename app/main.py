@@ -59,7 +59,37 @@ async def lifespan(app: FastAPI):
     yield
 
 
+class _NoStoreChatMiddleware:
+    """纯 ASGI 中间件：确保 /chat 的所有响应（含正常回答、追问、恢复、删除及 4xx 错误）均带 Cache-Control: no-store；
+    非 /chat 路径（含 /ask/stream SSE 流）直接透传，不引入缓冲开销。"""
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path") or ""
+        if path != "/chat" and not path.startswith("/chat/"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_no_store(message):
+            if message.get("type") == "http.response.start":
+                headers = [
+                    (k, v) for k, v in message.get("headers", [])
+                    if k.lower() != b"cache-control"
+                ]
+                headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_no_store)
+
+
 app = FastAPI(title="Campus Policy Agent", version="0.1.0", lifespan=lifespan)
+app.add_middleware(_NoStoreChatMiddleware)
 app.include_router(feedback_router)
 
 INDEX_HTML = Path(__file__).parent / "static" / "index.html"   # 单个静态页面，直接调 /ask，不需要前端构建

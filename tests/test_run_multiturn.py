@@ -975,3 +975,17 @@ def test_missing_private_file_request_fails_clearly(tmp_path, monkeypatch):
     for dataset in ("original", "revised"):
         with pytest.raises(FileNotFoundError, match="缺少私有对话文件"):
             rm.select_dialogues(True, None, dataset)
+
+
+def test_multiturn_format_report_marks_incomplete_cost_on_unknown_usage():
+    """多轮评测报告与 cost.format_report 口径一致：含未知用量真实请求时明确标注已知小计与不完整。"""
+    from evals import cost
+
+    _, s, _ = run([d_campus()], gate_spring, mode="sim", arms=False)
+    rep_cost = cost.report([
+        {"role": "answer", "provider": "qwen", "request_model": "qwen3.7-flash", "error": "ReadTimeout"},
+    ])
+    s["cost"] = {"simulated": False, "total": rep_cost}
+    text = rm.format_report(s)
+    assert "合计 0.0000 元" not in text
+    assert "已知费用小计 0.0000 元（总费用不完整：另有 1 次真实请求用量未知）" in text

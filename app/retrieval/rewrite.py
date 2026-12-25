@@ -22,11 +22,13 @@
   新提示要求只留核心概念、按子问题拆开
 - 代价：每题多一次大模型调用（实测中位 1.4 秒，最慢 2.1 秒）
 """
+from collections import OrderedDict
 import hashlib
 import json
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
+import threading
+from typing import NamedTuple
 
 from app.llm import LLMError, chat_json, has_key
 
@@ -117,12 +119,56 @@ def check_rewrite(data: dict) -> str | None:
     return None
 
 
-@lru_cache(maxsize=512)
-def llm_variants(query: str, private: bool = False) -> tuple[str, ...]:
-    """调大模型改写，返回每条子查询的法语、英语说法。同一个问题只调一次（缓存；失败不缓存）。
-    private：问题本身来自非公开文档（评测里的非公开题），发送前检查供应商权限。
-    失败时抛 LLMError，由调用方走退路。"""
-    # 无效输出在 chat_json 里就抛 LLMFormatError：不进调用缓存，也不进这里的 lru_cache（异常不缓存），下次会重试
+class _CacheInfo(NamedTuple):
+    hits: int
+    misses: int
+    maxsize: int
+    currsize: int
+
+
+_LLM_VARIANTS_MAXSIZE = 512
+_LLM_VARIANTS_CACHE: OrderedDict[tuple[str, str, bool], tuple[str, ...]] = OrderedDict()
+_LLM_VARIANTS_LOCK = threading.RLock()
+_LLM_VARIANTS_HITS = 0
+_LLM_VARIANTS_MISSES = 0
+
+
+def _clear_llm_variants_cache() -> None:
+    global _LLM_VARIANTS_HITS, _LLM_VARIANTS_MISSES
+    with _LLM_VARIANTS_LOCK:
+        _LLM_VARIANTS_CACHE.clear()
+        _LLM_VARIANTS_HITS = 0
+        _LLM_VARIANTS_MISSES = 0
+
+
+def _llm_variants_cache_info() -> _CacheInfo:
+    with _LLM_VARIANTS_LOCK:
+        return _CacheInfo(_LLM_VARIANTS_HITS, _LLM_VARIANTS_MISSES, _LLM_VARIANTS_MAXSIZE, len(_LLM_VARIANTS_CACHE))
+
+
+def llm_variants(query: str, private: bool = False, *, refresh: bool = False) -> tuple[str, ...]:
+    """调大模型改写，返回每条子查询的法语、英语说法。
+
+    按完整改写配置（rewrite_profile）与公开/非公开权限（private）隔离内存缓存：
+    - 同一配置与权限复用缓存；模型、提示词、术语表等影响改写结果的配置变化后自动隔离，不串用旧值；
+    - refresh=True 时绕过旧缓存重新调用，成功后覆盖更新内存缓存，失败不覆盖旧值且允许重试；
+    - 失败抛 LLMError 不写入缓存，由调用方走退路。"""
+    global _LLM_VARIANTS_HITS, _LLM_VARIANTS_MISSES
+    profile_key = rewrite_profile()[0]
+    cache_key = (profile_key, query, bool(private))
+    if not refresh:
+        with _LLM_VARIANTS_LOCK:
+            cached = _LLM_VARIANTS_CACHE.get(cache_key)
+            if cached is not None:
+                _LLM_VARIANTS_CACHE.move_to_end(cache_key)
+                _LLM_VARIANTS_HITS += 1
+                return cached
+            _LLM_VARIANTS_MISSES += 1
+    else:
+        with _LLM_VARIANTS_LOCK:
+            _LLM_VARIANTS_MISSES += 1
+
+    # 无效输出在 chat_json 里就抛 LLMFormatError：不进调用缓存，也不进内存缓存，下次会重试
     data = chat_json(rewrite_prompt(query), role="rewrite", max_tokens=REWRITE_MAX_TOKENS, private=private,
                      check=check_rewrite)
     reason = check_rewrite(data)
@@ -133,7 +179,17 @@ def llm_variants(query: str, private: bool = False) -> tuple[str, ...]:
     for it in items[:MAX_SUBQUERIES]:
         if isinstance(it, dict):
             out += [v.strip() for v in (it.get("fr"), it.get("en")) if isinstance(v, str) and v.strip()]
-    return tuple(out)
+    result = tuple(out)
+    with _LLM_VARIANTS_LOCK:
+        _LLM_VARIANTS_CACHE[cache_key] = result
+        _LLM_VARIANTS_CACHE.move_to_end(cache_key)
+        while len(_LLM_VARIANTS_CACHE) > _LLM_VARIANTS_MAXSIZE:
+            _LLM_VARIANTS_CACHE.popitem(last=False)
+    return result
+
+
+llm_variants.cache_clear = _clear_llm_variants_cache      # type: ignore[attr-defined]
+llm_variants.cache_info = _llm_variants_cache_info        # type: ignore[attr-defined]
 
 
 def _dedupe(items: list[str], exclude: str) -> list[str]:
@@ -146,13 +202,14 @@ def _dedupe(items: list[str], exclude: str) -> list[str]:
     return out
 
 
-def rewrite(query: str, use_llm: bool = True, private: bool = False) -> Rewrite:
+def rewrite(query: str, use_llm: bool = True, private: bool = False, *, refresh: bool = False) -> Rewrite:
     """原句 + 大模型改写；大模型不可用或失败 → 原句 + 术语表关键词；都没有 → 只用原句。
     只有 source == "llm" 是大模型改写成功的结果；评测的改写缓存只存这一种（evals/run_retrieval.py）。"""
     failed = False
     if use_llm and has_key("rewrite"):
         try:
-            variants = _dedupe(list(llm_variants(query, private)), query)
+            raw = llm_variants(query, private, refresh=True) if refresh else llm_variants(query, private)
+            variants = _dedupe(list(raw), query)
             if variants:
                 return Rewrite(query, variants, "llm")
         except LLMError:

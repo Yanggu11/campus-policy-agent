@@ -102,3 +102,65 @@ def test_rewrite_rescues_chinese_query_for_bm25():
 def test_every_glossary_entry_has_terms():
     for e in rw.GLOSSARY:
         assert e["zh"] and e["fr"] and e["en"], e["concept"]
+
+
+def test_llm_variants_isolates_by_profile_and_privacy_supports_refresh_and_retry(monkeypatch):
+    """T16 二轮第三步：改写内存缓存按完整配置与 private 权限隔离；显式 refresh 更新缓存；失败不入缓存可重试。"""
+    from evals import common, run_retrieval as rr
+
+    seen = []
+    fail_once = {"flag": False}
+
+    def fake_chat(*args, **kw):
+        seen.append((settings.rewrite_model, kw["private"], len(rw.PROMPT), len(rw.GLOSSARY)))
+        if fail_once["flag"]:
+            fail_once["flag"] = False
+            raise LLMError("transient timeout")
+        return {"queries": [{"fr": f"var-{len(seen)}"}]}
+
+    monkeypatch.setattr(common, "REWRITE_PROFILE", None)
+    monkeypatch.setattr(settings, "rewrite_provider", "qwen")
+    monkeypatch.setattr(settings, "rewrite_model", "sim-A")
+    monkeypatch.setattr(rw, "has_key", lambda role: True)
+    monkeypatch.setattr(rw, "chat_json", fake_chat)
+    rw.llm_variants.cache_clear()
+    try:
+        # 1) 同配置与同权限复用；切换 private 隔离
+        assert rw.rewrite("模拟问题", private=False).variants == ["var-1"]
+        assert rw.rewrite("模拟问题", private=False).variants == ["var-1"]
+        assert rw.rewrite("模拟问题", private=True).variants == ["var-2"]
+        assert rw.rewrite("模拟问题", private=True).variants == ["var-2"]
+        assert len(seen) == 2
+
+        # 2) 切换模型（sim-A -> sim-B）自动隔离，绝不将 sim-A 旧值写入 sim-B 磁盘缓存
+        monkeypatch.setattr(settings, "rewrite_model", "sim-B")
+        disk_b = {}
+        got_b = rr.cached_rewrite("模拟问题", disk_b, False)
+        assert got_b.variants == ["var-3"] and disk_b["模拟问题"]["variants"] == ["var-3"]
+
+        # 3) 修改提示词或术语表同样隔离缓存
+        monkeypatch.setattr(rw, "PROMPT", rw.PROMPT + " ")
+        assert rw.rewrite("模拟问题", private=False).variants == ["var-4"]
+        monkeypatch.setattr(rw, "GLOSSARY", list(rw.GLOSSARY) + [{"concept": "测试", "zh": ["测试词"], "fr": ["test"], "en": ["test"]}])
+        assert rw.rewrite("模拟问题", private=False).variants == ["var-5"]
+
+        # 4) 显式 refresh=True 获取新结果并更新内存与磁盘缓存
+        disk_ref = {}
+        assert rr.cached_rewrite("刷新问题", disk_ref, False).variants == ["var-6"]
+        assert rr.cached_rewrite("刷新问题", disk_ref, True).variants == ["var-7"]
+        assert rr.cached_rewrite("刷新问题", disk_ref, False).variants == ["var-7"]
+        assert rw.rewrite("刷新问题", private=False).variants == ["var-7"]
+
+        # 5) 失败不写入缓存，允许后续重试；刷新失败时保留原有成功缓存
+        fail_once["flag"] = True
+        r_fail = rw.rewrite("会失败的问题", private=False)
+        assert r_fail.source == "none(llm 失败)"
+        assert rw.rewrite("会失败的问题", private=False).variants == ["var-9"]
+
+        fail_once["flag"] = True
+        r_ref_fail = rr.cached_rewrite("刷新问题", disk_ref, True)
+        assert r_ref_fail.source == "none(llm 失败)"
+        assert disk_ref["刷新问题"]["variants"] == ["var-7"]
+        assert rw.rewrite("刷新问题", private=False).variants == ["var-7"]
+    finally:
+        rw.llm_variants.cache_clear()

@@ -1,8 +1,8 @@
 """费用统计：按 evals/pricing.json（两家官方价格，带来源和核对日期）把每次调用的用量折成钱。
 
 - entry_cost：一次调用的费用。命中本地调用缓存的（cached）没有真的调用，费用记 0，另算"省下的钱"。
-- report：按环节（改写 / 生成 / 评判）汇总调用次数、本地缓存命中、token、费用。
-- estimate：运行前按 baseline_per_item（历史每题平均用量）估算，不算本地缓存命中，是上限。
+- report：按环节（改写 / 生成 / 评判）汇总真实调用、本地缓存命中、已知用量、真实零用量、未知用量与费用完整性。
+- estimate：运行前按 baseline_per_item（历史每题平均用量）估算，不算本地缓存命中，仅为历史均值预估、不构成费用上限。
 12-13 以前的用量记录没有 provider 字段，一律按 DeepSeek deepseek-v4-flash 算。
 """
 import json
@@ -25,11 +25,21 @@ def unit_price(provider: str, model: str | None, prompt: int, peak: bool) -> dic
     return m["peak" if peak else "offpeak"]
 
 
+def has_known_usage(e: dict) -> bool:
+    """该调用记录是否包含可用于计费的明确 token 用量（区分显式 0 用量与缺失/None 的未知用量）。"""
+    p, c = e.get("prompt"), e.get("completion")
+    return (
+        isinstance(p, (int, float)) and not isinstance(p, bool) and p >= 0
+        and isinstance(c, (int, float)) and not isinstance(c, bool) and c >= 0
+        and e.get("provider", "deepseek") in PRICING
+    )
+
+
 def raw_cost(e: dict) -> float:
-    """按用量算的费用，不管是不是命中本地缓存。用量缺失（调用失败）的记 0。"""
-    if e.get("prompt") is None:
+    """按用量算的费用，不管是不是命中本地缓存。用量未知（如超时未返回 usage）的返回 0.0，由 report 另标未知次数。"""
+    if not has_known_usage(e):
         return 0.0
-    prompt, hit, out = e["prompt"], e.get("cache_hit") or 0, e.get("completion") or 0
+    prompt, hit, out = e["prompt"], e.get("cache_hit") or 0, e["completion"]
     p = unit_price(e.get("provider", "deepseek"), e.get("request_model", "deepseek-v4-flash"), prompt, bool(e.get("peak")))
     return (hit * p["hit"] + (prompt - hit) * p["miss"] + out * p["output"]) / 1e6
 
@@ -39,28 +49,65 @@ def entry_cost(e: dict) -> float:
 
 
 def report(entries: list[dict]) -> dict:
-    """按环节汇总。calls 是真实调用次数，cached 是命中本地缓存、没有调用的次数。"""
+    """按环节汇总。
+    - calls：真实发出请求次数；cached：命中本地缓存未发出请求次数；
+    - known_usage_calls：返回明确用量的真实请求（含截断/格式错误/重试中已返回用量的调用与真实零用量）；
+    - zero_usage_calls：明确返回 prompt=0 且 completion=0 的真实请求；
+    - unknown_usage_calls：未返回有效用量或未知定价的真实请求（如 ReadTimeout）；
+    - known_cost / cost：已知用量的费用小计；cost_complete：是否无未知用量请求。"""
     out = {}
     for role in ROLES:
         es = [e for e in entries if e.get("role", "answer") == role]
         if not es:
             continue
         real = [e for e in es if not e.get("cached")]
-        s = lambda k, xs=real: sum(e.get(k) or 0 for e in xs)
-        out[role] = {"calls": len(real), "cached": len(es) - len(real), "failed": sum("error" in e for e in real),
-                     "prompt": s("prompt"), "cache_hit": s("cache_hit"), "completion": s("completion"),
-                     "reasoning": s("reasoning"), "peak_calls": sum(bool(e.get("peak")) for e in real),
-                     "cost": round(sum(entry_cost(e) for e in es), 4),
-                     "saved": round(sum(raw_cost(e) for e in es if e.get("cached")), 4),
-                     "providers": sorted({f"{e.get('provider', 'deepseek')}/{e.get('request_model', '?')}" for e in es}),
-                     "served_models": sorted({e["model"] for e in es if e.get("model")})}
-    out["total"] = {"cost": round(sum(v["cost"] for v in out.values()), 4),
-                    "saved": round(sum(v["saved"] for v in out.values()), 4)}
+        known = [e for e in real if has_known_usage(e)]
+        unknown = [e for e in real if not has_known_usage(e)]
+        zero = [e for e in known if e["prompt"] == 0 and e["completion"] == 0]
+        s = lambda k, xs=known: sum(e.get(k) or 0 for e in xs)
+        known_cost = round(sum(entry_cost(e) for e in known), 4)
+        out[role] = {
+            "calls": len(real),
+            "cached": len(es) - len(real),
+            "failed": sum("error" in e for e in real),
+            "known_usage_calls": len(known),
+            "zero_usage_calls": len(zero),
+            "unknown_usage_calls": len(unknown),
+            "prompt": s("prompt"),
+            "cache_hit": s("cache_hit"),
+            "completion": s("completion"),
+            "reasoning": s("reasoning"),
+            "peak_calls": sum(bool(e.get("peak")) for e in real),
+            "cost": known_cost,
+            "known_cost": known_cost,
+            "cost_complete": len(unknown) == 0,
+            "saved": round(sum(raw_cost(e) for e in es if e.get("cached") and has_known_usage(e)), 4),
+            "providers": sorted({f"{e.get('provider', 'deepseek')}/{e.get('request_model', '?')}" for e in es}),
+            "served_models": sorted({e["model"] for e in es if e.get("model")}),
+        }
+    tot_calls = sum(v["calls"] for v in out.values())
+    tot_cached = sum(v["cached"] for v in out.values())
+    tot_known = sum(v["known_usage_calls"] for v in out.values())
+    tot_zero = sum(v["zero_usage_calls"] for v in out.values())
+    tot_unknown = sum(v["unknown_usage_calls"] for v in out.values())
+    tot_cost = round(sum(v["known_cost"] for v in out.values()), 4)
+    tot_saved = round(sum(v["saved"] for v in out.values()), 4)
+    out["total"] = {
+        "calls": tot_calls,
+        "cached": tot_cached,
+        "known_usage_calls": tot_known,
+        "zero_usage_calls": tot_zero,
+        "unknown_usage_calls": tot_unknown,
+        "cost": tot_cost,
+        "known_cost": tot_cost,
+        "cost_complete": tot_unknown == 0,
+        "saved": tot_saved,
+    }
     return out
 
 
 def estimate(items: dict[str, float]) -> dict:
-    """运行前估算（上限，历史均值，只用来预估）：items = {环节: 这个环节要走几题}。
+    """运行前按历史平均用量估算（非费用上限）：items = {环节: 这个环节要走几题}。
     改写传真正会调用的题数（--timing 时每题一次，否则只有缓存里缺的题），生成、评判传题数 × 组数。
     用当前配置的供应商和此刻是不是高峰时段定价。"""
     base = PRICING["baseline_per_item"]
@@ -83,7 +130,22 @@ def format_estimate(est: dict) -> str:
     parts = [f"{ROLE_NAMES[r]} {v['provider']} 约 {v['calls']:g} 次 ≈ {v['cost']:.3f} 元"
              + ("（DeepSeek 高峰时段，价格翻倍）" if v["peak"] else "")
              for r, v in est.items() if r != "total"]
-    return "预计费用（上限，不算本地缓存命中）：" + "；".join(parts) + f"。合计 ≈ {est['total']:.3f} 元"
+    return "按历史平均用量预计费用（非费用上限，不算本地缓存命中）：" + "；".join(parts) + f"。合计 ≈ {est['total']:.3f} 元"
+
+
+def format_total_line(rep: dict) -> str:
+    """总计费用一行摘要（供终端报告与多轮评测报告共用，保持口径一致并兼容历史结构）。"""
+    tot = rep.get("total") or {}
+    unknown = int(tot.get("unknown_usage_calls") or 0)
+    complete = tot.get("cost_complete", unknown == 0)
+    known_cost = float(tot.get("known_cost", tot.get("cost", 0.0)) or 0.0)
+    saved = float(tot.get("saved", 0.0) or 0.0)
+    zero = int(tot.get("zero_usage_calls") or 0)
+    zero_note = f"（含真实零用量 {zero} 次）" if zero else ""
+    if not complete or unknown > 0:
+        return (f"已知费用小计 {known_cost:.4f} 元{zero_note}"
+                f"（总费用不完整：另有 {unknown} 次真实请求用量未知）；本地缓存省下 {saved:.4f} 元")
+    return f"合计 {known_cost:.4f} 元{zero_note}；本地缓存省下 {saved:.4f} 元"
 
 
 def format_report(rep: dict) -> str:
@@ -91,10 +153,18 @@ def format_report(rep: dict) -> str:
     for r in ROLES:
         if r in rep:
             v = rep[r]
-            lines.append(f"  {ROLE_NAMES[r]:<8}{v['calls']:>6}{v['cached']:>8}{v['prompt']:>9}{v['cache_hit']:>9}"
-                         f"{v['completion']:>9}{v['reasoning']:>9}{v['cost']:>10.4f}{v['saved']:>10.4f}  "
-                         f"{', '.join(v['providers'])}；接口返回 {', '.join(v['served_models']) or '—'}"
-                         + (f"；高峰时段 {v['peak_calls']} 次" if v["peak_calls"] else "")
-                         + (f"；失败 {v['failed']} 次" if v["failed"] else ""))
-    lines.append(f"  合计 {rep['total']['cost']:.4f} 元；本地缓存省下 {rep['total']['saved']:.4f} 元")
+            unknown = int(v.get("unknown_usage_calls") or 0)
+            zero = int(v.get("zero_usage_calls") or 0)
+            known_cost = float(v.get("known_cost", v.get("cost", 0.0)) or 0.0)
+            cost_cell = f"{known_cost:.4f}*" if unknown else f"{known_cost:.4f}"
+            lines.append(
+                f"  {ROLE_NAMES[r]:<8}{v['calls']:>6}{v['cached']:>8}{v['prompt']:>9}{v['cache_hit']:>9}"
+                f"{v['completion']:>9}{v['reasoning']:>9}{cost_cell:>10}{v['saved']:>10.4f}  "
+                f"{', '.join(v['providers'])}；接口返回 {', '.join(v['served_models']) or '—'}"
+                + (f"；高峰时段 {v['peak_calls']} 次" if v["peak_calls"] else "")
+                + (f"；失败 {v['failed']} 次" if v["failed"] else "")
+                + (f"；真实零用量 {zero} 次" if zero else "")
+                + (f"；用量未知 {unknown} 次（小计不完整）" if unknown else "")
+            )
+    lines.append("  " + format_total_line(rep))
     return "\n".join(lines)

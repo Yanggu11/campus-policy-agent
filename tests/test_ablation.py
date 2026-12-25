@@ -342,3 +342,71 @@ def test_ablation_concurrent_interleaved_runs_keep_consistent_group_numbers(monk
     a1 = json.loads((out_dir / "answer-dev-rewrite.json").read_text(encoding="utf-8"))["rows"]["dev-s1"]["answer"]
     a2 = json.loads((out_dir / "answer-dev-rewrite-run2.json").read_text(encoding="utf-8"))["rows"]["dev-s1"]["answer"]
     assert {a1, a2} == {"CVEC €105 (run-seq-1) [1].", "CVEC €105 (run-seq-2) [1]."}
+
+
+def test_latency_modes_and_mixed_ablation_note_cover_all_five_cases(monkeypatch):
+    """T16 二轮第三步：按组准确区分五种延迟口径，混合配置逐组说明，生成缓存与历史复用不报有效端到端延迟。"""
+    from evals import ablation, run_answer as ra
+
+    item = {
+        "id": "q1", "question": "q", "answerable": True,
+        "evidence": [[{"doc_id": "d", "quote": "x"}]], "answer_points": ["p"],
+    }
+    base_row = lambda lat, ans_usage: {
+        "question": "q", "answer": "x [1]", "found": True,
+        "sources": [{"n": 1, "doc_id": "d", "access": "public", "text": "x"}],
+        "uncited_context": [], "llm_calls": 1, "latency": lat, "usage_answer": ans_usage,
+    }
+    monkeypatch.setattr(ra, "judge", lambda *a, **kw: {
+        "claims": [{"text": "x", "citations": [1], "supported": True, "grounded": True}],
+        "points": [{"point": "p", "covered": True}],
+    })
+    real_u = [{"role": "answer", "provider": "deepseek", "request_model": "deepseek-flash", "prompt": 100, "completion": 20}]
+    cached_u = [real_u[0] | {"cached": True}]
+
+    # 1) 现场查询改写 + 检索 + 生成
+    _, s_live = ra.judge_and_score([item], {"q1": base_row({"rewrite": 0.5, "retrieve": 0.2, "generate": 1.0}, real_u)},
+                                   use_rewrite=True)
+    assert s_live["latency_mode"] == "live_rewrite_end_to_end" and s_live["latency_valid"] is True
+    assert s_live["latency_with_rewrite"] is True and s_live["latency_p50"] == 1.7
+
+    # 2) 使用存盘改写，仅统计检索 + 生成
+    _, s_disk = ra.judge_and_score([item], {"q1": base_row({"retrieve": 0.2, "generate": 1.0}, real_u)},
+                                   use_rewrite=True)
+    assert s_disk["latency_mode"] == "disk_rewrite_retrieve_generate" and s_disk["latency_valid"] is True
+    assert s_disk["latency_with_rewrite"] is False and s_disk["latency_p50"] == 1.2
+
+    # 3) 实验主动关闭查询改写
+    _, s_norw = ra.judge_and_score([item], {"q1": base_row({"retrieve": 0.2, "generate": 1.0}, real_u)},
+                                   use_rewrite=False)
+    assert s_norw["latency_mode"] == "no_rewrite_retrieve_generate" and s_norw["latency_valid"] is True
+    assert s_norw["latency_with_rewrite"] is False and s_norw["latency_p50"] == 1.2
+
+    # 4) 生成缓存命中：不得报有效端到端延迟
+    _, s_cache = ra.judge_and_score([item], {"q1": base_row({"retrieve": 0.2, "generate": 0.01}, cached_u)},
+                                    use_rewrite=True)
+    assert s_cache["latency_mode"] == "gen_cache_hit" and s_cache["latency_valid"] is False
+    assert s_cache["latency_p50"] is None and s_cache["latency_p95"] is None
+
+    # 5) 复用历史回答：不得报有效端到端延迟
+    _, s_hist = ra.judge_and_score([item], {"q1": base_row({"retrieve": 0.2, "generate": 1.0}, real_u)},
+                                   judge_only=True)
+    assert s_hist["latency_mode"] == "reused_history" and s_hist["latency_valid"] is False
+    assert s_hist["latency_p50"] is None and s_hist["latency_p95"] is None
+
+    # 混合配置消融报告：含关闭改写组与现场改写组混跑时，按组准确说明，不得笼统说没加 --timing
+    mixed_rows = [
+        _res("基础 RAG：纯向量", 0.6, answer=s_norw) | {"rewrite": False},
+        _res("+ 查询改写", 0.8, answer=s_live) | {"rewrite": True},
+        _res("缓存命中组", 0.8, answer=s_cache) | {"rewrite": True},
+        _res("历史复用组", 0.8, answer=s_hist) | {"rewrite": True},
+    ]
+    note = ablation.latency_note(mixed_rows)
+    assert "混合配置，按组区分" in note
+    assert "基础 RAG：纯向量：实验主动关闭查询改写" in note
+    assert "+ 查询改写：现场查询改写 + 检索 + 生成" in note
+    assert "缓存命中组：命中生成/改写本地缓存" in note
+    assert "历史复用组：复用历史回答" in note
+    assert "没加 --timing" not in note
+    table = markdown_table(mixed_rows, with_answer=True)
+    assert "1.2" in table and "1.7" in table and table.count("| — |") >= 2

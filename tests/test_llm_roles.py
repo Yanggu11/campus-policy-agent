@@ -229,3 +229,63 @@ def test_estimate_prices_each_call_not_the_sum(monkeypatch):
     monkeypatch.setattr(settings, "llm_preset", "dev")
     one = cost.estimate({"judge": 1})["judge"]["cost"]
     assert cost.estimate({"judge": 100})["judge"]["cost"] == pytest.approx(one * 100, rel=0.03)
+
+
+def test_cost_report_distinguishes_zero_cached_known_and_unknown_usage_and_estimate_wording(monkeypatch):
+    """T16 二轮第三步：
+    1) ReadTimeout 无用量不得报告为完整合计 0.0000 元，必须单列未知用量请求数与总费用不完整；
+    2) 区分真实零用量、本地缓存命中、已知用量（含带用量的截断/格式错误/重试）与未知用量；
+    3) 历史平均用量预计费用不得标为费用上限。"""
+    # 1) 仅有一次 ReadTimeout 无用量
+    timeout_only = cost.report([
+        {"role": "answer", "provider": "qwen", "request_model": "qwen3.7-flash", "error": "ReadTimeout"},
+    ])
+    assert timeout_only["answer"]["calls"] == 1
+    assert timeout_only["answer"]["unknown_usage_calls"] == 1
+    assert timeout_only["answer"]["known_usage_calls"] == 0
+    assert timeout_only["answer"]["cost_complete"] is False
+    assert timeout_only["total"]["unknown_usage_calls"] == 1
+    assert timeout_only["total"]["cost_complete"] is False
+    txt_timeout = cost.format_report(timeout_only)
+    assert "合计 0.0000 元" not in txt_timeout
+    assert "已知费用小计 0.0000 元" in txt_timeout
+    assert "总费用不完整：另有 1 次真实请求用量未知" in txt_timeout
+
+    # 2) 混合：截断但有返回用量 + 格式错但有返回用量 + 真实零用量 + 本地缓存命中 + 未知用量超时
+    mixed = cost.report([
+        {"role": "answer", "provider": "deepseek", "request_model": "deepseek-flash",
+         "prompt": 1000, "completion": 500, "error": "truncated"},
+        {"role": "answer", "provider": "deepseek", "request_model": "deepseek-flash",
+         "prompt": 1000, "completion": 400, "error": "invalid"},
+        {"role": "answer", "provider": "deepseek", "request_model": "deepseek-flash",
+         "prompt": 0, "completion": 0},
+        {"role": "judge", "provider": "deepseek", "request_model": "deepseek-flash",
+         "prompt": 1000, "completion": 200, "cached": True},
+        {"role": "rewrite", "provider": "deepseek", "request_model": "deepseek-flash",
+         "error": "ReadTimeout"},
+    ])
+    assert mixed["answer"]["calls"] == 3 and mixed["answer"]["known_usage_calls"] == 3
+    assert mixed["answer"]["zero_usage_calls"] == 1 and mixed["answer"]["unknown_usage_calls"] == 0
+    assert mixed["answer"]["cost_complete"] is True and mixed["answer"]["known_cost"] > 0
+    assert mixed["judge"]["calls"] == 0 and mixed["judge"]["cached"] == 1 and mixed["judge"]["saved"] > 0
+    assert mixed["judge"]["unknown_usage_calls"] == 0 and mixed["judge"]["cost_complete"] is True
+    assert mixed["rewrite"]["calls"] == 1 and mixed["rewrite"]["unknown_usage_calls"] == 1
+    assert mixed["rewrite"]["cost_complete"] is False
+    assert mixed["total"]["calls"] == 4 and mixed["total"]["cached"] == 1
+    assert mixed["total"]["known_usage_calls"] == 3 and mixed["total"]["zero_usage_calls"] == 1
+    assert mixed["total"]["unknown_usage_calls"] == 1 and mixed["total"]["cost_complete"] is False
+    txt_mixed = cost.format_report(mixed)
+    assert "真实零用量 1 次" in txt_mixed and "用量未知 1 次" in txt_mixed and "已知费用小计" in txt_mixed
+
+    # 3) 仅有真实零用量（无未知用量）：费用完整，标明真实零用量
+    zero_only = cost.report([
+        {"role": "answer", "provider": "qwen", "request_model": "qwen3.7-flash", "prompt": 0, "completion": 0},
+    ])
+    assert zero_only["total"]["cost_complete"] is True and zero_only["total"]["zero_usage_calls"] == 1
+    assert zero_only["total"]["unknown_usage_calls"] == 0
+    assert "合计 0.0000 元（含真实零用量 1 次）" in cost.format_report(zero_only)
+
+    # 4) 历史均值预估费用不得标为上限
+    monkeypatch.setattr(settings, "llm_preset", "formal")
+    est_txt = cost.format_estimate(cost.estimate({"answer": 5, "judge": 5}))
+    assert "非费用上限" in est_txt and "预计费用（上限" not in est_txt

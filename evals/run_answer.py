@@ -413,8 +413,7 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
             t_rw = 0.0
             with collect() as rw_calls:
                 if use_rewrite and timing:
-                    llm_variants.cache_clear()
-                    live = rewrite(q, private=q_private)   # 计时；/ask 里这一步在检索前现场调
+                    live = rewrite(q, private=q_private, refresh=True)   # 计时；绕过旧内存缓存强制现场调用
                     t_rw = time.perf_counter() - tr
                     rw = cached_rewrite(q, cache, False, private=q_private, fresh=live)
                 else:
@@ -464,11 +463,23 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
     return rows
 
 
-def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool = False) -> tuple[dict, dict]:
+LATENCY_MODE_NOTES = {
+    "live_rewrite_end_to_end": "现场查询改写 + 检索 + 生成（含补检索、重写），为完整端到端延迟",
+    "disk_rewrite_retrieve_generate": "使用存盘改写，仅统计检索 + 生成（含补检索、重写），不含查询改写耗时",
+    "no_rewrite_retrieve_generate": "实验主动关闭查询改写，仅统计检索 + 生成（含补检索、重写）",
+    "gen_cache_hit": "命中生成/改写本地缓存，不计本次真实端到端延迟（要测真实延迟请加 --timing 或 --no-cache）",
+    "reused_history": "复用历史回答（--judge-only），不计本次真实端到端延迟",
+}
+
+
+def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool = False, *,
+                    use_rewrite: bool | None = None) -> tuple[dict, dict]:
     """请评判，再算每题分数和汇总。会把评判结果写回 rows。
 
     judge_only：回答是以前存下的（--judge-only）。这时 summary.cost 只算这次的评判调用；
     原来生成和改写的用量另放在 summary.cost_generation，标明是历史记录，不是这次花的。
+
+    use_rewrite：本组是否开启了查询改写（None 默认按开启处理；消融中主动关闭改写的组显式传 False）。
 
     作答了的有证据题：引用、要点（insufficient 题加判缺的那几点）。12-12 起拒答和 none 题的回答也评判，
     只用来算无依据断言率（拒答时也可能给背景信息）；生成出错、没有正文的不评。"""
@@ -493,7 +504,9 @@ def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool =
             row["usage_judge"] = calls
             print(f"  评判 {it['id']}{'（命中缓存）' if calls and all(c.get('cached') for c in calls) else ''}")
     scores = {it["id"]: score_item(it, rows[it["id"]], require_answer=True) for it in items}
-    if judge_only:
+    entries = usage_entries([rows[it["id"]] for it in items])
+    gen_cached = (not judge_only) and any(e.get("cached") for e in entries if e.get("role") != "judge")
+    if judge_only or gen_cached:
         lat0, lat = [], []
     else:
         lat0 = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
@@ -503,22 +516,43 @@ def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool =
     judge_calls = [sum(not e.get("cached") for e in u) for u in judge_usage]
     judge_cache_hits = [sum(bool(e.get("cached")) for e in u) for u in judge_usage]
     summary = summarize(items, scores, lat, lat0, calls, judge_calls=judge_calls, judge_cache_hits=judge_cache_hits)
-    entries = usage_entries([rows[it["id"]] for it in items])
     summary["llm"] = llm_summary()
     if judge_only:
+        summary["latency_mode"] = "reused_history"
         summary["latency_with_rewrite"] = False
         summary["latency_valid"] = False
         summary["latency_p50"] = None
         summary["latency_p95"] = None
         summary["latency_mean"] = None
         summary["latency_no_rewrite_p95"] = None
-        summary["latency_note"] = "复用历史回答（--judge-only），不计本次真实端到端延迟"
+        summary["latency_note"] = LATENCY_MODE_NOTES["reused_history"]
         summary["cost"] = cost.report([e for e in entries if e.get("role") == "judge"])
         summary["cost_generation"] = cost.report([e for e in entries if e.get("role") != "judge"]) | {
             "note": "以前存下的回答的生成用量，不是这次花的"}
+    elif gen_cached:
+        summary["latency_mode"] = "gen_cache_hit"
+        summary["latency_with_rewrite"] = False
+        summary["latency_valid"] = False
+        summary["latency_p50"] = None
+        summary["latency_p95"] = None
+        summary["latency_mean"] = None
+        summary["latency_no_rewrite_p95"] = None
+        summary["latency_note"] = LATENCY_MODE_NOTES["gen_cache_hit"]
+        summary["cost"] = cost.report(entries)
     else:
-        summary["latency_with_rewrite"] = all("rewrite" in rows[it["id"]]["latency"] for it in items)
-        summary["latency_valid"] = not any(e.get("cached") for e in entries if e.get("role") != "judge")
+        has_live_rw = bool(items) and all("rewrite" in rows[it["id"]]["latency"] for it in items)
+        if use_rewrite is False:
+            mode = "no_rewrite_retrieve_generate"
+            summary["latency_with_rewrite"] = False
+        elif has_live_rw:
+            mode = "live_rewrite_end_to_end"
+            summary["latency_with_rewrite"] = True
+        else:
+            mode = "disk_rewrite_retrieve_generate"
+            summary["latency_with_rewrite"] = False
+        summary["latency_mode"] = mode
+        summary["latency_valid"] = True
+        summary["latency_note"] = LATENCY_MODE_NOTES[mode]
         summary["cost"] = cost.report(entries)
     return scores, summary
 
@@ -830,11 +864,11 @@ def main() -> None:
     for k, v in summary.items():
         if not isinstance(v, dict):
             print(f"  {k:<20}{v if not isinstance(v, float) else round(v, 3)}")
-    if args.judge_only:
-        print("  注意：复用历史回答（--judge-only），不计本次真实端到端延迟")
-    elif not summary["latency_valid"]:
-        print("  注意：用了生成缓存，延迟没有意义")
-    print("\n费用（实际调用；价格见 evals/pricing.json）：\n" + cost.format_report(summary["cost"]))
+    if summary.get("latency_note"):
+        print(f"  延迟口径：{summary['latency_note']}")
+    cost_title = "本次评判费用（历史生成费用另记在 summary.cost_generation；价格见 evals/pricing.json）：" if args.judge_only \
+        else "费用（实际调用；价格见 evals/pricing.json）："
+    print(f"\n{cost_title}\n" + cost.format_report(summary["cost"]))
     for r, v in (summary.get("cache_hits") or {}).items():
         n = v["hit"] + v["miss"]
         print(f"  {cost.ROLE_NAMES[r]}缓存命中 {v['hit']}/{n}" + (f"（{v['hit'] / n:.0%}）" if n else ""))

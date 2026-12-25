@@ -872,7 +872,7 @@ def format_report(s: dict) -> str:
     t = s["timing"]
     L.append(f"耗时：{t['turns']} 轮，整轮 P50 {t['wall_p50']}s P95 {t['wall_p95']}s；非模型部分 P50 {t['non_model_p50']}s")
     tot = s["cost"]["total"]
-    L.append(f"费用{'（模拟，非真实）' if s['cost']['simulated'] else ''}：合计 {tot['total']['cost']:.4f} 元；本地缓存省下 {tot['total']['saved']:.4f} 元")
+    L.append(f"费用{'（模拟，非真实）' if s['cost']['simulated'] else ''}：{cost.format_total_line(tot)}")
     if s["replay"]:
         L.append(f"回放：缓存缺失的请求 {s['replay']['blocked'] or '无'}（已拦下，未发出）")
     for p in s["probes"]:

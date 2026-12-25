@@ -49,7 +49,9 @@ def cached_rewrite(q: str, cache: dict, refresh: bool, private: bool = False,
     if refresh or not reusable(q, cache):
         if common.REWRITE_PROFILE == common.LEGACY:
             raise ValueError(f"旧改写缓存里没有这道题，不能用新模型补：{q}")
-        r = fresh if fresh is not None and not refresh else rewrite(q, private=private)
+        r = fresh if fresh is not None and not refresh else (
+            rewrite(q, private=private, refresh=True) if refresh else rewrite(q, private=private)
+        )
         if r.source != "llm":
             if not reusable(q, cache):
                 cache.pop(q, None)          # 以前误存的兜底结果不再写回；refresh 失败时保留原来成功的那条

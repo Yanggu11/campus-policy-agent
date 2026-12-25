@@ -25,7 +25,7 @@ from app.llm import collect, llm_summary, use_cache
 from app.retrieval.bm25 import build_index
 from evals.common import EVALS_DIR, current_profile, has_evidence, load, load_cache, refuse_kind, results_dir, save_cache
 from evals import common, cost, runopts
-from evals.run_answer import judge_and_score, run_generation, usage_entries
+from evals.run_answer import LATENCY_MODE_NOTES, judge_and_score, run_generation, usage_entries
 from evals.run_retrieval import DIAG_K, K, evaluate, reusable, summarize_groups, summarize_rows
 
 
@@ -93,21 +93,41 @@ def answer_key(r: dict) -> tuple:
             r["short"] and r["v1"], r["versions"])
 
 
+def group_latency_mode(r: dict) -> str:
+    """推断单组回答层的延迟口径（优先读 latency_mode，兼容未带该字段的历史消融结果）。"""
+    a = r.get("answer") or {}
+    mode = a.get("latency_mode")
+    if mode in LATENCY_MODE_NOTES:
+        return mode
+    if a.get("generation_reused"):
+        return "reused_history"
+    if a.get("latency_valid") is False:
+        return "gen_cache_hit"
+    if r.get("rewrite") is False:
+        return "no_rewrite_retrieve_generate"
+    if a.get("latency_with_rewrite") is True:
+        return "live_rewrite_end_to_end"
+    return "disk_rewrite_retrieve_generate"
+
+
 def answer_val(a: dict, k: str):
-    """回答层汇总里的一项。用了生成缓存（latency_valid=false）时延迟没有意义，表里显示 —。"""
-    if "latency" in k and a.get("latency_valid") is False:
+    """回答层汇总里的一项。命中生成缓存或复用历史回答（latency_valid=false）时延迟无效，表里显示 —。"""
+    if "latency" in k and (a.get("latency_valid") is False or a.get("generation_reused")):
         return None
     return a.get(k)
 
 
 def latency_note(results: list[dict]) -> str:
-    """延迟口径：加 --timing 时含现场改写；不加时只含检索 + 生成；用了生成缓存时不报。"""
-    ans = [r["answer"] for r in results if r.get("answer")]
-    if any(a.get("latency_valid") is False for a in ans):
-        return "延迟：这次复用了生成缓存，延迟没有意义，表里不报（要测延迟加 --timing）。"
-    if ans and all(a.get("latency_with_rewrite", True) for a in ans):
-        return "端到端 = 查询改写（现场调用计时）+ 检索 + 生成（含补检索、重写）。"
-    return "端到端 = 检索 + 生成（含补检索、重写），不含查询改写（没加 --timing），和 P95（不含改写）同口径。"
+    """按组准确说明延迟口径：区分现场改写、存盘改写、主动关闭改写、生成缓存命中与复用历史回答。"""
+    rows = [r for r in results if r.get("answer")]
+    if not rows:
+        return ""
+    modes = [(r["label"], group_latency_mode(r)) for r in rows]
+    unique_modes = list(dict.fromkeys(m for _, m in modes))
+    if len(unique_modes) == 1:
+        return f"延迟口径：{LATENCY_MODE_NOTES[unique_modes[0]]}。"
+    grouped = [f"- {label}：{LATENCY_MODE_NOTES[m]}" for label, m in modes]
+    return "延迟口径（混合配置，按组区分）：\n" + "\n".join(grouped) + "\n"
 
 
 def fmt(v, digits=2) -> str:
@@ -177,7 +197,7 @@ def extra_table(results: list[dict]) -> str:
         a = r["answer"]
         lines.append(f"| {r['label']} | " + " | ".join(
             str(a.get(k)) if k.startswith("n_") else fmt(answer_val(a, k), 1 if "latency" in k else 2) for k, _ in cols) + " |")
-    lines.append("\n" + latency_note(results) + "无依据断言：在模型拿到的全部资料里"
+    lines.append("\n" + latency_note(results).strip() + "\n\n无依据断言：在模型拿到的全部资料里"
                  "都找不到依据的事实句，拒答时给的背景也算。")
     return "\n".join(lines)
 
@@ -446,7 +466,7 @@ def main() -> None:
                         gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4],
                                              retry=r["retry"], short_retry=r["short"], versions=r["versions"],
                                              timing=args.timing, engine=settings.agent_engine)
-                        scores, summary = judge_and_score(items, gen)
+                        scores, summary = judge_and_score(items, gen, use_rewrite=bool(key[1]))
                         summary["engine"] = gen_cfg["engine"]
                         summary["version_rules"] = gen_cfg["version_rules"]
                         summary["condition_align"] = gen_cfg["condition_align"]
@@ -480,8 +500,8 @@ def main() -> None:
         md = "\n\n".join([
             title,
             llm_line,
-            "递进行：每行比上一行多一个模块，Δ 相对上一行。「当前系统 − X」行：Δ 相对当前系统。"
-            "检索取前 6 条（和 /ask 一致），改写读存盘结果。" + (latency_note(results) if args.answer else ""),
+            "递进行：每行比上一行多一个模块，Δ 相对上一行。「当前系统 − X」行：Δ 相对当前系统。检索取前 6 条（和 /ask 一致）。"
+            + (("\n\n" + latency_note(results).strip()) if args.answer else ""),
             markdown_table(results, args.answer),
             "## 各题型 Hit@6",
             by_type_table(results),

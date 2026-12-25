@@ -23,10 +23,10 @@ from app.config import settings
 from app.db import connect
 from app.llm import collect, llm_summary, use_cache
 from app.retrieval.bm25 import build_index
-from evals.common import EVALS_DIR, has_evidence, load, load_cache, refuse_kind, results_dir, save_cache
+from evals.common import EVALS_DIR, current_profile, has_evidence, load, load_cache, refuse_kind, results_dir, save_cache
 from evals import common, cost, runopts
 from evals.run_answer import judge_and_score, run_generation, usage_entries
-from evals.run_retrieval import evaluate, reusable, summarize_groups, summarize_rows
+from evals.run_retrieval import DIAG_K, K, evaluate, reusable, summarize_groups, summarize_rows
 
 
 @dataclass(frozen=True)
@@ -300,10 +300,46 @@ def main() -> None:
     if args.engine:
         settings.agent_engine = args.engine
 
-    configs = [c for c in CONFIGS if not args.only or c.key in args.only.split(",")]
+    if args.only:
+        wanted = [k.strip() for k in args.only.split(",") if k.strip()]
+        known = {c.key for c in CONFIGS}
+        unknown = [k for k in wanted if k not in known]
+        if unknown:
+            raise SystemExit(f"未知的消融配置名：{unknown}（可选：{','.join(c.key for c in CONFIGS)}）")
+        configs = [c for c in CONFIGS if c.key in wanted]
+    else:
+        configs = list(CONFIGS)
+    if not configs:
+        raise SystemExit("没有选中的消融配置")
+
     items = runopts.select([i for i in load(args.split, args.private) if i["reviewed"] or not args.reviewed_only],
                            args, args.split)
+    if not items:
+        raise SystemExit("没有符合筛选条件的题目")
+    runopts.validate_unique_items(items)
     answerable = [i for i in items if has_evidence(i)]          # 有依据的题 + insufficient 题
+    if not answerable:
+        raise SystemExit("没有含参考证据的题目，无法计算检索消融指标")
+
+    # 规划本次消融整组输出路径；通过预算确认后使用原子独占占位，保证并发交错时整组编号一致且互不覆盖
+    out_dir = results_dir(args.private)
+    suf = f"{'-reviewed' if args.reviewed_only else ''}{runopts.suffix(args)}"
+    stem = f"ablation-{args.split}{'-answer' if args.answer else ''}{suf}"
+    planned_paths = {
+        "md": out_dir / f"{stem}.md",
+        "json": out_dir / f"{stem}.json",
+    }
+    if args.answer:
+        seen_ak: set[tuple] = set()
+        for c in configs:
+            if c.reference:
+                continue
+            ak = answer_key(asdict(c))
+            if ak not in seen_ak:
+                seen_ak.add(ak)
+                if c.kind == "verify" or c.key == "rewrite":
+                    planned_paths[f"group:{c.key}"] = out_dir / f"answer-{args.split}-{c.key}{suf}.json"
+
     cache = load_cache(args.private)
     use_rw = any(c.rewrite for c in configs)
     missing = [i["id"] for i in answerable if not reusable(i["question"], cache)] if use_rw else []
@@ -324,87 +360,146 @@ def main() -> None:
         print((f"回答层 {len(groups)} 组 × {len(items)} 题。" if args.answer else "") + cost.format_estimate(est))
         runopts.confirm_budget(est["total"], args)
 
+    roles = runopts.cache_roles(args)
+    prof_name = current_profile()[0]
+    rw_disk_mode = "legacy" if prof_name == common.LEGACY else "current"
+    subset_meta = {
+        "split": args.split,
+        "reviewed_only": bool(args.reviewed_only),
+        "quick": bool(args.quick),
+        "private": bool(args.private),
+        "n_items": len(items),
+        "n_answerable_items": len(answerable),
+        "only": [c.key for c in configs] if args.only else None,
+    }
+
     results = []
     ranks_now: dict[bool, dict[str, list]] = {}   # 当前系统第一轮检索每题各证据组的名次（按版本规则开关分）：量充分性判断准不准要用
-    with connect() as conn, collect() as retrieval_calls:
-        idx = build_index(conn, args.private)
-        for c in configs:
-            rows = evaluate(conn, idx, answerable, cache, c.mode, c.rewrite, dedupe=c.dedupe, private=args.private,
-                            versions=c.versions)
-            if (c.mode, c.rewrite, c.dedupe) == ("hybrid", True, True):   # 当前系统的第一轮检索
-                ranks_now[c.versions] = {x["id"]: x["ranks"] for x in rows}
-            results.append({**asdict(c), "reference": c.reference, "retrieval": summarize_rows(rows),
-                            "groups": summarize_groups(rows),
-                            "misses": [r["id"] for r in rows if r["hit@6"] < 1]})
-            print(f"  检索 {c.key:<8} Hit@6 {results[-1]['retrieval']['全部']['hit@6']:.2f}")
-    if use_rw and common.REWRITE_PROFILE != common.LEGACY:
-        save_cache(cache, args.private)
-
     all_rows: list[dict] = []
-    if args.answer:
-        done: dict[tuple, dict] = {}       # 「当前系统 − 改写」和递进链的「+ 去重」是同一组配置，不重复跑
-        with use_cache(runopts.LLM_CACHE_DIR, runopts.cache_roles(args)):
-            for r in results:
-                if r["reference"]:
-                    continue
-                key = answer_key(r)
-                if key not in done:
-                    print(f"\n回答层：{r['label']}")
-                    gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4],
-                                         retry=r["retry"], short_retry=r["short"], versions=r["versions"],
-                                         timing=args.timing, engine=settings.agent_engine)
-                    scores, summary = judge_and_score(items, gen)
-                    summary["engine"] = settings.agent_engine
-                    all_rows += gen.values()
-                    done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now.get(key[-1], {})) if (key[3] or key[4]) else None,
-                                           "stages": stage_report(gen)}
-                    if r["kind"] == "verify" or r["key"] == "rewrite":
-                        out_dir = results_dir(args.private)
-                        out_dir.mkdir(parents=True, exist_ok=True)
-                        # 文件名带快速集 / 模型配置后缀（runopts.suffix），不同配置的逐组结果不会互相覆盖
-                        (out_dir / f"answer-{args.split}-{r['key']}{runopts.suffix(args)}.json").write_text(
-                            json.dumps({"summary": summary, "scores": scores, "rows": gen}, ensure_ascii=False, indent=1),
-                            encoding="utf-8")
-                r["answer"] = done[key]
-    if retrieval_calls or all_rows:
-        total = cost.report(list(retrieval_calls) + usage_entries(all_rows))
-        print("\n整次消融的费用（含检索阶段补的改写）：\n" + cost.format_report(total))
-        print("  " + cost.format_estimate(est))
+    with runopts.reserve_outputs(planned_paths) as reserved:
+        output_paths = reserved.paths
+        with connect() as conn, collect() as retrieval_calls:
+            idx = build_index(conn, args.private)
+            for c in configs:
+                rows = evaluate(conn, idx, answerable, cache, c.mode, c.rewrite, dedupe=c.dedupe, private=args.private,
+                                versions=c.versions)
+                if (c.mode, c.rewrite, c.dedupe) == ("hybrid", True, True):   # 当前系统的第一轮检索
+                    ranks_now[c.versions] = {x["id"]: x["ranks"] for x in rows}
+                ret_cfg = runopts.effective_retrieval_config(
+                    mode=c.mode, k=K, diag_k=DIAG_K, use_rewrite=c.rewrite,
+                    dedupe=c.dedupe, versions=c.versions, include_private=args.private,
+                )
+                eff_cfg: dict = {
+                    "scope": "retrieval_and_answer" if (args.answer and not c.reference) else "retrieval_only",
+                    "version_rules": bool(c.versions),
+                    "retrieval": ret_cfg,
+                    "llm": {"rewrite": llm_summary()["rewrite"] if c.rewrite else None},
+                    "cache": {
+                        "rewrite_disk_cache": rw_disk_mode if c.rewrite else "disabled",
+                        "rewrite_profile": prof_name if c.rewrite else None,
+                    },
+                    "subset": subset_meta,
+                }
+                results.append({**asdict(c), "reference": c.reference, "effective_config": eff_cfg,
+                                "retrieval": summarize_rows(rows),
+                                "groups": summarize_groups(rows),
+                                "misses": [r["id"] for r in rows if r["hit@6"] < 1]})
+                print(f"  检索 {c.key:<8} Hit@6 {results[-1]['retrieval']['全部']['hit@6']:.2f}")
+        if use_rw and common.REWRITE_PROFILE != common.LEGACY:
+            save_cache(cache, args.private)
 
-    n_ans, n_unans = sum(i["answerable"] for i in items), sum(not i["answerable"] for i in items)
-    n_ins = sum(i.get("refuse_kind") == "insufficient" for i in items)
-    llm_line = "模型：" + "；".join(f"{cost.ROLE_NAMES[k]} {v.get('provider')}/{v.get('model')}（思考 {v.get('thinking')}）"
-                                    for k, v in llm_summary().items())
-    title = (f"# 消融实验（{args.split}，{len(items)} 题：有依据 {n_ans}、应拒答 {n_unans}"
-             f"{f'（其中只有部分依据 {n_ins}）' if n_ins else ''}"
-             f"{'，全量索引' if args.private else '，只用公开文档'}"
-             f"{'，只含本人核对过的题' if args.reviewed_only else ''}）")
-    md = "\n\n".join([
-        title,
-        llm_line,
-        "递进行：每行比上一行多一个模块，Δ 相对上一行。「当前系统 − X」行：Δ 相对当前系统。"
-        "检索取前 6 条（和 /ask 一致），改写读存盘结果。" + (latency_note(results) if args.answer else ""),
-        markdown_table(results, args.answer),
-        "## 各题型 Hit@6",
-        by_type_table(results),
-        "## 分组 Hit@6（exact 标签、公开 / 非公开）",
-        group_table(results),
-        "## 延迟和编造（回答层补充）",
-        extra_table(results),
-        "## 各阶段耗时和 token（每题平均，只算走了这一阶段的题）",
-        stage_table(results),
-        "## Verifier 分支和充分性判断",
-        verifier_table(results),
-        "## 每组没进前 6 的题",
-        "\n".join(f"- {r['label']}：{', '.join(r['misses']) or '无'}" for r in results),
-    ]) + "\n"
-    print("\n" + md)
-    stem = f"ablation-{args.split}{'-answer' if args.answer else ''}{runopts.suffix(args)}"
-    out = results_dir(args.private)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / f"{stem}.md").write_text(md, encoding="utf-8")
-    (out / f"{stem}.json").write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"结果已写入 {(out / stem).relative_to(EVALS_DIR.parent)}.md 和 .json")
+        if args.answer:
+            done: dict[tuple, dict] = {}       # 「当前系统 − 改写」和递进链的「+ 去重」是同一组配置，不重复跑
+            judge_cfg = runopts.effective_judge_config(cache_roles_used=roles, include_private=args.private)
+            with use_cache(runopts.LLM_CACHE_DIR, roles):
+                for r in results:
+                    if r["reference"]:
+                        continue
+                    key = answer_key(r)
+                    gen_cfg = runopts.effective_generation_config(
+                        engine=settings.agent_engine,
+                        mode=key[0],
+                        k=settings.answer_k,
+                        use_rewrite=key[1],
+                        dedupe=key[2],
+                        versions=r["versions"],
+                        v1=key[3],
+                        v23=key[4],
+                        retry=r["retry"],
+                        short_retry=r["short"],
+                        condition_align=settings.verify_condition_align,
+                        function_calling=settings.agent_function_calling,
+                        include_private=args.private,
+                        cache_roles_used=roles,
+                        rewrite_cache_mode=args.rewrite_cache,
+                        timing=args.timing,
+                    )
+                    r["effective_config"] = {
+                        "scope": "retrieval_and_answer",
+                        "retrieval_stage": r["effective_config"]["retrieval"],
+                        "generation": gen_cfg,
+                        "judge": judge_cfg,
+                        "subset": subset_meta,
+                    }
+                    if key not in done:
+                        print(f"\n回答层：{r['label']}")
+                        gen = run_generation(items, *key[:3], private=args.private, v1=key[3], v23=key[4],
+                                             retry=r["retry"], short_retry=r["short"], versions=r["versions"],
+                                             timing=args.timing, engine=settings.agent_engine)
+                        scores, summary = judge_and_score(items, gen)
+                        summary["engine"] = gen_cfg["engine"]
+                        summary["version_rules"] = gen_cfg["version_rules"]
+                        summary["condition_align"] = gen_cfg["condition_align"]
+                        summary["function_calling"] = gen_cfg["function_calling"]
+                        summary["generation_config"] = gen_cfg
+                        summary["judge_config"] = judge_cfg
+                        summary["subset"] = subset_meta
+                        all_rows += gen.values()
+                        done[key] = summary | {"verifier": verifier_report(items, gen, ranks_now.get(key[-1], {})) if (key[3] or key[4]) else None,
+                                               "stages": stage_report(gen)}
+                        group_key = f"group:{r['key']}"
+                        if group_key in output_paths:
+                            reserved.write_text(
+                                group_key,
+                                json.dumps({"summary": summary, "scores": scores, "rows": gen}, ensure_ascii=False, indent=1),
+                            )
+                    r["answer"] = done[key]
+        if retrieval_calls or all_rows:
+            total = cost.report(list(retrieval_calls) + usage_entries(all_rows))
+            print("\n整次消融的费用（含检索阶段补的改写）：\n" + cost.format_report(total))
+            print("  " + cost.format_estimate(est))
+
+        n_ans, n_unans = sum(i["answerable"] for i in items), sum(not i["answerable"] for i in items)
+        n_ins = sum(i.get("refuse_kind") == "insufficient" for i in items)
+        llm_line = "模型：" + "；".join(f"{cost.ROLE_NAMES[k]} {v.get('provider')}/{v.get('model')}（思考 {v.get('thinking')}）"
+                                        for k, v in llm_summary().items())
+        title = (f"# 消融实验（{args.split}，{len(items)} 题：有依据 {n_ans}、应拒答 {n_unans}"
+                 f"{f'（其中只有部分依据 {n_ins}）' if n_ins else ''}"
+                 f"{'，全量索引' if args.private else '，只用公开文档'}"
+                 f"{'，只含本人核对过的题' if args.reviewed_only else ''}）")
+        md = "\n\n".join([
+            title,
+            llm_line,
+            "递进行：每行比上一行多一个模块，Δ 相对上一行。「当前系统 − X」行：Δ 相对当前系统。"
+            "检索取前 6 条（和 /ask 一致），改写读存盘结果。" + (latency_note(results) if args.answer else ""),
+            markdown_table(results, args.answer),
+            "## 各题型 Hit@6",
+            by_type_table(results),
+            "## 分组 Hit@6（exact 标签、公开 / 非公开）",
+            group_table(results),
+            "## 延迟和编造（回答层补充）",
+            extra_table(results),
+            "## 各阶段耗时和 token（每题平均，只算走了这一阶段的题）",
+            stage_table(results),
+            "## Verifier 分支和充分性判断",
+            verifier_table(results),
+            "## 每组没进前 6 的题",
+            "\n".join(f"- {r['label']}：{', '.join(r['misses']) or '无'}" for r in results),
+        ]) + "\n"
+        print("\n" + md)
+        md_out = reserved.write_text("md", md)
+        json_out = reserved.write_text("json", json.dumps(results, ensure_ascii=False, indent=1))
+    print(f"结果已写入 {runopts.display_rel(md_out, EVALS_DIR.parent)} 和 {runopts.display_rel(json_out, EVALS_DIR.parent)}")
 
 
 if __name__ == "__main__":

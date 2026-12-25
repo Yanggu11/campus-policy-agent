@@ -31,8 +31,10 @@
 """
 import argparse
 from collections import Counter
+import copy
 import hashlib
 import json
+from pathlib import Path
 import re
 import statistics
 import time
@@ -46,8 +48,8 @@ from app.llm import LLMError, LLMFormatError, chat_json, collect, llm_summary, u
 from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.rewrite import Rewrite, llm_variants, rewrite
-from evals.common import (EVALS_DIR, has_evidence, item_as_of, item_matches, load, load_cache, refuse_kind,
-                          results_dir, save_cache)
+from evals.common import (EVALS_DIR, PRIVATE_DIR, has_evidence, item_as_of, item_matches, load, load_cache, normalize,
+                          refuse_kind, results_dir, save_cache)
 from evals import common, cost, runopts
 from evals.run_retrieval import cached_rewrite
 
@@ -491,22 +493,32 @@ def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool =
             row["usage_judge"] = calls
             print(f"  评判 {it['id']}{'（命中缓存）' if calls and all(c.get('cached') for c in calls) else ''}")
     scores = {it["id"]: score_item(it, rows[it["id"]], require_answer=True) for it in items}
-    lat0 = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
-    lat = [x + rows[it["id"]]["latency"].get("rewrite", 0.0) for x, it in zip(lat0, items)]
+    if judge_only:
+        lat0, lat = [], []
+    else:
+        lat0 = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
+        lat = [x + rows[it["id"]]["latency"].get("rewrite", 0.0) for x, it in zip(lat0, items)]
     calls = [rows[it["id"]]["llm_calls"] for it in items if "llm_calls" in rows[it["id"]]]
     judge_usage = [rows[it["id"]].get("usage_judge") or [] for it in items]
     judge_calls = [sum(not e.get("cached") for e in u) for u in judge_usage]
     judge_cache_hits = [sum(bool(e.get("cached")) for e in u) for u in judge_usage]
     summary = summarize(items, scores, lat, lat0, calls, judge_calls=judge_calls, judge_cache_hits=judge_cache_hits)
     entries = usage_entries([rows[it["id"]] for it in items])
-    summary["latency_with_rewrite"] = all("rewrite" in rows[it["id"]]["latency"] for it in items)
-    summary["latency_valid"] = not any(e.get("cached") for e in entries if e.get("role") != "judge")
     summary["llm"] = llm_summary()
     if judge_only:
+        summary["latency_with_rewrite"] = False
+        summary["latency_valid"] = False
+        summary["latency_p50"] = None
+        summary["latency_p95"] = None
+        summary["latency_mean"] = None
+        summary["latency_no_rewrite_p95"] = None
+        summary["latency_note"] = "复用历史回答（--judge-only），不计本次真实端到端延迟"
         summary["cost"] = cost.report([e for e in entries if e.get("role") == "judge"])
         summary["cost_generation"] = cost.report([e for e in entries if e.get("role") != "judge"]) | {
             "note": "以前存下的回答的生成用量，不是这次花的"}
     else:
+        summary["latency_with_rewrite"] = all("rewrite" in rows[it["id"]]["latency"] for it in items)
+        summary["latency_valid"] = not any(e.get("cached") for e in entries if e.get("role") != "judge")
         summary["cost"] = cost.report(entries)
     return scores, summary
 
@@ -522,10 +534,178 @@ def usage_entries(rows: list[dict]) -> list[dict]:
     return out
 
 
+def _load_json_strict(path: Path) -> dict:
+    """读取 JSON 并拦截同一对象内的重复键（例如历史文件中出现重复题号）。"""
+    def no_dup_pairs(pairs: list[tuple[str, object]]) -> dict:
+        out: dict = {}
+        for k, v in pairs:
+            if k in out:
+                raise SystemExit(f"历史结果文件 {path.name} 存在重复键（题号冲突）：{k}")
+            out[k] = v
+        return out
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=no_dup_pairs)
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"历史结果文件 {path.name} 不是合法 JSON：{e}") from e
+    if not isinstance(data, dict):
+        raise SystemExit(f"历史结果文件 {path.name} 顶层不是对象")
+    return data
+
+
+def _matching_experiment_runs(base_path: Path) -> list[Path]:
+    """列出与基名 base_path 对应的同实验全部历史文件（含原文件与 -runN 另存文件，不含其他子集或 -rejudge）。"""
+    if not base_path.parent.exists():
+        return []
+    pat = re.compile(rf"^{re.escape(base_path.stem)}(?:-run(\d+))?{re.escape(base_path.suffix)}$")
+    hits: list[tuple[int, Path]] = []
+    for p in base_path.parent.iterdir():
+        if not p.is_file():
+            continue
+        m = pat.fullmatch(p.name)
+        if m:
+            hits.append((int(m.group(1)) if m.group(1) else 1, p))
+    hits.sort(key=lambda x: (x[0], x[1].name))
+    return [p for _, p in hits]
+
+
+def _resolve_judge_only_source(res_dir: Path, split: str, args) -> Path:
+    """在当前公开/私有结果目录内定位可复用的历史回答文件：
+    - 显式指定 --source 时直接使用（仍执行公开/私有隔离校验）；
+    - 自动定位时，若同实验存在原始文件及 -run2 等多份结果，在调用模型前报错提示明确指定 --source。"""
+    if getattr(args, "source", None):
+        src = Path(args.source)
+        if not args.private and src.resolve().is_relative_to(PRIVATE_DIR.resolve()):
+            raise SystemExit("公开模式禁止读取私有目录中的历史结果")
+        if not src.exists():
+            raise SystemExit(f"指定的历史回答文件不存在：{src.name}")
+        return src
+
+    tag_part = f"-{args.tag}" if args.tag else ""
+    rev_part = "-reviewed" if args.reviewed_only else ""
+    full_suf = runopts.suffix(args)
+    no_quick = argparse.Namespace(quick=False)
+    no_quick_suf = runopts.suffix(no_quick)
+
+    candidates: list[Path] = []
+    for name in (
+        f"answer-{split}{rev_part}{full_suf}{tag_part}.json",
+        f"answer-{split}{full_suf}{tag_part}.json",
+        f"answer-{split}{rev_part}{no_quick_suf}{tag_part}.json",
+        f"answer-{split}{no_quick_suf}{tag_part}.json",
+        f"answer-{split}{tag_part}.json",
+        f"answer-{split}-dev{tag_part}.json",
+    ):
+        p = res_dir / name
+        if p not in candidates:
+            candidates.append(p)
+    for p in candidates:
+        matches = _matching_experiment_runs(p)
+        if len(matches) > 1:
+            names = ", ".join(m.name for m in matches)
+            raise SystemExit(f"找到多份同实验历史结果（{names}），请通过 --source 明确指定要复用的文件")
+        if len(matches) == 1:
+            src = matches[0]
+            if not args.private and src.resolve().is_relative_to(PRIVATE_DIR.resolve()):
+                raise SystemExit("公开模式禁止读取私有目录中的历史结果")
+            return src
+    raise SystemExit(f"找不到可复用的历史回答文件：{candidates[0].name}")
+
+
+def _summary_marks_private(old: dict) -> bool:
+    """识别新旧版本结果中所有已知的非公开范围标记（含旧版 summary.retrieval.include_private=true）。"""
+    old_sum = old.get("summary") if isinstance(old.get("summary"), dict) else {}
+    gen_cfg = old_sum.get("generation_config") if isinstance(old_sum.get("generation_config"), dict) else {}
+    cfg = old.get("config") if isinstance(old.get("config"), dict) else {}
+    containers = (
+        old_sum,
+        old_sum.get("subset"),
+        old_sum.get("retrieval"),
+        old_sum.get("judge_config"),
+        gen_cfg,
+        gen_cfg.get("retrieval"),
+        cfg,
+        cfg.get("subset"),
+        cfg.get("retrieval"),
+    )
+    for c in containers:
+        if isinstance(c, dict) and (c.get("include_private") is True or c.get("private") is True):
+            return True
+    return False
+
+
+def _historical_version_rules_enabled(old_sum: dict) -> bool:
+    """判断历史回答生成时或当前配置是否启用了版本规则。"""
+    if bool(settings.version_rules):
+        return True
+    gen_cfg = old_sum.get("generation_config") if isinstance(old_sum.get("generation_config"), dict) else {}
+    for c in (old_sum, old_sum.get("retrieval"), gen_cfg, gen_cfg.get("retrieval")):
+        if isinstance(c, dict) and c.get("version_rules") is True:
+            return True
+    return False
+
+
+def _prepare_judge_only_rows(items: list[dict], old: dict, src_name: str, *, allow_private: bool = False) -> dict[str, dict]:
+    """校验历史结果是否包含全部选中题目、无题号/日期冲突且符合公开/私有隔离，仅深拷贝返回选中题目的回答记录。"""
+    if "scores" in old and not isinstance(old["scores"], dict):
+        raise SystemExit(f"历史结果文件 {src_name} 的 scores 不是对象")
+    old_sum = old.get("summary") if isinstance(old.get("summary"), dict) else {}
+    if not allow_private and _summary_marks_private(old):
+        raise SystemExit(f"公开模式禁止复用含非公开范围的历史结果：{src_name}")
+
+    old_rows = old.get("rows")
+    if not isinstance(old_rows, dict):
+        raise SystemExit(f"历史结果文件 {src_name} 缺少合法 rows 对象")
+    for rid, r in old_rows.items():
+        if not isinstance(r, dict):
+            raise SystemExit(f"历史结果文件 {src_name} 的 rows[{rid!r}] 不是对象")
+        if "id" in r and r["id"] != rid:
+            raise SystemExit(f"历史结果文件 {src_name} 存在题号冲突：键 {rid} 与内部 id {r['id']} 不一致")
+
+    missing_ids = [it["id"] for it in items if it["id"] not in old_rows]
+    if missing_ids:
+        raise SystemExit(f"历史结果文件 {src_name} 缺少选中题目：{missing_ids}")
+
+    check_as_of = _historical_version_rules_enabled(old_sum)
+    selected: dict[str, dict] = {}
+    for it in items:
+        iid = it["id"]
+        r = old_rows[iid]
+        if not isinstance(r.get("found"), bool) and not r.get("error"):
+            raise SystemExit(f"历史结果文件 {src_name} 的 {iid} 缺少布尔类型 found 字段")
+        if "sources" in r and not isinstance(r["sources"], list):
+            raise SystemExit(f"历史结果文件 {src_name} 的 {iid}.sources 不是列表")
+        rq = r.get("question")
+        if isinstance(rq, str) and rq.strip() and normalize(rq) != normalize(it["question"]):
+            raise SystemExit(f"历史结果文件 {src_name} 存在题号冲突：{iid} 的问题文本与当前题集不一致")
+        if check_as_of:
+            cur_as_of, row_as_of = it.get("as_of"), r.get("as_of")
+            if cur_as_of is not None and row_as_of is not None:
+                cur_s = cur_as_of.strip() if isinstance(cur_as_of, str) else ""
+                row_s = row_as_of.strip() if isinstance(row_as_of, str) else ""
+                if (not cur_s or not row_s) and cur_as_of != row_as_of:
+                    raise SystemExit(f"历史结果文件 {src_name} 存在版本日期冲突：{iid} 的 as_of 格式异常")
+                if cur_s and row_s and cur_s != row_s:
+                    raise SystemExit(
+                        f"历史结果文件 {src_name} 存在版本日期冲突：{iid} 的历史 as_of={row_s} 与当前题目 as_of={cur_s} 不一致"
+                    )
+        if not allow_private:
+            if r.get("private") is True:
+                raise SystemExit(f"公开模式禁止复用含非公开题目的历史结果：{src_name}（{iid}）")
+            all_ctx = list(r.get("sources") or []) + list(r.get("uncited_context") or [])
+            if any(isinstance(s, dict) and "access" in s and s.get("access") != "public" for s in all_ctx):
+                raise SystemExit(f"公开模式禁止复用含非公开片段的历史结果：{src_name}（{iid}）")
+        copied = copy.deepcopy(r)
+        copied.setdefault("sources", [])
+        selected[iid] = copied
+    return selected
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("split", nargs="?", default="dev")
     ap.add_argument("--judge-only", action="store_true")
+    ap.add_argument("--source", help="--judge-only 时可选指定要复用的历史结果文件")
     ap.add_argument("--reviewed-only", action="store_true")
     ap.add_argument("--tag", default="", help="结果另存为 answer-<split>-<tag>.json：同一配置跑几次看生成波动时用")
     ap.add_argument("--engine", choices=["legacy", "graph", "agent"],
@@ -539,7 +719,24 @@ def main() -> None:
 
     items = runopts.select([i for i in load(args.split, args.private) if i["reviewed"] or not args.reviewed_only],
                            args, args.split)
-    out = results_dir(args.private) / f"answer-{args.split}{runopts.suffix(args)}{'-' + args.tag if args.tag else ''}.json"
+    if not items:
+        raise SystemExit("没有符合筛选条件的题目")
+    runopts.validate_unique_items(items)
+
+    res_dir = results_dir(args.private)
+    rev_part = "-reviewed" if args.reviewed_only else ""
+    tag_part = f"-{args.tag}" if args.tag else ""
+    rejudge_part = "-rejudge" if args.judge_only else ""
+    base_out = res_dir / f"answer-{args.split}{rev_part}{runopts.suffix(args)}{tag_part}{rejudge_part}.json"
+
+    old: dict = {}
+    src_path: Path | None = None
+    preloaded_rows: dict[str, dict] | None = None
+    if args.judge_only:
+        src_path = _resolve_judge_only_source(res_dir, args.split, args)
+        old = _load_json_strict(src_path)
+        preloaded_rows = _prepare_judge_only_rows(items, old, src_path.name, allow_private=bool(args.private))
+
     roles = runopts.cache_roles(args)
     n_rw = 0 if args.judge_only else (len(items) if args.timing else runopts.rewrite_misses(items, load_cache(args.private)))
     est = cost.estimate({"rewrite": n_rw, "answer": 0 if args.judge_only else len(items), "judge": len(items)})
@@ -549,58 +746,99 @@ def main() -> None:
     print(cost.format_estimate(est))
     runopts.confirm_budget(est["total"], args)
 
-    with use_cache(runopts.LLM_CACHE_DIR, roles) as cc:
-        if args.judge_only:
-            old = json.loads(out.read_text(encoding="utf-8"))
-            rows = old["rows"]
-        else:
-            rows = run_generation(items, private=args.private, timing=args.timing)
-        scores, summary = judge_and_score(items, rows, judge_only=args.judge_only)
-        if args.judge_only:      # 改写和生成的配置沿用原文件的记录，评判是这次的配置
-            summary["llm"] = (old["summary"].get("llm") or {}) | {"judge": summary["llm"]["judge"]}
-            summary["generation_reused"] = True
-            for k in ("engine", "version_rules"):
-                if k in old["summary"]:
-                    summary[k] = old["summary"][k]
-        else:
-            summary["engine"] = settings.agent_engine
-            summary["version_rules"] = settings.version_rules
-        if cc:
-            summary["cache_hits"] = {r: {"hit": cc.hits[r], "miss": cc.misses[r]} for r in sorted(cc.roles)}
-    summary["estimate"] = est
+    subset_meta = {
+        "split": args.split,
+        "reviewed_only": bool(args.reviewed_only),
+        "quick": bool(args.quick),
+        "private": bool(args.private),
+        "n_items": len(items),
+    }
+    judge_cfg = runopts.effective_judge_config(cache_roles_used=roles, include_private=args.private)
 
-    # 先落盘再打印，避免格式化异常导致整组付费实验结果丢失
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"summary": summary, "scores": scores, "rows": rows}, ensure_ascii=False, indent=1),
-                   encoding="utf-8")
+    with runopts.reserve_output(base_out) as reserved:
+        out = reserved.paths["out"]
+        with use_cache(runopts.LLM_CACHE_DIR, roles) as cc:
+            if args.judge_only:
+                assert preloaded_rows is not None and src_path is not None
+                rows = preloaded_rows
+            else:
+                rows = run_generation(items, private=args.private, timing=args.timing)
+            scores, summary = judge_and_score(items, rows, judge_only=args.judge_only)
+            if args.judge_only:      # 保留原生成阶段配置（缺失项标 unknown），单独记录本次评判配置
+                assert src_path is not None
+                gen_cfg = runopts.extract_historical_generation_config(old.get("summary") or {}, src_path.name)
+                summary["generation_reused"] = True
+                summary["llm"] = {
+                    "rewrite": gen_cfg["llm"]["rewrite"],
+                    "answer": gen_cfg["llm"]["answer"],
+                    "judge": judge_cfg["llm"],
+                }
+            else:
+                gen_cfg = runopts.effective_generation_config(
+                    engine=settings.agent_engine,
+                    mode="hybrid",
+                    k=settings.answer_k,
+                    use_rewrite=True,
+                    dedupe=True,
+                    versions=settings.version_rules,
+                    v1=settings.verify_v1,
+                    v23=settings.verify_v23,
+                    retry=settings.verify_retry,
+                    short_retry=settings.verify_short_retry,
+                    condition_align=settings.verify_condition_align,
+                    function_calling=settings.agent_function_calling,
+                    include_private=args.private,
+                    cache_roles_used=roles,
+                    rewrite_cache_mode=args.rewrite_cache,
+                    timing=args.timing,
+                )
+            summary["engine"] = gen_cfg["engine"]
+            summary["version_rules"] = gen_cfg["version_rules"]
+            summary["condition_align"] = gen_cfg["condition_align"]
+            summary["function_calling"] = gen_cfg["function_calling"]
+            summary["generation_config"] = gen_cfg
+            summary["judge_config"] = judge_cfg
+            summary["subset"] = subset_meta
+            if cc:
+                summary["cache_hits"] = {r: {"hit": cc.hits[r], "miss": cc.misses[r]} for r in sorted(cc.roles)}
+        summary["estimate"] = est
+
+        # 先原子落盘再打印，避免格式化异常导致整组付费实验结果丢失
+        reserved.write_text("out", json.dumps({"summary": summary, "scores": scores, "rows": rows}, ensure_ascii=False, indent=1))
 
     print(f"\n{'题':<9}{'类型':<14}{'作答':>4}{'证据':>6}{'引用对/有引用':>12}{'无引用':>6}{'要点':>6}{'秒':>6}")
     for it in items:
         s, r = scores[it["id"]], rows[it["id"]]
-        sec = sum(r["latency"].values())
+        lat_map = r.get("latency") if isinstance(r.get("latency"), dict) else {}
+        has_sec = bool(lat_map) and not args.judge_only
+        sec_col = f"{sum(lat_map.values()):>6.1f}" if has_sec else f"{'—':>6}"
+        sec_err = f"{sum(lat_map.values()):>20.1f}" if has_sec else f"{'—':>20}"
+        sec_jf = f"{sum(lat_map.values()):>14.1f}" if has_sec else f"{'—':>14}"
         if s.get("generation_error"):
-            print(f"{it['id']:<9}{it['type']:<14}{'错!':>4}  生成失败，不计入{sec:>20.1f}")
+            print(f"{it['id']:<9}{it['type']:<14}{'错!':>4}  生成失败，不计入{sec_err}")
         elif refuse_kind(it) == "none":
-            print(f"{it['id']:<9}{it['type']:<14}{'拒' if s['refused'] else '答!':>4}{'':>6}{'':>12}{'':>6}{'':>6}{sec:>6.1f}")
+            print(f"{it['id']:<9}{it['type']:<14}{'拒' if s['refused'] else '答!':>4}{'':>6}{'':>12}{'':>6}{'':>6}{sec_col}")
         elif s["refused"]:
-            print(f"{it['id']:<9}{it['type']:<14}{'拒!':>4}{'':>6}{'':>12}{'':>6}{'0':>6}{sec:>6.1f}")
+            print(f"{it['id']:<9}{it['type']:<14}{'拒!':>4}{'':>6}{'':>12}{'':>6}{'0':>6}{sec_col}")
         elif s.get("judge_failed"):
-            print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{s['evidence_cited']:>6.2f}  评判失败，不计入{sec:>14.1f}")
+            print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{s['evidence_cited']:>6.2f}  评判失败，不计入{sec_jf}")
         else:
             flag = "  编造缺失点!" if s.get("leaked") else ("  未说明缺失" if s.get("unstated") else "")
             print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{s['evidence_cited']:>6.2f}"
-                  f"{s['supported']:>7}/{s['claims']:<4}{s['uncited']:>6}{s['points']:>6.2f}{sec:>6.1f}{flag}")
+                  f"{s['supported']:>7}/{s['claims']:<4}{s['uncited']:>6}{s['points']:>6.2f}{sec_col}{flag}")
     print()
     for k, v in summary.items():
         if not isinstance(v, dict):
             print(f"  {k:<20}{v if not isinstance(v, float) else round(v, 3)}")
-    if not summary["latency_valid"]:
+    if args.judge_only:
+        print("  注意：复用历史回答（--judge-only），不计本次真实端到端延迟")
+    elif not summary["latency_valid"]:
         print("  注意：用了生成缓存，延迟没有意义")
     print("\n费用（实际调用；价格见 evals/pricing.json）：\n" + cost.format_report(summary["cost"]))
     for r, v in (summary.get("cache_hits") or {}).items():
         n = v["hit"] + v["miss"]
         print(f"  {cost.ROLE_NAMES[r]}缓存命中 {v['hit']}/{n}" + (f"（{v['hit'] / n:.0%}）" if n else ""))
-    print(f"\n结果已写入 {out.relative_to(EVALS_DIR.parent)}（每句的评判理由在 rows.*.judge 里）")
+    print(f"\n结果已写入 {runopts.display_rel(out, EVALS_DIR.parent)}（每句的评判理由在 rows.*.judge 里）")
 
 
 if __name__ == "__main__":

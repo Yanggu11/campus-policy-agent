@@ -16,6 +16,7 @@ from app.retrieval.hits import Hit
 from evals import common, cost, runopts
 from evals import run_answer as ra
 from evals import run_retrieval as rr
+from tests.test_versions import test_db  # noqa: F401
 
 
 def fake_post(contents, usage=None):
@@ -605,3 +606,609 @@ def test_invalid_old_cache_entry_is_skipped_valid_one_kept(monkeypatch, tmp_path
         ans.generate("q2", [hit(1)])
         assert c.hits["answer"] == 1 and c.misses["answer"] == 1
     assert len(post.calls) == n + 1
+
+
+# ---------- T16 第二轮第二步：历史结果保护、子集重评与真实配置一致性 ----------
+
+def _synthetic_3_items() -> list[dict]:
+    base = {"split": "dev", "type": "fact", "lang": "zh", "answerable": True, "private": False, "author": "syn"}
+    return [
+        base | {"id": "syn-1", "question": "合成问题一？", "reviewed": True,
+                "answer_points": ["要点1"], "evidence": [[{"doc_id": "d1", "quote": "证据一"}]]},
+        base | {"id": "syn-2", "question": "合成问题二？", "reviewed": True,
+                "answer_points": ["要点2"], "evidence": [[{"doc_id": "d1", "quote": "证据二"}]]},
+        base | {"id": "syn-3", "question": "合成问题三？", "reviewed": False,
+                "answer_points": ["要点3"], "evidence": [[{"doc_id": "d1", "quote": "证据三"}]]},
+    ]
+
+
+def _synthetic_row(q: str, quote: str, *, access: str = "public") -> dict:
+    return {
+        "question": q,
+        "answer": f"回答：{quote} [1]。",
+        "found": True,
+        "warnings": [],
+        "error": None,
+        "sources": [{"n": 1, "doc_id": "d1", "access": access, "text": quote, "citation": "d1 · 合成"}],
+        "uncited_context": [],
+        "llm_calls": 1,
+        "usage_rewrite": [],
+        "usage_answer": [{"role": "answer", "provider": "deepseek", "request_model": "deepseek-flash",
+                          "prompt": 200, "completion": 50}],
+        "latency": {"retrieve": 0.25, "generate": 1.45},
+    }
+
+
+def test_judge_only_reviewed_and_quick_preserve_original_bytes_and_record_configs(monkeypatch, tmp_path):
+    """3 道历史回答（2 道已审核）：重评已审核子集与 quick 子集后：
+    1) 原始结果文件逐字节不变；
+    2) 新结果单独保存，rows/scores/summary 严格对应选中子集（允许原文件含额外题目）；
+    3) 保留原生成配置，缺失项标 unknown，单独记录本次评判配置；
+    4) 复用历史回答时不计真实端到端延迟。"""
+    from contextlib import nullcontext
+
+    items = _synthetic_3_items()
+    res_dir = tmp_path / "results"
+    res_dir.mkdir()
+    orig_payload = {
+        "summary": {
+            "n_answerable": 3,
+            "version_rules": True,
+            # 模拟历史文件未记录 engine / condition_align / function_calling / answer llm
+            "llm": {"rewrite": {"provider": "deepseek", "host": "api.deepseek.com",
+                                "model": "deepseek-old-rw", "thinking": "off"}},
+        },
+        "scores": {it["id"]: {"points": 0.5} for it in items},
+        "rows": {
+            "syn-1": _synthetic_row("合成问题一？", "证据一"),
+            "syn-2": _synthetic_row("合成问题二？", "证据二"),
+            "syn-3": _synthetic_row("合成问题三？", "证据三"),
+        },
+    }
+    orig_file = res_dir / "answer-dev.json"
+    orig_bytes = json.dumps(orig_payload, ensure_ascii=False, indent=1).encode("utf-8")
+    orig_file.write_bytes(orig_bytes)
+
+    (tmp_path / "quick-dev.txt").write_text("syn-1\n", encoding="utf-8")
+
+    def fake_judge(question, answer, sources, points, **kw):
+        return {
+            "claims": [{"text": answer, "citations": [1], "supported": True, "grounded": True}],
+            "points": [{"point": p, "covered": True} for p in points],
+        }
+
+    monkeypatch.setattr(ra, "load", lambda split, priv=False: [dict(x) for x in items])
+    monkeypatch.setattr(ra, "results_dir", lambda priv: res_dir)
+    monkeypatch.setattr(ra, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(runopts, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(ra, "use_cache", lambda folder, roles: nullcontext(None))
+    monkeypatch.setattr(ra, "judge", fake_judge)
+    monkeypatch.setattr(runopts, "confirm_budget", lambda total, args: None)
+    # 故意将当前进程的生成配置改成不同值，验证 --judge-only 绝不会拿当前生成配置冒充历史生成配置
+    monkeypatch.setattr(settings, "agent_engine", "agent")
+    monkeypatch.setattr(settings, "version_rules", False)
+    monkeypatch.setattr(settings, "verify_condition_align", True)
+    monkeypatch.setattr(settings, "agent_function_calling", True)
+    monkeypatch.setattr(settings, "llm_preset", "dev")
+
+    # 1) 重新评判已审核子集（2 题）
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--reviewed-only", "--yes"])
+    ra.main()
+
+    assert orig_file.read_bytes() == orig_bytes
+    rev_file = res_dir / "answer-dev-reviewed-dev-rejudge.json"
+    assert rev_file.exists()
+    rev_data = json.loads(rev_file.read_text(encoding="utf-8"))
+    assert sorted(rev_data["rows"]) == ["syn-1", "syn-2"]
+    assert sorted(rev_data["scores"]) == ["syn-1", "syn-2"]
+    s = rev_data["summary"]
+    assert s["n_answerable"] == 2 and s["n_unanswerable"] == 0 and s["subset"]["n_items"] == 2
+    assert s["generation_reused"] is True
+    # 原文件已有的 version_rules=True 与 rewrite 模型被保留；原文件缺失的项统一标记为 "unknown"
+    assert s["version_rules"] is True
+    assert s["engine"] == "unknown"
+    assert s["condition_align"] == "unknown"
+    assert s["function_calling"] == "unknown"
+    assert s["generation_config"]["llm"]["rewrite"]["model"] == "deepseek-old-rw"
+    assert s["generation_config"]["llm"]["answer"] == "unknown"
+    assert s["generation_config"]["verifier"]["v1"] == "unknown"
+    assert s["generation_config"]["reused_from"] == "answer-dev.json"
+    # 本次评判配置单独记录为千问 dev 配置
+    assert s["judge_config"]["llm"]["provider"] == "qwen"
+    assert s["llm"]["judge"]["provider"] == "qwen"
+    # 复用历史回答不得将历史耗时标为本次真实端到端延迟
+    assert s["latency_valid"] is False
+    assert s["latency_p50"] is None and s["latency_p95"] is None
+    assert s["latency_mean"] is None and s["latency_no_rewrite_p95"] is None
+
+    # 2) 重新评判 quick 子集（1 题），原文件与上一份重评文件均逐字节不变
+    rev_bytes = rev_file.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--quick", "--yes"])
+    ra.main()
+    assert orig_file.read_bytes() == orig_bytes
+    assert rev_file.read_bytes() == rev_bytes
+    quick_file = res_dir / "answer-dev-quick-dev-rejudge.json"
+    assert quick_file.exists()
+    q_data = json.loads(quick_file.read_text(encoding="utf-8"))
+    assert list(q_data["rows"]) == ["syn-1"] and list(q_data["scores"]) == ["syn-1"]
+    assert q_data["summary"]["n_answerable"] == 1
+
+
+def test_judge_only_aborts_before_llm_on_missing_items_conflicts_or_privacy_leak(monkeypatch, tmp_path):
+    """缺少选中题目、题号冲突（重复键、内部 id 不符、同题号问题文本冲突）或跨公开/私有复用时，在调用模型前报错。"""
+    from contextlib import nullcontext
+
+    items = _synthetic_3_items()[:2]
+    res_dir = tmp_path / "results"
+    res_dir.mkdir()
+    priv_dir = tmp_path / "private"
+    priv_dir.mkdir()
+
+    monkeypatch.setattr(ra, "load", lambda split, priv=False: [dict(x) for x in items])
+    monkeypatch.setattr(ra, "results_dir", lambda priv: (priv_dir / "results") if priv else res_dir)
+    monkeypatch.setattr(ra, "PRIVATE_DIR", priv_dir)
+    monkeypatch.setattr(ra, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(ra, "use_cache", lambda folder, roles: nullcontext(None))
+    monkeypatch.setattr(ra, "judge", lambda *a, **kw: pytest.fail("校验失败前不应发起任何评判调用"))
+    monkeypatch.setattr(runopts, "confirm_budget", lambda total, args: None)
+
+    orig_file = res_dir / "answer-dev.json"
+
+    # 1) 缺少选中题目 syn-2
+    payload_missing = {"summary": {}, "scores": {}, "rows": {"syn-1": _synthetic_row("合成问题一？", "证据一")}}
+    b1 = json.dumps(payload_missing, ensure_ascii=False).encode("utf-8")
+    orig_file.write_bytes(b1)
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--yes"])
+    with pytest.raises(SystemExit, match="缺少选中题目"):
+        ra.main()
+    assert orig_file.read_bytes() == b1
+
+    # 2) JSON 中存在重复题号键
+    dup_json = ('{"summary": {}, "rows": {'
+                '"syn-1": {"question": "合成问题一？", "answer": "a", "found": true, "sources": []}, '
+                '"syn-1": {"question": "合成问题一？", "answer": "b", "found": true, "sources": []}, '
+                '"syn-2": {"question": "合成问题二？", "answer": "c", "found": true, "sources": []}}}').encode("utf-8")
+    orig_file.write_bytes(dup_json)
+    with pytest.raises(SystemExit, match="重复键"):
+        ra.main()
+    assert orig_file.read_bytes() == dup_json
+
+    # 3) 内部 id 字段与题号键冲突
+    bad_id = {"summary": {}, "rows": {
+        "syn-1": _synthetic_row("合成问题一？", "证据一") | {"id": "syn-999"},
+        "syn-2": _synthetic_row("合成问题二？", "证据二"),
+    }}
+    orig_file.write_text(json.dumps(bad_id, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(SystemExit, match="题号冲突"):
+        ra.main()
+
+    # 4) 同一题号对应的问题文本不一致
+    bad_q = {"summary": {}, "rows": {
+        "syn-1": _synthetic_row("完全不同的另一个问题？", "证据一"),
+        "syn-2": _synthetic_row("合成问题二？", "证据二"),
+    }}
+    orig_file.write_text(json.dumps(bad_q, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(SystemExit, match="题号冲突"):
+        ra.main()
+
+    # 5) 公开模式下复用含非公开片段的历史结果被拒绝
+    priv_leak = {"summary": {}, "rows": {
+        "syn-1": _synthetic_row("合成问题一？", "证据一", access="private_local"),
+        "syn-2": _synthetic_row("合成问题二？", "证据二"),
+    }}
+    orig_file.write_text(json.dumps(priv_leak, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(SystemExit, match="公开模式禁止复用"):
+        ra.main()
+
+    # 6) 选中题集自身存在重复 id
+    monkeypatch.setattr(ra, "load", lambda split, priv=False: [dict(items[0]), dict(items[0])])
+    with pytest.raises(SystemExit, match="重复题号"):
+        ra.main()
+
+
+def test_answer_and_retrieval_protect_outputs_record_effective_configs_and_strip_secrets(monkeypatch, tmp_path):
+    """作答与检索入口：
+    1) 同名重复运行、不同配置、不同子集、相同标签均不覆盖旧结果，公开与私有目录严格隔离；
+    2) 记录实际生效的引擎、版本规则、条件核验、Function Calling、检索参数、模型与缓存；
+    3) 绝不写入密钥、数据库连接串或私有目录路径。"""
+    from contextlib import nullcontext
+    from app.retrieval.pipeline import Result
+
+    items = _synthetic_3_items()
+    pub_dir = tmp_path / "pub_results"
+    priv_dir = tmp_path / "priv_results"
+    secret_key = "sk-TOP-SECRET-KEY-DO-NOT-LEAK"
+    secret_db = "postgresql://sec_user:sec_pwd@127.0.0.1:5432/sec_db"
+    secret_priv_path = tmp_path / "secret_private_vault" / "llm_cache"
+
+    monkeypatch.setattr(settings, "deepseek_api_key", secret_key)
+    monkeypatch.setattr(settings, "qwen_api_key", secret_key)
+    monkeypatch.setattr(settings, "database_url", secret_db)
+    monkeypatch.setattr(runopts, "LLM_CACHE_DIR", secret_priv_path)
+    monkeypatch.setattr(ra, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(rr, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: priv_dir if priv else pub_dir)
+    monkeypatch.setattr(rr, "results_dir", lambda priv: priv_dir if priv else pub_dir)
+    monkeypatch.setattr(ra, "load", lambda split, priv=False: [dict(x) | ({"private": True} if priv else {}) for x in items])
+    monkeypatch.setattr(rr, "load", lambda split, priv=False: [dict(x) | ({"private": True} if priv else {}) for x in items])
+    monkeypatch.setattr(ra, "load_cache", lambda priv: {x["question"]: {"variants": ["v"], "source": "llm"} for x in items})
+    monkeypatch.setattr(rr, "load_cache", lambda priv: {x["question"]: {"variants": ["v"], "source": "llm"} for x in items})
+    monkeypatch.setattr(ra, "save_cache", lambda cache, priv: None)
+    monkeypatch.setattr(rr, "save_cache", lambda cache, priv: None)
+    monkeypatch.setattr(runopts, "confirm_budget", lambda total, args: None)
+
+    monkeypatch.setattr(ra, "run_generation", lambda its, **kw: {
+        it["id"]: _synthetic_row(it["question"], it["evidence"][0][0]["quote"],
+                                 access="private_local" if kw.get("private") else "public")
+        for it in its
+    })
+    monkeypatch.setattr(ra, "judge", lambda q, a, s, pts, **kw: {
+        "claims": [{"text": a, "citations": [1], "supported": True, "grounded": True}],
+        "points": [{"point": p, "covered": True} for p in pts],
+    })
+
+    # A. run_answer：graph 引擎下即使 agent_function_calling=True，实际生效的 function_calling 必须记为 False；
+    #    v23=False 时即使 verify_condition_align=True，实际生效的 condition_align 必须记为 False
+    monkeypatch.setattr(settings, "agent_engine", "graph")
+    monkeypatch.setattr(settings, "agent_function_calling", True)
+    monkeypatch.setattr(settings, "verify_v23", False)
+    monkeypatch.setattr(settings, "verify_condition_align", True)
+    monkeypatch.setattr(settings, "version_rules", False)
+
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--tag", "same", "--yes"])
+    ra.main()
+    f1 = pub_dir / "answer-dev-same.json"
+    assert f1.exists()
+    f1_bytes = f1.read_bytes()
+    d1 = json.loads(f1.read_text(encoding="utf-8"))
+    assert d1["summary"]["engine"] == "graph"
+    assert d1["summary"]["function_calling"] is False
+    assert d1["summary"]["condition_align"] is False
+    assert d1["summary"]["version_rules"] is False
+
+    # 相同标签 + 不同配置（切到 agent 引擎 + v23=True + version_rules=True）：自动另存为 -run2，原文件逐字节不变
+    monkeypatch.setattr(settings, "agent_engine", "agent")
+    monkeypatch.setattr(settings, "verify_v23", True)
+    monkeypatch.setattr(settings, "version_rules", True)
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--tag", "same", "--yes"])
+    ra.main()
+    f2 = pub_dir / "answer-dev-same-run2.json"
+    assert f2.exists() and f1.read_bytes() == f1_bytes
+    d2 = json.loads(f2.read_text(encoding="utf-8"))
+    assert d2["summary"]["engine"] == "agent"
+    assert d2["summary"]["function_calling"] is True
+    assert d2["summary"]["condition_align"] is True
+    assert d2["summary"]["version_rules"] is True
+    assert "answer" not in d2["summary"]["generation_config"]["cache"]["llm_call_cache_roles"]
+
+    # 不同子集（--reviewed-only）与 --private 目录隔离
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--reviewed-only", "--yes"])
+    ra.main()
+    assert (pub_dir / "answer-dev-reviewed.json").exists() and not priv_dir.exists()
+
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--private", "--yes"])
+    ra.main()
+    assert (priv_dir / "answer-dev.json").exists()
+    assert len(list(pub_dir.glob("*.json"))) == 3
+
+    # B. run_retrieval：验证同名重复运行保护 + 版本规则传递 + 脱敏
+    seen_ret_versions = []
+
+    def fake_ret(conn, idx, emb, model, q, k, mode, use_rw, priv, has_vec, **kw):
+        seen_ret_versions.append(kw.get("versions"))
+        return Result([], mode, kw.get("rw") or rw.Rewrite(q))
+
+    monkeypatch.setattr(rr, "connect", lambda: nullcontext(object()))
+    monkeypatch.setattr(rr, "build_index", lambda conn, priv: object())
+    monkeypatch.setattr(rr, "get_embedder", lambda model: type("E", (), {"encode": lambda s, t: [[0.0] * 4 for _ in t]})())
+    monkeypatch.setattr(rr, "retrieve", fake_ret)
+
+    monkeypatch.setattr(settings, "version_rules", False)
+    monkeypatch.setattr(sys, "argv", ["run_retrieval", "dev", "--no-rewrite"])
+    rr.main()
+    r1 = pub_dir / "dev-hybrid-norewrite.json"
+    assert r1.exists()
+    r1_bytes = r1.read_bytes()
+    assert json.loads(r1.read_text(encoding="utf-8"))["config"]["version_rules"] is False
+
+    # 同名再次运行：自动另存为 -run2，原文件逐字节不变
+    rr.main()
+    r2 = pub_dir / "dev-hybrid-norewrite-run2.json"
+    assert r2.exists() and r1.read_bytes() == r1_bytes
+
+    # 打开版本规则：实际传入 retrieve(versions=True) 且报告记录 version_rules=True
+    seen_ret_versions.clear()
+    monkeypatch.setattr(settings, "version_rules", True)
+    monkeypatch.setattr(sys, "argv", ["run_retrieval", "dev", "--no-rewrite"])
+    rr.main()
+    r3 = pub_dir / "dev-hybrid-norewrite-vrules.json"
+    assert r3.exists() and all(v is True for v in seen_ret_versions)
+    assert json.loads(r3.read_text(encoding="utf-8"))["config"]["version_rules"] is True
+
+    # 检查全部落盘文件中绝不包含密钥、数据库连接串或私有缓存路径
+    for p in [*pub_dir.glob("*"), *priv_dir.glob("*")]:
+        raw = p.read_text(encoding="utf-8")
+        assert secret_key not in raw
+        assert "sec_pwd" not in raw and secret_db not in raw
+        assert str(secret_priv_path) not in raw and "secret_private_vault" not in raw
+
+
+def test_run_retrieval_version_rules_on_and_off_with_temp_db(test_db, monkeypatch, tmp_path):
+    """使用真实临时 PostgreSQL 数据库验证 run_retrieval 开启与关闭版本规则均真实生效，且结果互不覆盖。"""
+    from contextlib import nullcontext
+    from datetime import date
+    from pathlib import Path
+    from app.ingest.manifest import DocRecord
+    from app.ingest.models import Chunk, Section
+    from app.ingest.store import write_document
+    from app.retrieval.vector import refresh_table_embeddings
+
+    # 写入同族两学年公开合成表格文档：2025-26（archived）在纯向量/字面上排第 1，2026-27（active）为当前适用版本
+    for did, ay, val, txt in [
+        ("syn-fs25", "2025-26", "archived", "Tuition payment deadline | synalpha schedule 15 Oct 2025"),
+        ("syn-fs26", "2026-27", "active", "Tuition payment deadline | synalpha schedule 20 Oct 2026"),
+    ]:
+        rec = DocRecord(
+            doc_id=did, title="Synthetic Exchange Fact Sheet", type="pdf", lang="en",
+            version="1.0", validity=val, access="public", url=f"https://example.org/{did}",
+            local_path=f"docs/{did}.pdf", sha256=("1" if did.endswith("25") else "2") * 64,
+            downloaded_at="2026-09-01", publisher="SYN", path=Path(f"docs/{did}.pdf"),
+        )
+        sec = Section(f"{did}#t1", did, None, 1, "table", "Deadlines", ["Deadlines"], 1, 1, 1)
+        chunks = [Chunk(f"{did}#t1:1", sec.section_id, 1, f"[Deadlines] {txt}", "en", len(txt))]
+        write_document(test_db, rec, [sec], chunks)
+        with test_db.transaction():
+            test_db.execute(
+                "INSERT INTO document_family (family_id, title, publisher, doc_kind) "
+                "VALUES ('syn-fs', 'Synthetic Exchange Fact Sheet', 'SYN', 'guide') "
+                "ON CONFLICT (family_id) DO UPDATE SET title = EXCLUDED.title"
+            )
+            test_db.execute(
+                "UPDATE document_version SET family_id = 'syn-fs', academic_year = %s, validity = %s, "
+                "version_status = 'confirmed', checked_at = %s WHERE doc_id = %s",
+                (ay, val, date(2026, 12, 11), did),
+            )
+
+    def unit(slot: int, extra: tuple[int, float] | None = None) -> list[float]:
+        v = [0.0] * 1024
+        v[slot] = 1.0
+        if extra is not None:
+            v[extra[0]] = extra[1]
+        norm = sum(x * x for x in v) ** 0.5
+        return [x / norm for x in v]
+
+    q_text = "When is the synalpha tuition payment deadline?"
+    v_q = unit(20)
+    v_26 = unit(20, (21, 0.25))
+
+    class SynthEmb:
+        name = settings.embedding_model
+
+        def encode(self, texts):
+            out = []
+            for t in texts:
+                if "2026-27" in t or "20 Oct 2026" in t:
+                    out.append(v_26)
+                else:
+                    out.append(v_q)
+            return out
+
+    refresh_table_embeddings(test_db, SynthEmb())
+
+    syn_items = [{
+        "id": "syn-v01", "split": "dev", "type": "version", "lang": "en",
+        "question": q_text, "as_of": "2026-12-11", "answerable": True, "private": False,
+        "reviewed": True, "tags": ["exact"], "answer_points": ["20 Oct 2026"],
+        "evidence": [[{"doc_id": "syn-fs26", "quote": "20 Oct 2026"}]],
+    }]
+    out_dir = tmp_path / "ret_db_results"
+    monkeypatch.setattr(rr, "connect", lambda: nullcontext(test_db))
+    monkeypatch.setattr(rr, "get_embedder", lambda model: SynthEmb())
+    monkeypatch.setattr(rr, "load", lambda split, priv=False: [dict(x) for x in syn_items])
+    monkeypatch.setattr(rr, "results_dir", lambda priv: out_dir)
+    monkeypatch.setattr(rr, "EVALS_DIR", tmp_path)
+
+    # 1) 关闭版本规则：旧版 syn-fs25 排第 1，现行版 syn-fs26 排第 2（hit@1 = 0.0）
+    monkeypatch.setattr(settings, "version_rules", False)
+    monkeypatch.setattr(sys, "argv", ["run_retrieval", "dev", "--mode", "vector", "--no-rewrite"])
+    rr.main()
+    off_path = out_dir / "dev-vector-norewrite.json"
+    assert off_path.exists()
+    off_bytes = off_path.read_bytes()
+    off_data = json.loads(off_path.read_text(encoding="utf-8"))
+    assert off_data["config"]["version_rules"] is False
+    assert off_data["rows"][0]["ranks"] == [2] and off_data["summary"]["全部"]["hit@1"] == 0.0
+
+    # 2) 开启版本规则：现行版 syn-fs26 升至第 1（hit@1 = 1.0），且原结果文件逐字节不变
+    monkeypatch.setattr(settings, "version_rules", True)
+    monkeypatch.setattr(sys, "argv", ["run_retrieval", "dev", "--mode", "vector", "--no-rewrite"])
+    rr.main()
+    on_path = out_dir / "dev-vector-norewrite-vrules.json"
+    assert on_path.exists() and off_path.read_bytes() == off_bytes
+    on_data = json.loads(on_path.read_text(encoding="utf-8"))
+    assert on_data["config"]["version_rules"] is True
+    assert on_data["rows"][0]["ranks"] == [1] and on_data["summary"]["全部"]["hit@1"] == 1.0
+
+
+def test_judge_only_source_ambiguity_legacy_privacy_redaction_and_as_of_conflict(monkeypatch, tmp_path):
+    """T16 二轮第二步返修：
+    1) 同实验存在原始文件与 -run2 时，自动选择必须报错提示 --source（保留单文件与显式 --source）；
+    2) 自动选择与显式 --source 两条路径均拦截旧版 summary.retrieval.include_private=true 等隐私标记；
+    3) 历史模型配置与缓存配置严格按白名单脱敏，不透传 api_key、私有路径或连接串；
+    4) 启用版本规则且历史回答与当前题目明确 as_of 冲突时，在任何模型调用前终止整批评判（保留缺 as_of 兼容）。"""
+    from contextlib import nullcontext
+
+    items = _synthetic_3_items()
+    res_dir = tmp_path / "results"
+    res_dir.mkdir()
+    priv_dir = tmp_path / "private"
+    priv_dir.mkdir()
+
+    def mk_payload(tag_text: str, *, summary_extra: dict | None = None, as_of_map: dict | None = None) -> dict:
+        rows = {}
+        for it in items:
+            r = _synthetic_row(it["question"], it["evidence"][0][0]["quote"]) | {"answer": f"{tag_text} [1]"}
+            if as_of_map and it["id"] in as_of_map:
+                r["as_of"] = as_of_map[it["id"]]
+            rows[it["id"]] = r
+        return {"summary": {"engine": "graph", "version_rules": True} | (summary_extra or {}), "rows": rows}
+
+    calls: list[str] = []
+
+    def fake_judge(q, answer, sources, points, **kw):
+        calls.append(answer)
+        return {"claims": [], "points": [{"point": p, "covered": True} for p in points]}
+
+    monkeypatch.setattr(ra, "load", lambda split, priv=False: [dict(x) for x in items])
+    monkeypatch.setattr(ra, "results_dir", lambda priv: res_dir)
+    monkeypatch.setattr(ra, "PRIVATE_DIR", priv_dir)
+    monkeypatch.setattr(ra, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(ra, "use_cache", lambda folder, roles: nullcontext(None))
+    monkeypatch.setattr(ra, "judge", fake_judge)
+    monkeypatch.setattr(runopts, "confirm_budget", lambda total, args: None)
+
+    p1 = res_dir / "answer-dev.json"
+    p2 = res_dir / "answer-dev-run2.json"
+    p1.write_text(json.dumps(mk_payload("首轮"), ensure_ascii=False), encoding="utf-8")
+    p2.write_text(json.dumps(mk_payload("次轮"), ensure_ascii=False), encoding="utf-8")
+
+    # 1) 多份同实验历史文件：不传 --source 时在模型调用前报错提示 --source
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--reviewed-only", "--no-cache", "--yes"])
+    with pytest.raises(SystemExit, match="--source"):
+        ra.main()
+    assert calls == []
+
+    # 显式指定 --source 选次轮成功，原文件均逐字节不变
+    b1, b2 = p1.read_bytes(), p2.read_bytes()
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--reviewed-only", "--no-cache",
+                                      "--source", str(p2), "--yes"])
+    ra.main()
+    assert calls == ["次轮 [1]", "次轮 [1]"]
+    assert p1.read_bytes() == b1 and p2.read_bytes() == b2
+    p2.unlink()
+    calls.clear()
+
+    # 2) 旧版 summary.retrieval.include_private=true：自动选择与显式 --source 两条路径均在调用前拒绝
+    priv_payload = mk_payload("私密", summary_extra={"retrieval": {"include_private": True}})
+    p1.write_text(json.dumps(priv_payload, ensure_ascii=False), encoding="utf-8")
+    for extra_args in ([], ["--source", str(p1)]):
+        monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--reviewed-only",
+                                          "--no-cache", *extra_args, "--yes"])
+        with pytest.raises(SystemExit, match="公开模式禁止复用"):
+            ra.main()
+    assert calls == []
+
+    # 3) 历史模型/缓存配置脱敏：保留合法模型名与缓存角色，彻底过滤 api_key、连接串与私有路径
+    dirty = mk_payload("脱敏测试", summary_extra={
+        "llm": {
+            "answer": {"provider": "qwen", "model": "synthetic-ans", "api_key": "SYN_SECRET_KEY",
+                       "base_url": "https://user:pass@secret.local/v1"},
+            "rewrite": {"provider": "deepseek", "model": "/private/secret/path"},
+        },
+        "cache": {
+            "path": "/fake_private_dir/cache.jsonl",
+            "rewrite_disk_cache": "current",
+            "llm_call_cache_roles": ["answer", "unknown_role"],
+        },
+    })
+    p1.write_text(json.dumps(dirty, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--reviewed-only", "--no-cache", "--yes"])
+    ra.main()
+    latest_raw = (res_dir / "answer-dev-reviewed-rejudge-run2.json").read_text(encoding="utf-8")
+    latest = json.loads(latest_raw)
+    assert "SYN_SECRET_KEY" not in latest_raw and "/fake_private_dir/" not in latest_raw
+    assert "/private/secret/path" not in latest_raw and "user:pass" not in latest_raw
+    assert latest["summary"]["llm"]["answer"] == {"provider": "qwen", "model": "synthetic-ans"}
+    assert latest["summary"]["generation_config"]["cache"] == {
+        "rewrite_disk_cache": "current", "llm_call_cache_roles": ["answer"],
+    }
+    calls.clear()
+
+    # 4) 启用版本规则且历史 as_of 与当前题明确 as_of 冲突：整批在任何模型调用前终止
+    items[1]["as_of"] = "2028-04-01"
+    p1.write_text(json.dumps(mk_payload("日期冲突", as_of_map={"syn-2": "2027-04-01"}), ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--reviewed-only", "--no-cache", "--yes"])
+    with pytest.raises(SystemExit, match="版本日期冲突"):
+        ra.main()
+    assert calls == []
+
+    # 历史缺少 as_of 或与当前 as_of 一致时保持正常兼容
+    p1.write_text(json.dumps(mk_payload("日期一致", as_of_map={"syn-2": "2028-04-01"}), ensure_ascii=False), encoding="utf-8")
+    ra.main()
+    assert len(calls) == 2
+
+
+def test_concurrent_interleaved_answer_and_retrieval_preserve_both_results(monkeypatch, tmp_path):
+    """并发/交错运行作答与检索入口时，通过原子占位保证两份结果均完整保留，不发生后者覆盖前者；异常退出不留空占位。"""
+    from contextlib import nullcontext
+    from app.retrieval.pipeline import Result
+
+    items = _synthetic_3_items()[:2]
+    res_dir = tmp_path / "concurrent_results"
+    res_dir.mkdir()
+
+    # A. 交错运行 run_answer --judge-only（与 Codex 复现场景一致）
+    src_a = res_dir / "answer-dev.json"
+    src_b = res_dir / "answer-dev-run2.json"
+    mk = lambda txt: {"summary": {"engine": "graph", "version_rules": False}, "rows": {
+        it["id"]: _synthetic_row(it["question"], it["evidence"][0][0]["quote"]) | {"answer": txt} for it in items
+    }}
+    src_a.write_text(json.dumps(mk("首轮回答"), ensure_ascii=False), encoding="utf-8")
+    src_b.write_text(json.dumps(mk("次轮回答"), ensure_ascii=False), encoding="utf-8")
+
+    monkeypatch.setattr(ra, "load", lambda split, priv=False: [dict(x) for x in items])
+    monkeypatch.setattr(ra, "results_dir", lambda priv: res_dir)
+    monkeypatch.setattr(ra, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(ra, "use_cache", lambda folder, roles: nullcontext(None))
+    monkeypatch.setattr(runopts, "confirm_budget", lambda total, args: None)
+
+    reentered = []
+
+    def interleaved_judge(q, answer, sources, points, **kw):
+        if not reentered:
+            reentered.append(True)
+            monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--no-cache",
+                                              "--source", str(src_b), "--yes"])
+            ra.main()
+        return {"claims": [], "points": [{"point": p, "covered": True} for p in points]}
+
+    monkeypatch.setattr(ra, "judge", interleaved_judge)
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--no-cache",
+                                      "--source", str(src_a), "--yes"])
+    ra.main()
+    rejudge_outs = [json.loads(p.read_text(encoding="utf-8")) for p in res_dir.glob("*-rejudge*.json")]
+    assert sorted(d["rows"]["syn-1"]["answer"] for d in rejudge_outs) == ["次轮回答", "首轮回答"]
+
+    # B. 交错运行 run_retrieval：两次交错检索均保留独立输出文件
+    ret_dir = tmp_path / "concurrent_ret"
+    ret_dir.mkdir()
+    monkeypatch.setattr(rr, "load", lambda split, priv=False: [dict(x) for x in items[:1]])
+    monkeypatch.setattr(rr, "results_dir", lambda priv: ret_dir)
+    monkeypatch.setattr(rr, "EVALS_DIR", tmp_path)
+    monkeypatch.setattr(rr, "connect", lambda: nullcontext(object()))
+    monkeypatch.setattr(rr, "build_index", lambda conn, priv: object())
+    monkeypatch.setattr(rr, "get_embedder", lambda model: type("E", (), {"encode": lambda s, t: [[0.0] * 4 for _ in t]})())
+
+    ret_reentered = []
+
+    def interleaved_retrieve(conn, idx, emb, model, q, k, mode, use_rw, priv, has_vec, **kw):
+        if not ret_reentered:
+            ret_reentered.append(True)
+            monkeypatch.setattr(sys, "argv", ["run_retrieval", "dev", "--no-rewrite"])
+            rr.main()
+        return Result([], mode, kw.get("rw") or rw.Rewrite(q))
+
+    monkeypatch.setattr(rr, "retrieve", interleaved_retrieve)
+    monkeypatch.setattr(sys, "argv", ["run_retrieval", "dev", "--no-rewrite"])
+    rr.main()
+    ret_files = sorted(p.name for p in ret_dir.glob("*.json"))
+    assert ret_files == ["dev-hybrid-norewrite-run2.json", "dev-hybrid-norewrite.json"]
+
+    # C. 占位后中途异常退出：自动清理空占位文件，不污染结果目录
+    def failing_retrieve(*a, **kw):
+        raise RuntimeError("simulated db crash")
+
+    monkeypatch.setattr(rr, "retrieve", failing_retrieve)
+    with pytest.raises(RuntimeError, match="simulated db crash"):
+        rr.main()
+    assert sorted(p.name for p in ret_dir.glob("*.json")) == ret_files

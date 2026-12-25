@@ -138,3 +138,207 @@ def test_ablation_main_with_engine_and_answer_writes_results(monkeypatch, tmp_pa
     ablation.main()
     assert settings.agent_engine == "legacy"
     assert (out_dir / "ablation-dev.json").exists()
+
+
+def test_ablation_protects_partial_existing_outputs_and_records_group_overrides(monkeypatch, tmp_path):
+    """T16 二轮第二步：
+    1) 当消融部分输出文件（例如逐组 answer-dev-rewrite.json）已存在时，整组自动另存为 -run2，原文件逐字节不变；
+    2) 各组刻意设置的覆盖配置（如 rewrite 组 versions=False/v23=False 与 verify-short-v 组 versions=True/v23=True）
+       均真实生效并如实记录，不受全局 settings 误导；
+    3) 未知 --only 配置名在调用前明确报错。"""
+    import json
+    import sys
+    from contextlib import nullcontext
+    import pytest
+
+    from app.agent.run import AskResult
+    from app.answer import Answer
+    from app.config import settings
+    from app.retrieval.hits import Hit
+    from app.retrieval.rewrite import Rewrite
+    from evals import ablation, run_answer, run_retrieval, runopts
+
+    item = {
+        "id": "dev-s1", "split": "dev", "type": "fact", "lang": "en",
+        "question": "What is the CVEC fee?", "answerable": True, "private": False,
+        "evidence": [[{"doc_id": "cl-071", "quote": "€105"}]],
+        "answer_points": ["105 euros"], "author": "test", "reviewed": True, "tags": ["exact"],
+    }
+    hit = Hit("cl-071#a:0", 0.9, "The CVEC fee is €105.", "en", "cl-071", "Tuition", ["Tuition", "CVEC"],
+              1, None, None, "active", "public", "https://example.org/cvec", section_id="cl-071#a",
+              chunk_ids=["cl-071#a:0"])
+
+    class FakeEmb:
+        def encode(self, texts):
+            return [[0.0] * 4 for _ in texts]
+
+    seen_opts = []
+
+    def fake_retrieve(conn, idx, emb, model, q, k, mode, use_rewrite, private, has_vec, **kw):
+        from app.retrieval.pipeline import Result
+        return Result([hit], mode, kw.get("rw") or Rewrite(q))
+
+    def fake_answer_question(conn, idx, emb, model, q, opts, rw=None, **kw):
+        seen_opts.append((opts.versions, opts.v1, opts.v23, opts.short_retry, opts.condition_align))
+        src = {"n": 1, "doc_id": "cl-071", "citation": hit.citation, "text": hit.text,
+               "validity": "active", "access": "public", "section_id": hit.section_id,
+               "chunk_ids": list(hit.chunk_ids), "version": "", "version_note": ""}
+        ans = Answer(text="The CVEC fee is €105 [1].", found=True, sources=[src], cited=[1],
+                     context=[src], verify={"v1": opts.v1, "v23": opts.v23, "timing": {"generate_1": 0.05}, "usage": {}})
+        return AskResult(ans, rw or Rewrite(q), [hit], opts.mode, {"retrieve": 0.01, "generate": 0.05})
+
+    monkeypatch.setattr(ablation, "connect", lambda: nullcontext(object()))
+    monkeypatch.setattr(run_answer, "connect", lambda: nullcontext(object()))
+    monkeypatch.setattr(ablation, "build_index", lambda conn, private: object())
+    monkeypatch.setattr(run_answer, "build_index", lambda conn, private: object())
+    monkeypatch.setattr(run_answer, "get_embedder", lambda model: FakeEmb())
+    monkeypatch.setattr(run_retrieval, "get_embedder", lambda model: FakeEmb())
+    monkeypatch.setattr(run_retrieval, "retrieve", fake_retrieve)
+    monkeypatch.setattr(run_answer, "answer_question", fake_answer_question)
+    monkeypatch.setattr(run_answer, "judge", lambda q, a, s, pts, **kw: {
+        "claims": [{"text": a, "citations": [1], "supported": True, "grounded": True}],
+        "points": [{"point": p, "covered": True} for p in pts],
+    })
+    monkeypatch.setattr(ablation, "load", lambda split, private=False: [dict(item)])
+    monkeypatch.setattr(ablation, "load_cache", lambda private: {item["question"]: {"variants": ["CVEC"], "source": "llm"}})
+    monkeypatch.setattr(run_answer, "load_cache", lambda private: {item["question"]: {"variants": ["CVEC"], "source": "llm"}})
+    monkeypatch.setattr(ablation, "save_cache", lambda cache, private: None)
+    monkeypatch.setattr(run_answer, "save_cache", lambda cache, private: None)
+
+    out_dir = tmp_path / "evals" / "results"
+    out_dir.mkdir(parents=True)
+    monkeypatch.setattr(ablation, "EVALS_DIR", tmp_path / "evals")
+    monkeypatch.setattr(ablation, "results_dir", lambda private: out_dir)
+    monkeypatch.setattr(runopts, "LLM_CACHE_DIR", tmp_path / "llm_cache")
+
+    # 未知配置名在调用前明确终止
+    monkeypatch.setattr(sys, "argv", ["evals.ablation", "dev", "--only", "nonexistent_cfg"])
+    with pytest.raises(SystemExit, match="未知的消融配置名"):
+        ablation.main()
+    assert seen_opts == []
+
+    # 预先写入部分已存在输出文件 answer-dev-rewrite.json（主文件 ablation-dev-answer.* 尚不存在）
+    existing_partial = out_dir / "answer-dev-rewrite.json"
+    partial_bytes = b'{"legacy_partial": true}\n'
+    existing_partial.write_bytes(partial_bytes)
+
+    # 打开全局 version_rules 与 verify_condition_align，验证消融各组仍按自身刻意覆盖的配置执行与记录
+    monkeypatch.setattr(settings, "version_rules", True)
+    monkeypatch.setattr(settings, "verify_condition_align", True)
+    monkeypatch.setattr(settings, "agent_engine", "graph")
+
+    monkeypatch.setattr(sys, "argv", ["evals.ablation", "dev", "--only", "rewrite,verify-short-v",
+                                      "--answer", "--no-cache", "--yes"])
+    ablation.main()
+
+    # 原已存在的部分文件逐字节不变，本次整组输出统一另存为 -run2
+    assert existing_partial.read_bytes() == partial_bytes
+    assert not (out_dir / "ablation-dev-answer.json").exists()
+    md_run2 = out_dir / "ablation-dev-answer-run2.md"
+    json_run2 = out_dir / "ablation-dev-answer-run2.json"
+    rw_run2 = out_dir / "answer-dev-rewrite-run2.json"
+    vsv_run2 = out_dir / "answer-dev-verify-short-v-run2.json"
+    assert md_run2.exists() and json_run2.exists() and rw_run2.exists() and vsv_run2.exists()
+
+    # 核对两组实际传入 AskOptions 的差异及报告记录一致性
+    assert seen_opts == [
+        (False, False, False, False, True),   # rewrite 组：versions=False, v1=False, v23=False
+        (True, True, True, True, True),       # verify-short-v 组：versions=True, v1=True, v23=True, short=True
+    ]
+    by_key = {r["key"]: r for r in json.loads(json_run2.read_text(encoding="utf-8"))}
+    rw_ans = by_key["rewrite"]["answer"]
+    vsv_ans = by_key["verify-short-v"]["answer"]
+    assert rw_ans["version_rules"] is False
+    assert rw_ans["condition_align"] is False   # v23=False 时不进入核验节点，实际生效为 False
+    assert rw_ans["generation_config"]["verifier"] == {"v1": False, "v23": False, "retry": None, "short_retry": False}
+    assert vsv_ans["version_rules"] is True
+    assert vsv_ans["condition_align"] is True   # v23=True 且开启 verify_condition_align，实际生效为 True
+    assert vsv_ans["generation_config"]["verifier"] == {"v1": True, "v23": True, "retry": "all", "short_retry": True}
+
+
+def test_ablation_concurrent_interleaved_runs_keep_consistent_group_numbers(monkeypatch, tmp_path):
+    """两个消融实验交错运行时，原子预占整组路径，保证两套结果完整保留且各自的 .md/.json/逐组文件编号一致。"""
+    import json
+    import sys
+    from contextlib import nullcontext
+
+    from app.agent.run import AskResult
+    from app.answer import Answer
+    from app.retrieval.hits import Hit
+    from app.retrieval.rewrite import Rewrite
+    from evals import ablation, run_answer, run_retrieval, runopts
+
+    item = {
+        "id": "dev-s1", "split": "dev", "type": "fact", "lang": "en",
+        "question": "What is the CVEC fee?", "answerable": True, "private": False,
+        "evidence": [[{"doc_id": "cl-071", "quote": "€105"}]],
+        "answer_points": ["105 euros"], "author": "test", "reviewed": True, "tags": ["exact"],
+    }
+    hit = Hit("cl-071#a:0", 0.9, "The CVEC fee is €105.", "en", "cl-071", "Tuition", ["Tuition", "CVEC"],
+              1, None, None, "active", "public", "https://example.org/cvec", section_id="cl-071#a",
+              chunk_ids=["cl-071#a:0"])
+
+    class FakeEmb:
+        def encode(self, texts):
+            return [[0.0] * 4 for _ in texts]
+
+    out_dir = tmp_path / "evals" / "results"
+    reentered = []
+    call_seq = []
+
+    def fake_retrieve(conn, idx, emb, model, q, k, mode, use_rewrite, private, has_vec, **kw):
+        from app.retrieval.pipeline import Result
+        return Result([hit], mode, kw.get("rw") or Rewrite(q))
+
+    def fake_answer_question(conn, idx, emb, model, q, opts, rw=None, **kw):
+        if not reentered:
+            reentered.append(True)
+            monkeypatch.setattr(sys, "argv", ["evals.ablation", "dev", "--only", "rewrite",
+                                              "--answer", "--no-cache", "--yes"])
+            ablation.main()
+        tag = f"run-seq-{len(call_seq) + 1}"
+        call_seq.append(tag)
+        src = {"n": 1, "doc_id": "cl-071", "citation": hit.citation, "text": hit.text,
+               "validity": "active", "access": "public", "section_id": hit.section_id,
+               "chunk_ids": list(hit.chunk_ids), "version": "", "version_note": ""}
+        ans = Answer(text=f"CVEC €105 ({tag}) [1].", found=True, sources=[src], cited=[1],
+                     context=[src], verify={"v1": opts.v1, "v23": opts.v23, "timing": {"generate_1": 0.05}, "usage": {}})
+        return AskResult(ans, rw or Rewrite(q), [hit], opts.mode, {"retrieve": 0.01, "generate": 0.05})
+
+    monkeypatch.setattr(ablation, "connect", lambda: nullcontext(object()))
+    monkeypatch.setattr(run_answer, "connect", lambda: nullcontext(object()))
+    monkeypatch.setattr(ablation, "build_index", lambda conn, private: object())
+    monkeypatch.setattr(run_answer, "build_index", lambda conn, private: object())
+    monkeypatch.setattr(run_answer, "get_embedder", lambda model: FakeEmb())
+    monkeypatch.setattr(run_retrieval, "get_embedder", lambda model: FakeEmb())
+    monkeypatch.setattr(run_retrieval, "retrieve", fake_retrieve)
+    monkeypatch.setattr(run_answer, "answer_question", fake_answer_question)
+    monkeypatch.setattr(run_answer, "judge", lambda q, a, s, pts, **kw: {
+        "claims": [{"text": a, "citations": [1], "supported": True, "grounded": True}],
+        "points": [{"point": p, "covered": True} for p in pts],
+    })
+    monkeypatch.setattr(ablation, "load", lambda split, private=False: [dict(item)])
+    monkeypatch.setattr(ablation, "load_cache", lambda private: {item["question"]: {"variants": ["CVEC"], "source": "llm"}})
+    monkeypatch.setattr(run_answer, "load_cache", lambda private: {item["question"]: {"variants": ["CVEC"], "source": "llm"}})
+    monkeypatch.setattr(ablation, "save_cache", lambda cache, private: None)
+    monkeypatch.setattr(run_answer, "save_cache", lambda cache, private: None)
+    monkeypatch.setattr(ablation, "EVALS_DIR", tmp_path / "evals")
+    monkeypatch.setattr(ablation, "results_dir", lambda private: out_dir)
+    monkeypatch.setattr(runopts, "LLM_CACHE_DIR", tmp_path / "llm_cache")
+
+    monkeypatch.setattr(sys, "argv", ["evals.ablation", "dev", "--only", "rewrite",
+                                      "--answer", "--no-cache", "--yes"])
+    ablation.main()
+
+    expected_files = {
+        "ablation-dev-answer.md",
+        "ablation-dev-answer.json",
+        "answer-dev-rewrite.json",
+        "ablation-dev-answer-run2.md",
+        "ablation-dev-answer-run2.json",
+        "answer-dev-rewrite-run2.json",
+    }
+    assert {p.name for p in out_dir.iterdir()} == expected_files
+    a1 = json.loads((out_dir / "answer-dev-rewrite.json").read_text(encoding="utf-8"))["rows"]["dev-s1"]["answer"]
+    a2 = json.loads((out_dir / "answer-dev-rewrite-run2.json").read_text(encoding="utf-8"))["rows"]["dev-s1"]["answer"]
+    assert {a1, a2} == {"CVEC €105 (run-seq-1) [1].", "CVEC €105 (run-seq-2) [1]."}

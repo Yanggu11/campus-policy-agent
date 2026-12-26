@@ -17,11 +17,22 @@ from pydantic import BaseModel, Field
 
 from app.agent.chat import MAX_MESSAGE_CHARS, ChatError, ChatService, ChatTurnOutput
 from app.agent.run import AskOptions, AskResult, Engine, answer_question
+from app.agent.single_turn import (
+    DirectConfigError,
+    DirectUnavailableError,
+    SingleTurnConfig,
+    answer_direct,
+    direct_single_turn_config,
+    graph_single_turn_config,
+    has_direct_vectors,
+    validate_formal_profile,
+    verify_index_digest,
+)
 from app.answer import _SAFE_FORMAT_REASONS, _TRUSTED_ERROR_CODES
 from app.config import settings
 from app.db import connect
 from app.feedback import record, router as feedback_router
-from app.llm import collect, check_llm_config, has_key, llm_summary
+from app.llm import bypass_cache, collect, check_llm_config, has_key, llm_summary
 from app.retrieval.bm25 import BM25Index, build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import Mode, retrieve
@@ -150,6 +161,10 @@ def has_embeddings(conn) -> bool:
                         (settings.embedding_model,)).fetchone()[0]
 
 
+def has_direct_embeddings(conn) -> bool:
+    return has_direct_vectors(conn, settings.embedding_model, settings.include_private)
+
+
 @app.get("/search")
 def search(q: str = Query(..., min_length=1, description="问题或关键词，中英法都可以"),
            k: int = Query(5, ge=1, le=20),
@@ -172,6 +187,8 @@ def search(q: str = Query(..., min_length=1, description="问题或关键词，�
 
 
 _SAFE_STREAM_ERROR_CODES = frozenset({
+    "DirectConfigError",
+    "DirectUnavailableError",
     "RuntimeError",
     "ValueError",
     "TypeError",
@@ -230,18 +247,24 @@ def _sanitize_warnings(warnings: list[str] | None) -> list[str]:
 
 def _safe_stream_error(exc: Exception) -> dict:
     """未捕获异常的脱敏错误载荷（仅保留白名单内的异常类型名，绝不暴露 str(exc)）。"""
+    if isinstance(exc, DirectConfigError):
+        return {"code": "DirectConfigError", "error": "单轮直答配置不符（例如 k 必须为 6 或配置冲突），请检查参数"}
+    if isinstance(exc, DirectUnavailableError):
+        return {"code": "DirectUnavailableError", "error": "单轮纯向量模式不可用（缺少可用向量、向量模型不符或索引摘要不符），未自动切换路径"}
     code = type(exc).__name__
     if code not in _SAFE_STREAM_ERROR_CODES:
         code = "InternalError"
     return {"code": code, "error": f"服务端处理请求失败（{code}），请稍后重试"}
 
 
-def _build_ask_payload(q: str, r: AskResult, engine: Engine) -> dict:
+def _build_ask_payload(q: str, r: AskResult, engine: Engine, *, as_of: date | None = None) -> dict:
     """/ask 与 /ask/stream 共用的最终响应结构，确保同步和流式返回一致。"""
     ans = r.answer
+    eff_as_of = as_of or r.as_of or date.today()
     return {
         "query": q,
         "engine": engine,
+        "as_of": eff_as_of.isoformat(),
         "answer": ans.text,
         "found": ans.found,
         "sources": ans.sources,
@@ -253,31 +276,130 @@ def _build_ask_payload(q: str, r: AskResult, engine: Engine) -> dict:
     }
 
 
+def _resolve_single_turn_branch(
+    k: int | None,
+    as_of: date | None,
+    engine: Engine | None,
+) -> tuple[str, SingleTurnConfig | Engine]:
+    """/ask 与 /ask/stream 共用的显式路径解析与前置配置校验（在获取 BM25 索引前识别 A）。
+
+    - 解析为 direct（A）：构造共用单轮 A 配置（k 必须为 6，版本规则独立固定为 False，缺省基准日 2026-12-11）。
+    - 显式传 engine=graph（C）：构造共用单轮 C 配置（关闭版本规则/条件核验/工具，缺省基准日 2026-12-11）。
+    - 未传 engine 或显式传 legacy/agent：保留既有客户端兼容行为。
+    """
+    eff_engine: Engine = engine if engine is not None else settings.agent_engine  # type: ignore[assignment]
+    if eff_engine == "direct":
+        cfg = direct_single_turn_config(
+            k=k,
+            include_private=settings.include_private,
+            as_of=as_of,
+        )
+        if cfg.strict_profile:
+            validate_formal_profile(cfg)
+        return "direct", cfg
+    if engine == "graph":
+        cfg = graph_single_turn_config(
+            k=k,
+            include_private=settings.include_private,
+            as_of=as_of,
+        )
+        if cfg.strict_profile:
+            validate_formal_profile(cfg)
+        return "graph_explicit", cfg
+    return "standard", eff_engine
+
+
+def _execute_single_turn(
+    conn: psycopg.Connection,
+    q: str,
+    k: int | None,
+    as_of: date | None,
+    engine: Engine | None,
+    branch: tuple[str, SingleTurnConfig | Engine],
+    *,
+    on_event=None,
+) -> tuple[AskResult, Engine, date]:
+    """/ask 与 /ask/stream 共用的执行分支；direct 路径绝不调用 get_index() 或 prepare_question()。"""
+    kind, spec = branch
+    if kind == "direct":
+        assert isinstance(spec, SingleTurnConfig)
+        r = answer_direct(
+            conn,
+            embedder,
+            settings.embedding_model,
+            q,
+            spec,
+            has_vectors=has_direct_embeddings(conn),
+            on_event=on_event,
+        )
+        return r, "direct", spec.as_of
+    if kind == "graph_explicit":
+        assert isinstance(spec, SingleTurnConfig)
+        if spec.expected_index_digest:
+            verify_index_digest(conn, settings.embedding_model, spec.include_private, spec.expected_index_digest)
+        opts = AskOptions(
+            k=spec.k,
+            include_private=spec.include_private,
+            has_vectors=has_embeddings(conn),
+            mode="hybrid",
+            use_rewrite=True,
+            dedupe=True,
+            versions=False,
+            as_of=spec.as_of,
+            v1=True,
+            v23=True,
+            retry="all",
+            short_retry=True,
+            engine="graph",
+            condition_align=False,
+            function_calling=False,
+        )
+        with bypass_cache():
+            r = answer_question(conn, get_index(), embedder, settings.embedding_model, q, opts, on_event=on_event)
+        return r, "graph", spec.as_of
+    opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of, engine=engine)
+    r = answer_question(conn, get_index(), embedder, settings.embedding_model, q, opts, on_event=on_event)
+    return r, opts.engine, as_of or date.today()
+
+
 def _sse_frame(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 @app.get("/ask")
 def ask(q: str = Query(..., min_length=1, description="问题，中英法都可以；用提问的语言回答"),
-        k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6"),
-        as_of: date | None = Query(None, description="按哪天判断版本状态（比如问去年的规定），默认今天"),
-        engine: Engine | None = Query(None, description="可选覆盖编排引擎：legacy / graph / agent，默认沿用 AGENT_ENGINE"),
+        k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6（direct 模式固定为 6）"),
+        as_of: date | None = Query(None, description="按哪天判断版本状态；单轮 direct/graph 显式路径缺省 2026-12-11"),
+        engine: Engine | None = Query(None, description="可选覆盖编排引擎：direct / graph / legacy / agent，默认沿用 AGENT_ENGINE"),
         response: Response = None) -> dict:
     """检索 → 生成带引用的回答。回答里的 [n] 对应 sources 里同编号的出处。"""
-    with connect() as conn, collect() as calls:
-        opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of, engine=engine)
-        r = answer_question(conn, get_index(), embedder, settings.embedding_model, q, opts)
+    try:
+        branch = _resolve_single_turn_branch(k, as_of, engine)
+    except DirectConfigError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    try:
+        with connect() as conn, collect() as calls:
+            r, used_engine, eff_as_of = _execute_single_turn(conn, q, k, as_of, engine, branch)
+    except DirectConfigError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except DirectUnavailableError as exc:
+        raise HTTPException(503, str(exc)) from exc
     if response is not None:
         response.headers["Cache-Control"] = "no-store"
-    return record(_build_ask_payload(q, r, opts.engine), calls)
+    return record(_build_ask_payload(q, r, used_engine, as_of=eff_as_of), calls)
 
 
 @app.get("/ask/stream")
 def ask_stream(q: str = Query(..., min_length=1, description="问题，中英法都可以；用提问的语言回答"),
-               k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6"),
-               as_of: date | None = Query(None, description="按哪天判断版本状态，默认今天"),
-               engine: Engine | None = Query(None, description="可选覆盖编排引擎：legacy / graph / agent，默认沿用 AGENT_ENGINE")) -> StreamingResponse:
+               k: int = Query(None, ge=1, le=10, description="给大模型看几条检索结果，默认 6（direct 模式固定为 6）"),
+               as_of: date | None = Query(None, description="按哪天判断版本状态；单轮 direct/graph 显式路径缺省 2026-12-11"),
+               engine: Engine | None = Query(None, description="可选覆盖编排引擎：direct / graph / legacy / agent，默认沿用 AGENT_ENGINE")) -> StreamingResponse:
     """SSE 进度流版问答：按真实执行阶段推送 stage 事件，结束时推送与 /ask 结构一致的 done 事件（异常时推送脱敏 error 事件）。"""
+    try:
+        branch = _resolve_single_turn_branch(k, as_of, engine)
+    except DirectConfigError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
     ev_queue: queue.Queue[tuple[str, dict] | None] = queue.Queue()
     cancelled = threading.Event()
 
@@ -288,12 +410,12 @@ def ask_stream(q: str = Query(..., min_length=1, description="问题，中英法
     def worker() -> None:
         try:
             with connect() as conn, collect() as calls:
-                opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of, engine=engine)
-                r = answer_question(
-                    conn, get_index(), embedder, settings.embedding_model, q, opts,
+                r, used_engine, eff_as_of = _execute_single_turn(
+                    conn, q, k, as_of, engine, branch,
                     on_event=lambda ev: push("stage", ev),
                 )
-            push("done", record(_build_ask_payload(q, r, opts.engine), calls))
+            if not cancelled.is_set():
+                push("done", record(_build_ask_payload(q, r, used_engine, as_of=eff_as_of), calls))
         except Exception as exc:  # noqa: BLE001  SSE 流内不能裸抛栈或原文，统一转脱敏 error 事件
             push("error", _safe_stream_error(exc))
         finally:

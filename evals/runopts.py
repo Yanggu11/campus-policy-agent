@@ -219,7 +219,10 @@ def validate_unique_items(items: list[dict]) -> None:
 
 def effective_retrieval_config(*, mode: str, k: int, use_rewrite: bool, dedupe: bool,
                                versions: bool, include_private: bool,
-                               diag_k: int | None = None, refresh: bool | None = None) -> dict:
+                               diag_k: int | None = None, refresh: bool | None = None,
+                               candidates: int | None = None, direct_vector: bool | None = None,
+                               table_branch: bool | None = None, rrf: bool | None = None,
+                               diversify: bool | None = None) -> dict:
     """记录实际执行的检索配置（不含密钥或任何文件系统路径）。"""
     cfg: dict = {
         "mode": mode,
@@ -230,6 +233,16 @@ def effective_retrieval_config(*, mode: str, k: int, use_rewrite: bool, dedupe: 
         "embedding_model": settings.embedding_model,
         "include_private": bool(include_private),
     }
+    if candidates is not None:
+        cfg["candidates"] = int(candidates)
+    if direct_vector is not None:
+        cfg["direct_vector"] = bool(direct_vector)
+    if table_branch is not None:
+        cfg["table_branch"] = bool(table_branch)
+    if rrf is not None:
+        cfg["rrf"] = bool(rrf)
+    if diversify is not None:
+        cfg["diversify"] = bool(diversify)
     if diag_k is not None:
         cfg["diag_k"] = int(diag_k)
     if refresh is not None:
@@ -241,21 +254,64 @@ def effective_generation_config(*, engine: str, mode: str, k: int, use_rewrite: 
                                 versions: bool, v1: bool, v23: bool, retry: str | None, short_retry: bool,
                                 condition_align: bool, function_calling: bool, include_private: bool,
                                 cache_roles_used: set[str], rewrite_cache_mode: str,
-                                timing: bool = False) -> dict:
+                                timing: bool = False, candidates: int | None = None,
+                                default_as_of: str | None = None, max_format_retries: int | None = None,
+                                local_answer_cache: bool | None = None,
+                                live_rewrite_used_for_retrieval: bool | None = None,
+                                rewrite_memory_cache: bool | None = None,
+                                single_turn_path: str | None = None,
+                                system_sha256: str | None = None,
+                                expected_index_digest: str | None = None) -> dict:
     """按真实执行路径记录生效的生成阶段配置（排除密钥与私有路径）。"""
+    is_direct = engine == "direct"
+    if is_direct:
+        mode = "vector"
+        use_rewrite = False
+        dedupe = False
+        v1 = False
+        v23 = False
+        condition_align = False
+        function_calling = False
     eff_fc = bool(engine == "agent" and function_calling)
     eff_cond = bool(v23 and condition_align)
     eff_retry = retry if (v1 and not eff_fc) else None
     eff_short = bool(short_retry and v1 and not eff_fc)
     llm_cfg = llm_summary()
-    prof_name = current_profile()[0] if use_rewrite else None
+    use_disk_rw = use_rewrite and rewrite_cache_mode != "disabled"
+    prof_name = current_profile()[0] if use_disk_rw else None
     active_cache_roles = sorted(
         r for r in cache_roles_used
         if r in ("rewrite", "answer")
+        and not is_direct
         and not (r == "answer" and eff_fc)
         and not (r == "rewrite" and not use_rewrite)
     )
-    return {
+    ret_extra = {}
+    if is_direct:
+        ret_extra = {
+            "candidates": 36 if candidates is None else int(candidates),
+            "direct_vector": True,
+            "table_branch": False,
+            "rrf": False,
+            "diversify": False,
+        }
+    elif candidates is not None:
+        ret_extra = {"candidates": int(candidates)}
+
+    cache_cfg: dict = {
+        "rewrite_disk_cache": rewrite_cache_mode if use_rewrite else "disabled",
+        "rewrite_profile": prof_name,
+        "llm_call_cache_roles": active_cache_roles,
+        "timing_live_rewrite": bool(timing and use_rewrite),
+    }
+    if local_answer_cache is not None or is_direct:
+        cache_cfg["local_answer_cache"] = False if is_direct else bool(local_answer_cache)
+    if live_rewrite_used_for_retrieval is not None:
+        cache_cfg["live_rewrite_used_for_retrieval"] = bool(live_rewrite_used_for_retrieval)
+    if rewrite_memory_cache is not None:
+        cache_cfg["rewrite_memory_cache"] = bool(rewrite_memory_cache)
+
+    out: dict = {
         "engine": engine,
         "version_rules": bool(versions),
         "condition_align": eff_cond,
@@ -269,19 +325,26 @@ def effective_generation_config(*, engine: str, mode: str, k: int, use_rewrite: 
         "retrieval": effective_retrieval_config(
             mode=mode, k=k, use_rewrite=use_rewrite, dedupe=dedupe,
             versions=versions, include_private=include_private,
+            **ret_extra,
         ),
         "answer_max_tokens": int(settings.answer_max_tokens),
         "llm": {
             "rewrite": llm_cfg["rewrite"] if use_rewrite else None,
             "answer": llm_cfg["answer"],
         },
-        "cache": {
-            "rewrite_disk_cache": rewrite_cache_mode if use_rewrite else "disabled",
-            "rewrite_profile": prof_name,
-            "llm_call_cache_roles": active_cache_roles,
-            "timing_live_rewrite": bool(timing and use_rewrite),
-        },
+        "cache": cache_cfg,
     }
+    if single_turn_path is not None:
+        out["single_turn_path"] = single_turn_path
+    if default_as_of is not None:
+        out["default_as_of"] = default_as_of
+    if max_format_retries is not None:
+        out["max_format_retries"] = int(max_format_retries)
+    if system_sha256 is not None:
+        out["system_sha256"] = system_sha256
+    if expected_index_digest:
+        out["expected_index_digest"] = expected_index_digest[:12]
+    return out
 
 
 def effective_judge_config(*, cache_roles_used: set[str], include_private: bool) -> dict:
@@ -355,7 +418,8 @@ def _sanitize_cache_config(val):
     if "llm_call_cache_roles" in val and isinstance(val["llm_call_cache_roles"], list):
         roles = sorted({r for r in val["llm_call_cache_roles"] if isinstance(r, str) and r in _ALLOWED_CACHE_ROLES})
         cleaned["llm_call_cache_roles"] = roles
-    for bk in ("timing_live_rewrite", "refresh", "judge_cache_enabled"):
+    for bk in ("timing_live_rewrite", "refresh", "judge_cache_enabled",
+               "local_answer_cache", "live_rewrite_used_for_retrieval", "rewrite_memory_cache"):
         if bk in val and isinstance(val[bk], bool):
             cleaned[bk] = val[bk]
     return cleaned if cleaned else "unknown"

@@ -1487,7 +1487,8 @@
           <label for="engine-select" id="engine-label">执行引擎：</label>
           <select id="engine-select" name="engine" aria-label="Execution engine">
             <option value="" id="opt-engine-default">默认 (graph)</option>
-            <option value="graph" id="opt-engine-graph">G1 · LangGraph 状态图</option>
+            <option value="direct" id="opt-engine-direct">A · 纯向量直答 (direct)</option>
+            <option value="graph" id="opt-engine-graph">C · G1 状态图 (graph)</option>
             <option value="legacy" id="opt-engine-legacy">Legacy 独立基线（回滚）</option>
             <option value="agent" id="opt-engine-agent">G2 · 工具自主选择（实验）</option>
           </select>
@@ -1622,6 +1623,9 @@
 const $ = (id) => document.getElementById(id);
 const PREVIEW = 300;
 const ACADEMIC_YEARS = ["2024-25", "2025-26", "2026-27", "2027-28"];
+const SINGLE_TURN_DEFAULT_ENGINE = "";   // 正式切换单轮默认 A 时改为 "direct"（当前保持现行默认不变）
+const SINGLE_TURN_DEFAULT_AS_OF = "2026-12-11";
+const ALLOWED_ENGINES = ["direct", "graph", "legacy", "agent"];
 
 const I18N = {
   zh: {
@@ -1635,13 +1639,32 @@ const I18N = {
     asofLabel: "按日期查看版本状态（可选）：",
     asofReset: "恢复今天",
     asofHint: "默认按今天判断文档适用性",
+    asofSingleTurnDefault: (d) => `未选日期时，单轮默认基准日为 ${d}`,
     asofActive: (d) => `当前按 ${d} 判断文档版本适用性`,
+    asofEffectiveBadge: (d) => `生效基准日：${d}`,
     engineLabel: "执行引擎：",
     engineDefault: (eng) => `默认 (${eng || "graph"})`,
+    engineDirect: "A · 纯向量直答 (direct)",
     engineLegacy: "Legacy 独立基线（回滚）",
-    engineGraph: "G1 · LangGraph 状态图",
+    engineGraph: "C · G1 状态图 (graph)",
     engineAgent: "G2 · 工具自主选择（实验）",
-    engineNames: { legacy: "Legacy", graph: "G1 状态图", agent: "G2 工具选择" },
+    engineNames: { direct: "A · 纯向量直答", legacy: "Legacy", graph: "C · G1 状态图", agent: "G2 工具选择" },
+    engineHistoricalDefault: "历史默认",
+    pillDirectAnswer: "纯向量直接回答",
+    stepDirectRetrieve: "纯向量检索（原问编码一次，取前 6 条）",
+    stepDirectRetrieveDetail: "纯向量检索（36 取 6，仅权限与校区过滤；不改写、无 BM25、无融合或去重）",
+    stepDirectGenerate: "直接生成回答",
+    stepDirectGenerateDetail: (found) => found ? "使用标准直接生成提示词完成单次回答（无补查或核验重写）" : "未找到直接依据，按无证据规则返回",
+    liveDirectRunning: {
+      retrieve: "正在执行纯向量检索…",
+      generate: "正在直接生成回答…",
+    },
+    liveDirectTitle: {
+      retrieve: "纯向量检索",
+      generate: "直接生成回答",
+    },
+    timingSummaryDirect: (r, g) => `检索 ${r}s · 生成 ${g}s`,
+    streamIncompleteMsg: "流式连接在完成前中断或返回空流（已阻止自动重复提交，请确认后手动重试）",
     clarificationPill: "存在并行适用版本，请确认所属批次 / 学年",
     traceMetaCalls: (calls, rounds) => `模型调用 ${calls} 次 · 补查 ${rounds} 轮`,
     stopReasonLabel: (r) => `停止原因：${r}`,
@@ -1871,13 +1894,32 @@ const I18N = {
     asofLabel: "Check policy versions as of (optional):",
     asofReset: "Reset to today",
     asofHint: "Defaults to today's date for version validity",
+    asofSingleTurnDefault: (d) => `Defaults to single-turn benchmark date ${d} when unset`,
     asofActive: (d) => `Evaluating version applicability as of ${d}`,
+    asofEffectiveBadge: (d) => `Effective date: ${d}`,
     engineLabel: "Engine:",
     engineDefault: (eng) => `Default (${eng || "graph"})`,
+    engineDirect: "A · Direct Vector (direct)",
     engineLegacy: "Legacy Baseline (Rollback)",
-    engineGraph: "G1 · LangGraph Baseline",
+    engineGraph: "C · G1 LangGraph (graph)",
     engineAgent: "G2 · Autonomous Tools (Exp.)",
-    engineNames: { legacy: "Legacy", graph: "G1 Graph", agent: "G2 Agent" },
+    engineNames: { direct: "A · Direct Vector", legacy: "Legacy", graph: "C · G1 Graph", agent: "G2 Agent" },
+    engineHistoricalDefault: "Historical default",
+    pillDirectAnswer: "Direct Vector Answer",
+    stepDirectRetrieve: "Direct Vector Retrieval (1 query embed, top 6)",
+    stepDirectRetrieveDetail: "Pure vector search (36 -> 6, access & campus filtered; no rewrite, BM25, fusion, or dedupe)",
+    stepDirectGenerate: "Direct Answer Generation",
+    stepDirectGenerateDetail: (found) => found ? "Single direct generation pass (no retry retrieval or verifier rewrite)" : "No direct evidence found; returned refusal",
+    liveDirectRunning: {
+      retrieve: "Running direct vector retrieval…",
+      generate: "Generating direct answer…",
+    },
+    liveDirectTitle: {
+      retrieve: "Direct Vector Retrieval",
+      generate: "Direct Answer Generation",
+    },
+    timingSummaryDirect: (r, g) => `Retrieve ${r}s · Generate ${g}s`,
+    streamIncompleteMsg: "Stream ended before completion or returned empty (automatic duplicate submission blocked; retry manually if needed)",
     clarificationPill: "Parallel versions apply — confirm your cohort / year",
     traceMetaCalls: (calls, rounds) => `${calls} LLM call${calls === 1 ? "" : "s"} · ${rounds} tool round${rounds === 1 ? "" : "s"}`,
     stopReasonLabel: (r) => `Stop reason: ${r}`,
@@ -2107,13 +2149,32 @@ const I18N = {
     asofLabel: "Vérifier les versions à la date du (optionnel) :",
     asofReset: "Aujourd'hui",
     asofHint: "Par défaut, la validité est évaluée à la date du jour",
+    asofSingleTurnDefault: (d) => `Date de référence par défaut (question unique) : ${d}`,
     asofActive: (d) => `Validité des versions évaluée au ${d}`,
+    asofEffectiveBadge: (d) => `Date effective : ${d}`,
     engineLabel: "Moteur :",
     engineDefault: (eng) => `Défaut (${eng || "graph"})`,
+    engineDirect: "A · Vecteur direct (direct)",
     engineLegacy: "Legacy (repli indépendant)",
-    engineGraph: "G1 · Graphe LangGraph",
+    engineGraph: "C · G1 Graphe (graph)",
     engineAgent: "G2 · Outils autonomes (exp.)",
-    engineNames: { legacy: "Legacy", graph: "G1 Graphe", agent: "G2 Agent" },
+    engineNames: { direct: "A · Vecteur direct", legacy: "Legacy", graph: "C · G1 Graphe", agent: "G2 Agent" },
+    engineHistoricalDefault: "Défaut historique",
+    pillDirectAnswer: "Réponse directe (vecteur)",
+    stepDirectRetrieve: "Recherche vectorielle directe (1 encodage, top 6)",
+    stepDirectRetrieveDetail: "Recherche vectorielle pure (36 -> 6, filtrage d'accès et campus ; sans reformulation, BM25 ni fusion)",
+    stepDirectGenerate: "Génération directe",
+    stepDirectGenerateDetail: (found) => found ? "Génération directe unique (sans relance ni réécriture)" : "Aucune preuve directe ; refus retourné",
+    liveDirectRunning: {
+      retrieve: "Recherche vectorielle directe en cours…",
+      generate: "Génération directe de la réponse…",
+    },
+    liveDirectTitle: {
+      retrieve: "Recherche vectorielle directe",
+      generate: "Génération directe",
+    },
+    timingSummaryDirect: (r, g) => `Recherche ${r}s · Génération ${g}s`,
+    streamIncompleteMsg: "Flux interrompu avant la fin ou vide (renvoi automatique bloqué ; réessayez manuellement si besoin)",
     clarificationPill: "Versions parallèles — vérifiez votre promotion / année",
     traceMetaCalls: (calls, rounds) => `${calls} appel${calls > 1 ? "s" : ""} LLM · ${rounds} tour${rounds > 1 ? "s" : ""} d'outils`,
     stopReasonLabel: (r) => `Motif d'arrêt : ${r}`,
@@ -2409,6 +2470,7 @@ function applyLocale() {
   $("engine-label").textContent = L.engineLabel;
   const defEng = (state.health && state.health.agent_engine) || "graph";
   $("opt-engine-default").textContent = L.engineDefault(defEng);
+  $("opt-engine-direct").textContent = L.engineDirect;
   $("opt-engine-legacy").textContent = L.engineLegacy;
   $("opt-engine-graph").textContent = L.engineGraph;
   $("opt-engine-agent").textContent = L.engineAgent;
@@ -2455,8 +2517,15 @@ function applyLocale() {
 function updateAsOfHint() {
   const L = t();
   const v = $("as-of").value;
+  const eng = $("engine-select").value;
   $("asof-reset").hidden = !v;
-  $("asof-hint").textContent = v ? L.asofActive(v) : L.asofHint;
+  if (v) {
+    $("asof-hint").textContent = L.asofActive(v);
+  } else if (eng === "direct" || eng === "graph") {
+    $("asof-hint").textContent = L.asofSingleTurnDefault(SINGLE_TURN_DEFAULT_AS_OF);
+  } else {
+    $("asof-hint").textContent = L.asofHint;
+  }
 }
 
 function renderExamples() {
@@ -2691,13 +2760,14 @@ function buildSourceCard(s, opts = {}) {
   return card;
 }
 
-function renderSources(sources) {
+function renderSources(sources, effectiveAsOf = "") {
   const L = t();
   const list = $("source-list");
   list.replaceChildren();
   $("sources-count").textContent = sources.length ? L.sourcesCount(sources.length) : "";
+  const asOfUse = effectiveAsOf || state.lastAsOf;
   for (const s of sources) {
-    list.append(buildSourceCard(s, { idPrefix: "src-", asOf: state.lastAsOf, backTargetId: "answer" }));
+    list.append(buildSourceCard(s, { idPrefix: "src-", asOf: asOfUse, backTargetId: "answer" }));
   }
   $("sources").hidden = sources.length === 0;
 }
@@ -2840,9 +2910,16 @@ function renderOutcomeAndTrace(data) {
   const traceBadges = $("trace-badges");
   traceBadges.replaceChildren();
 
-  const finalSuff = v ? (v.used_retry && v.sufficiency_after ? v.sufficiency_after : v.sufficiency) : null;
+  const engKey = (data && data.engine) || (v && v.engine) || "";
+  const isDirect = engKey === "direct";
+  const engLabel = engKey ? (L.engineNames[engKey] || engKey) : L.engineHistoricalDefault;
+  const effectiveAsOf = (data && data.as_of) || (v && v.as_of) || state.lastAsOf || "";
+
+  const finalSuff = (!isDirect && v) ? (v.used_retry && v.sufficiency_after ? v.sufficiency_after : v.sufficiency) : null;
   if (!data.error) {
-    if (finalSuff === "full") {
+    if (isDirect) {
+      outcome.append(el("span", "pill " + (data.found ? "ok" : "neutral"), data.found ? L.pillDirectAnswer : L.pillNone));
+    } else if (finalSuff === "full") {
       outcome.append(el("span", "pill ok", L.pillFull));
     } else if (finalSuff === "partial") {
       outcome.append(el("span", "pill warn", L.pillPartial));
@@ -2851,18 +2928,17 @@ function renderOutcomeAndTrace(data) {
     }
   }
 
-  if (v && v.retrieval_retry && (!Array.isArray(v.tool_calls) || v.tool_calls.length === 0)) {
+  // 始终展示实际执行路径；旧记录缺失 engine 字段时标为「历史默认」，绝不冒充 A (direct)
+  outcome.append(el("span", "pill neutral", engLabel));
+  traceBadges.append(el("span", "pill neutral", engLabel));
+
+  if (!isDirect && v && v.retrieval_retry && (!Array.isArray(v.tool_calls) || v.tool_calls.length === 0)) {
     const label = v.retry_added > 0 ? L.pillRetried(v.retry_added) : L.pillRetriedNoAdd;
     outcome.append(el("span", "pill info", label));
     traceBadges.append(el("span", "pill info", label));
   }
 
-  const engKey = (data && data.engine) || (v && v.engine) || "";
-  if (engKey) {
-    traceBadges.append(el("span", "pill neutral", L.engineNames[engKey] || engKey));
-  }
-
-  const toolCalls = (v && Array.isArray(v.tool_calls)) ? v.tool_calls : [];
+  const toolCalls = (!isDirect && v && Array.isArray(v.tool_calls)) ? v.tool_calls : [];
   if (toolCalls.length > 0) {
     const addedTotal = toolCalls.reduce((sum, tc) => sum + (typeof tc.added === "number" ? tc.added : 0), 0);
     const label = addedTotal > 0 ? L.pillRetried(addedTotal) : L.pillRetriedNoAdd;
@@ -2870,17 +2946,17 @@ function renderOutcomeAndTrace(data) {
     traceBadges.append(el("span", "pill info", label));
   }
 
-  if (v && v.stop_reason && v.stop_reason !== "full") {
+  if (!isDirect && v && v.stop_reason && v.stop_reason !== "full") {
     const stopText = L.stopReasonMap[v.stop_reason] || v.stop_reason;
     const stopCls = (v.stop_reason === "error" || v.stop_reason === "budget") ? "warn" : "neutral";
     traceBadges.append(el("span", "pill " + stopCls, stopText));
   }
 
-  if (v && v.needs_clarification) {
+  if (!isDirect && v && v.needs_clarification) {
     outcome.append(el("span", "pill info", L.clarificationPill));
   }
 
-  if (v && v.v23 && Array.isArray(v.issues_first)) {
+  if (!isDirect && v && v.v23 && Array.isArray(v.issues_first)) {
     const leftCount = Array.isArray(v.issues_left) ? v.issues_left.length : 0;
     if (v.issues_first.length === 0 && leftCount === 0) {
       outcome.append(el("span", "pill ok", L.pillCheckPass));
@@ -2896,7 +2972,7 @@ function renderOutcomeAndTrace(data) {
 
   // Missing details box for partial answers
   const missingBox = $("missing-box");
-  const missingList = (v && Array.isArray(v.missing)) ? v.missing.filter(Boolean) : [];
+  const missingList = (!isDirect && v && Array.isArray(v.missing)) ? v.missing.filter(Boolean) : [];
   if (!data.error && finalSuff === "partial" && missingList.length) {
     missingBox.replaceChildren(el("div", "missing-box-title", L.partialTitle));
     const ul = el("ul");
@@ -2910,32 +2986,28 @@ function renderOutcomeAndTrace(data) {
   // Timing header
   const hasTiming = typeof timing.retrieve === "number" || typeof timing.generate === "number";
   $("timing").textContent = hasTiming
-    ? L.timingSummary(fmtSec(timing.retrieve, true), fmtSec(timing.generate, true))
+    ? (isDirect
+        ? L.timingSummaryDirect(fmtSec(timing.retrieve, true), fmtSec(timing.generate, true))
+        : L.timingSummary(fmtSec(timing.retrieve, true), fmtSec(timing.generate, true)))
     : "";
-  $("answer-meta-right").textContent = state.lastAsOf ? L.asofActive(state.lastAsOf) : "";
+  $("answer-meta-right").textContent = effectiveAsOf ? L.asofEffectiveBadge(effectiveAsOf) : "";
 
-  // Meta bar inside trace (engine / LLM call count / rounds / stop_reason)
+  // Meta bar inside trace (engine / effective date / LLM call count / rounds / stop_reason)
   const traceMeta = $("trace-meta");
   traceMeta.replaceChildren();
-  const hasMeta = Boolean(
-    engKey ||
-    (v && typeof v.llm_calls === "number") ||
-    (v && v.stop_reason)
-  );
-  if (hasMeta) {
-    if (engKey) traceMeta.append(el("span", "pill neutral", L.engineNames[engKey] || engKey));
-    if (v && typeof v.llm_calls === "number") {
-      const rCount = typeof v.rounds === "number" ? v.rounds : 0;
-      traceMeta.append(el("span", "", L.traceMetaCalls(v.llm_calls, rCount)));
-    }
-    if (v && v.stop_reason) {
-      const sLabel = L.stopReasonMap[v.stop_reason] || v.stop_reason;
-      traceMeta.append(el("span", "", L.stopReasonLabel(sLabel)));
-    }
-    traceMeta.hidden = false;
-  } else {
-    traceMeta.hidden = true;
+  traceMeta.append(el("span", "pill neutral", engLabel));
+  if (effectiveAsOf) {
+    traceMeta.append(el("span", "", L.asofEffectiveBadge(effectiveAsOf)));
   }
+  if (!isDirect && v && typeof v.llm_calls === "number") {
+    const rCount = typeof v.rounds === "number" ? v.rounds : 0;
+    traceMeta.append(el("span", "", L.traceMetaCalls(v.llm_calls, rCount)));
+  }
+  if (!isDirect && v && v.stop_reason) {
+    const sLabel = L.stopReasonMap[v.stop_reason] || v.stop_reason;
+    traceMeta.append(el("span", "", L.stopReasonLabel(sLabel)));
+  }
+  traceMeta.hidden = false;
 
   // Build actual trace steps from real data (gracefully handles missing verify/rewrite/G2 fields)
   const steps = $("trace-steps");
@@ -2967,7 +3039,17 @@ function renderOutcomeAndTrace(data) {
     return "";
   }
 
-  // Step 1: Rewrite & Hybrid Retrieval
+  // Step 1: Retrieval (Direct pure vector vs Hybrid+Rewrite)
+  const vTiming = (v && typeof v.timing === "object" && v.timing) ? v.timing : {};
+  if (isDirect) {
+    const tRet = typeof timing.retrieve === "number" ? fmtDur(timing.retrieve, null) : "";
+    addStep("ok", L.stepDirectRetrieve, tRet, L.stepDirectRetrieveDetail, null);
+    const tGen = typeof timing.generate === "number"
+      ? fmtDur(timing.generate, null)
+      : fmtDur(null, vTiming.generate_1);
+    const genDot = data.error ? "warn" : (data.found ? "ok" : "neutral");
+    addStep(genDot, L.stepDirectGenerate, tGen, L.stepDirectGenerateDetail(Boolean(data.found)), null);
+  } else {
   if (rw || typeof timing.retrieve === "number") {
     const srcKey = (rw && rw.source) || "none";
     const srcLabel = L.rwSourceMap[srcKey] || srcKey;
@@ -2982,7 +3064,6 @@ function renderOutcomeAndTrace(data) {
   }
 
   // Step 2+: Generation & Tools (G2 trace-aware OR Legacy/G1 compatible)
-  const vTiming = (v && typeof v.timing === "object" && v.timing) ? v.timing : {};
   const g2Trace = (v && Array.isArray(v.trace) && v.trace.length > 0) ? v.trace : null;
 
   if (g2Trace) {
@@ -3111,6 +3192,7 @@ function renderOutcomeAndTrace(data) {
       }
     }
   }
+  }
 
   const detailsEl = $("details");
   detailsEl.hidden = stepNo === 0;
@@ -3206,7 +3288,8 @@ function renderResponse(data) {
 
   appendFeedback(notes, data);
   renderOutcomeAndTrace(data);
-  renderSources(sources);
+  const effectiveAsOf = (data && data.as_of) || (data && data.verify && data.verify.as_of) || state.lastAsOf || "";
+  renderSources(sources, effectiveAsOf);
   $("answer").hidden = false;
 }
 
@@ -3269,6 +3352,8 @@ function formatLiveMeta(ev) {
 function formatLiveTitle(ev) {
   const L = t();
   const s = ev.stage || "";
+  const isDirect = ev.engine === "direct" || state.lastEngine === "direct";
+  if (isDirect && L.liveDirectTitle[s]) return L.liveDirectTitle[s];
   if (s === "generate") return L.liveStageTitle.generate(ev.round || 1);
   if (s === "tools") return L.liveStageTitle.tools(ev.round || 1, Array.isArray(ev.tools) ? ev.tools : []);
   return L.liveStageTitle[s] || s;
@@ -3293,7 +3378,9 @@ function renderLiveStages(sec) {
     row.append(left, el("span", "live-step-meta", formatLiveMeta(ev)));
     box.append(row);
     if (ev.status === "start") {
-      if (ev.stage === "retrieve") activeHeadline = L.liveStageRunning.retrieve;
+      const isDirect = ev.engine === "direct" || state.lastEngine === "direct";
+      if (isDirect && L.liveDirectRunning[ev.stage]) activeHeadline = L.liveDirectRunning[ev.stage];
+      else if (ev.stage === "retrieve") activeHeadline = L.liveStageRunning.retrieve;
       else if (ev.stage === "generate") activeHeadline = L.liveStageRunning.generate(ev.round || 1);
       else if (ev.stage === "tools") activeHeadline = L.liveStageRunning.tools(ev.round || 1, Array.isArray(ev.tools) ? ev.tools : []);
       else if (ev.stage === "check") activeHeadline = L.liveStageRunning.check;
@@ -3322,13 +3409,18 @@ function recordLiveStage(ev, elapsedSec) {
 async function consumeSseStream(url, signal, onStage) {
   const resp = await fetch(url, { signal, headers: { Accept: "text/event-stream" } });
   if (!resp.ok) {
-    const err = new Error("HTTP " + resp.status);
+    const body = await resp.json().catch(() => null);
+    const detail = body && (body.detail || body.error);
+    const err = new Error(detail ? `HTTP ${resp.status}: ${detail}` : "HTTP " + resp.status);
     err.status = resp.status;
+    // 仅当服务端明确返回 404/405/501（确认流式接口不可用且请求未执行）时允许同步回退
+    err.fallback = resp.status === 404 || resp.status === 405 || resp.status === 501;
     throw err;
   }
+  // 已收到 HTTP 200 成功状态：服务端已受理并可能已执行请求，任何空流、半途断流或缺少流体都绝不自动重复提交
   if (!resp.body || typeof resp.body.getReader !== "function") {
-    const err = new Error("NO_STREAM_BODY");
-    err.fallback = true;
+    const err = new Error(t().streamIncompleteMsg);
+    err.fallback = false;
     throw err;
   }
 
@@ -3337,7 +3429,6 @@ async function consumeSseStream(url, signal, onStage) {
   let buf = "";
   let doneData = null;
   let streamError = null;
-  let sawAnyEvent = false;
 
   function processBlock(rawBlock) {
     const lines = rawBlock.split(/\r?\n/);
@@ -3355,7 +3446,6 @@ async function consumeSseStream(url, signal, onStage) {
     } catch {
       return;
     }
-    sawAnyEvent = true;
     if (eventName === "stage") {
       onStage(payload);
     } else if (eventName === "done") {
@@ -3379,11 +3469,25 @@ async function consumeSseStream(url, signal, onStage) {
     }
   }
 
-  if (streamError) throw new Error(streamError);
+  if (streamError) {
+    const err = new Error(streamError);
+    err.fallback = false;
+    throw err;
+  }
   if (doneData) return doneData;
-  const err = new Error("STREAM_INCOMPLETE");
-  if (!sawAnyEvent) err.fallback = true;
+  const err = new Error(t().streamIncompleteMsg);
+  err.fallback = false;
   throw err;
+}
+
+async function fetchSyncAsk(params, signal) {
+  const resp = await fetch("/ask?" + params.toString(), { signal });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => null);
+    const detail = body && (body.detail || body.error);
+    throw new Error(detail ? `HTTP ${resp.status}: ${detail}` : "HTTP " + resp.status);
+  }
+  return await resp.json();
 }
 
 async function ask(q, asOf = "", engine = "", force = false) {
@@ -3425,23 +3529,27 @@ async function ask(q, asOf = "", engine = "", force = false) {
 
   try {
     let data = null;
-    try {
-      data = await consumeSseStream(
-        "/ask/stream?" + params.toString(),
-        ctrl.signal,
-        (ev) => {
-          if (reqId === state.requestId) recordLiveStage(ev, getSec());
+    // 在发送流式请求前先判断浏览器是否具备流式读取能力；若不支持则直接走同步 /ask，不触发重复请求
+    const canStream = typeof ReadableStream !== "undefined" && typeof TextDecoder !== "undefined";
+    if (!canStream) {
+      data = await fetchSyncAsk(params, ctrl.signal);
+    } else {
+      try {
+        data = await consumeSseStream(
+          "/ask/stream?" + params.toString(),
+          ctrl.signal,
+          (ev) => {
+            if (reqId === state.requestId) recordLiveStage(ev, getSec());
+          }
+        );
+      } catch (streamErr) {
+        if (streamErr && streamErr.name === "AbortError") throw streamErr;
+        // 仅确认流式接口不可用且请求未执行（404 / 405 / 501）时回退同步 /ask，原样保留全部参数
+        if (streamErr && streamErr.fallback === true) {
+          data = await fetchSyncAsk(params, ctrl.signal);
+        } else {
+          throw streamErr;
         }
-      );
-    } catch (streamErr) {
-      if (streamErr && streamErr.name === "AbortError") throw streamErr;
-      // 仅当流接口不存在或未收到任何事件时回退到同步 /ask，保证前后端兼容
-      if (streamErr && (streamErr.fallback || streamErr.status === 404 || streamErr.status === 405)) {
-        const resp = await fetch("/ask?" + params.toString(), { signal: ctrl.signal });
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        data = await resp.json();
-      } else {
-        throw streamErr;
       }
     }
     if (reqId !== state.requestId) return;
@@ -4037,6 +4145,7 @@ $("clear-q").addEventListener("click", () => {
 });
 
 $("as-of").addEventListener("change", updateAsOfHint);
+$("engine-select").addEventListener("change", updateAsOfHint);
 $("asof-reset").addEventListener("click", () => {
   $("as-of").value = "";
   updateAsOfHint();
@@ -4079,6 +4188,9 @@ $("chat-new-btn").addEventListener("click", () => clearChatSession("chatNewNotic
 $("chat-clear-btn").addEventListener("click", () => clearChatSession("chatClearedNotice"));
 
 // Initialize
+if (SINGLE_TURN_DEFAULT_ENGINE && ALLOWED_ENGINES.includes(SINGLE_TURN_DEFAULT_ENGINE)) {
+  $("engine-select").value = SINGLE_TURN_DEFAULT_ENGINE;
+}
 applyLocale();
 loadStatus();
 const initParams = new URLSearchParams(location.search);
@@ -4095,12 +4207,12 @@ const initAsOf = initParams.get("as_of") || "";
 if (initAsOf) {
   $("as-of").value = initAsOf;
   $("chat-as-of").value = initAsOf;
-  updateAsOfHint();
 }
 const initEngine = initParams.get("engine") || "";
-if (initEngine && ["legacy", "graph", "agent"].includes(initEngine)) {
+if (initEngine && ALLOWED_ENGINES.includes(initEngine)) {
   $("engine-select").value = initEngine;
 }
+updateAsOfHint();
 const initQ = initParams.get("q");
 if (initQ && state.mode === "single") {
   $("q").value = initQ;

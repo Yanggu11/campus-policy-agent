@@ -106,9 +106,10 @@ def report(entries: list[dict]) -> dict:
     return out
 
 
-def estimate(items: dict[str, float]) -> dict:
+def estimate(items: dict[str, float], *, calls_per_item: dict[str, float] | None = None) -> dict:
     """运行前按历史平均用量估算（非费用上限）：items = {环节: 这个环节要走几题}。
-    改写传真正会调用的题数（--timing 时每题一次，否则只有缓存里缺的题），生成、评判传题数 × 组数。
+    改写传真正会调用的题数（--timing 或正式单轮 C 时每题一次，否则只有缓存里缺的题），生成、评判传题数 × 组数。
+    calls_per_item：可选覆盖某环节每题平均调用次数（如单轮 A 纯向量直答固定为 1.0）。
     用当前配置的供应商和此刻是不是高峰时段定价。"""
     base = PRICING["baseline_per_item"]
     out = {}
@@ -116,7 +117,8 @@ def estimate(items: dict[str, float]) -> dict:
         if not n:
             continue
         cfg, b = role_config(role), base[role]
-        calls = n * b["calls"]
+        per_item = calls_per_item[role] if (calls_per_item and role in calls_per_item) else b["calls"]
+        calls = n * per_item
         # 按单次调用定价再乘次数：千问按单次请求的输入长度分档，不能把所有调用的输入加在一起去套档位
         one = {"provider": cfg.provider, "request_model": cfg.model, "peak": is_peak(cfg.provider),
                "prompt": b["prompt"], "cache_hit": b["prompt"] * b["cache_ratio"], "completion": b["completion"]}

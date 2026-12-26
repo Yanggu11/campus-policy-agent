@@ -41,13 +41,28 @@ import time
 import unicodedata
 
 from app.agent.run import AskOptions, answer_question, rewrite_budget_calls
-from app.answer import MAX_SOURCE_CHARS, has_substantive_body, source_note
+from app.agent.single_turn import (
+    SINGLE_TURN_CANDIDATES,
+    SINGLE_TURN_DEFAULT_AS_OF,
+    SINGLE_TURN_K,
+    SINGLE_TURN_MAX_FORMAT_RETRIES,
+    DirectConfigError,
+    DirectUnavailableError,
+    answer_direct,
+    direct_single_turn_config,
+    graph_single_turn_config,
+    has_direct_vectors,
+    prompt_sha256,
+    validate_formal_profile,
+    verify_index_digest,
+)
+from app.answer import MAX_SOURCE_CHARS, SYSTEM, SYSTEM_V1, has_substantive_body, source_note
 from app.config import settings
 from app.db import connect
-from app.llm import LLMError, LLMFormatError, chat_json, collect, llm_summary, use_cache
+from app.llm import LLMError, LLMFormatError, bypass_cache, chat_json, collect, llm_summary, use_cache
 from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
-from app.retrieval.rewrite import Rewrite, llm_variants, rewrite
+from app.retrieval.rewrite import Rewrite, llm_variants, rewrite, rewrite_uncached
 from evals.common import (EVALS_DIR, PRIVATE_DIR, has_evidence, item_as_of, item_matches, load, load_cache, normalize,
                           refuse_kind, results_dir, save_cache)
 from evals import common, cost, runopts
@@ -289,22 +304,27 @@ def _is_empty_found_row(row: dict, *, require_answer: bool = False) -> bool:
     return not has_substantive_body(row["answer"])
 
 
-def score_item(it: dict, row: dict, *, require_answer: bool = False) -> dict:
+def score_item(it: dict, row: dict, *, require_answer: bool = False, judge_enabled: bool = True) -> dict:
     """单题分数。row 里有 found / sources / judge。
     状态互斥分为四类：
     - generation_error：生成接口报错，或 found=True 却缺失/无实质正文；不计入正确拒答、误拒或评判失败。
     - judge_status="failed"（judge_failed=True）：实际执行评判后失败（任意题型、无论拒答与否），或有依据作答却缺失评判结果。
     - judge_status="succeeded"：评判成功返回结构化结果。
-    - judge_status="not_run"：生成正常但未执行评判（例如无正文拒答，或精简单测输入）。"""
+    - judge_status="not_run"：生成正常但未执行评判（例如 --no-judge / 盲评仅生成、无正文拒答，或精简单测输入）。"""
     if row.get("error"):
         return {"refused": False, "generation_error": True}
     if _is_empty_found_row(row, require_answer=require_answer):
         return {"refused": False, "generation_error": True, "empty_answer": True}
+    if not judge_enabled:
+        out: dict = {"refused": not row["found"], "judge_status": "not_run"}
+        if has_evidence(it) and row["found"]:
+            out["evidence_cited"] = evidence_cited(it["evidence"], row["sources"])
+        return out
     rk = refuse_kind(it)
     j = row.get("judge")
     j_failed = bool(row.get("judge_error")) or (has_evidence(it) and bool(row["found"]) and j is None)
     j_status = "failed" if j_failed else ("succeeded" if j is not None else "not_run")
-    out: dict = {"refused": not row["found"], "judge_status": j_status}
+    out = {"refused": not row["found"], "judge_status": j_status}
     if j_failed:
         out["judge_failed"] = True
     if j is not None and not j_failed:       # 无依据断言：拒答、应拒答题的回答也算
@@ -386,6 +406,208 @@ def summarize(items: list[dict], scores: dict[str, dict], latencies: list[float]
     }
 
 
+def _has_embeddings(conn) -> bool:
+    row = conn.execute("SELECT EXISTS (SELECT 1 FROM embedding WHERE model = %s)",
+                       (settings.embedding_model,)).fetchone()
+    return bool(row and row[0])
+
+
+def _build_eval_row(
+    it: dict,
+    r,
+    *,
+    eff_as_of,
+    engine: str,
+    rw_calls: list[dict],
+    gen_calls: list[dict],
+    rw_budget: int,
+    t_rw: float | None = None,
+    path_id: str | None = None,
+    live_rewrite_used: bool | None = None,
+) -> dict:
+    a, hits = r.answer, r.hits
+    first_hits_meta = [
+        {"doc_id": h.doc_id, "section_id": h.section_id,
+         "chunk_ids": list(h.chunk_ids) if h.chunk_ids else ([h.chunk_id] if h.chunk_id else [])}
+        for h in hits
+    ]
+    first_hits_sha = hashlib.sha256(
+        json.dumps(first_hits_meta, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()[:16]
+    rw_sha = hashlib.sha256(
+        json.dumps(r.rewrite.queries, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:16]
+    latency = ({} if t_rw is None else {"rewrite": round(t_rw, 3)}) | {
+        k: round(v, 3) for k, v in r.timing.items()
+    }
+    row = {
+        "question": it["question"],
+        "engine": engine,
+        "answer": a.text,
+        "found": a.found,
+        "warnings": a.warnings,
+        "error": a.error,
+        "sources": a.sources,
+        "retrieved": [h.citation for h in hits],
+        "first_hits_meta": first_hits_meta,
+        "first_hits_sha256": first_hits_sha,
+        "rewrite_digest": {"source": r.rewrite.source, "n_queries": len(r.rewrite.queries),
+                           "queries_sha256": rw_sha},
+        "as_of": eff_as_of.isoformat(),
+        "as_of_source": "explicit" if it.get("as_of") else "default",
+        "verify": a.verify,
+        # 模型看到但没引用的资料：评判"无依据断言"要用
+        "uncited_context": [{k: c.get(k) for k in ("citation", "doc_id", "validity", "access",
+                                                   "version", "version_note", "text")}
+                            for c in a.context if c["n"] not in a.cited],
+        "llm_calls": rw_budget + len(gen_calls),
+        "usage_rewrite": rw_calls,
+        "usage_answer": gen_calls,
+        "latency": latency,
+    }
+    if path_id is not None:
+        row["path_id"] = path_id
+    if live_rewrite_used is not None:
+        row["live_rewrite_used"] = bool(live_rewrite_used)
+    return row
+
+
+def run_direct_generation(
+    items: list[dict],
+    *,
+    private: bool = False,
+    versions: bool | None = None,
+    k: int | None = None,
+    expected_index_digest: str | None = None,
+    strict_profile: bool = False,
+    max_format_retries: int = SINGLE_TURN_MAX_FORMAT_RETRIES,
+    path_id: str | None = "A",
+) -> dict[str, dict]:
+    """正式单轮 A（engine="direct"）评测生成入口：与网页共用 direct_single_turn_config 和 answer_direct。
+
+    在加载改写缓存、构建 BM25 词法索引和生成查询变体之前直接分流：
+    - 绝不读写改写缓存、绝不构建 BM25 索引、绝不调用改写或 graph 补查/核验；
+    - 显式绕过本地调用缓存，仅传递问题文本与生效日期（绝不传入题号、参考答案、标签或预期版本）。
+    """
+    base_cfg = direct_single_turn_config(
+        k=k,
+        include_private=private,
+        versions=versions,
+        expected_index_digest=expected_index_digest,
+        strict_profile=strict_profile,
+        max_format_retries=max_format_retries,
+    )
+    if base_cfg.strict_profile:
+        validate_formal_profile(base_cfg)
+    emb = lambda: get_embedder(settings.embedding_model)
+    rows: dict[str, dict] = {}
+    with connect() as conn:
+        has_vec = has_direct_vectors(conn, settings.embedding_model, base_cfg.include_private)
+        if not has_vec:
+            raise DirectUnavailableError("单轮纯向量模式缺少可用向量索引，禁止自动回退 BM25 或 graph")
+        if base_cfg.expected_index_digest:
+            verify_index_digest(conn, settings.embedding_model, base_cfg.include_private, base_cfg.expected_index_digest)
+        emb().encode(["warmup"])
+        for it in items:
+            eff_as_of = item_as_of(it)
+            cfg = direct_single_turn_config(
+                k=base_cfg.k,
+                include_private=base_cfg.include_private,
+                as_of=eff_as_of,
+                versions=base_cfg.version_rules,
+                expected_index_digest="",   # 已在开跑前对同一连接校验完毕
+                strict_profile=False,
+                max_format_retries=base_cfg.max_format_retries,
+            )
+            tr = time.perf_counter()
+            with bypass_cache(), collect() as gen_calls:
+                r = answer_direct(
+                    conn,
+                    emb,
+                    settings.embedding_model,
+                    it["question"],
+                    cfg,
+                    has_vectors=True,
+                )
+            rows[it["id"]] = _build_eval_row(
+                it, r, eff_as_of=eff_as_of, engine="direct",
+                rw_calls=[], gen_calls=gen_calls, rw_budget=0,
+                t_rw=None, path_id=path_id,
+            )
+            print(f"  生成[A] {it['id']}  found={r.answer.found}  {time.perf_counter() - tr:.1f}s  "
+                  f"调用 {rows[it['id']]['llm_calls']} 次")
+    return rows
+
+
+def run_formal_c_generation(
+    items: list[dict],
+    *,
+    private: bool = False,
+    k: int | None = None,
+    expected_index_digest: str | None = None,
+    strict_profile: bool = False,
+    path_id: str | None = "C",
+) -> dict[str, dict]:
+    """正式单轮 C（engine="graph"）冷启动生成入口：现场改写实际用于检索，关闭版本规则/条件核验/工具与本地缓存。"""
+    base_cfg = graph_single_turn_config(
+        k=k,
+        include_private=private,
+        expected_index_digest=expected_index_digest,
+        strict_profile=strict_profile,
+        require_k6=True,
+    )
+    if base_cfg.strict_profile:
+        validate_formal_profile(base_cfg)
+    emb = lambda: get_embedder(settings.embedding_model)
+    rows: dict[str, dict] = {}
+    with connect() as conn:
+        if base_cfg.expected_index_digest:
+            verify_index_digest(conn, settings.embedding_model, base_cfg.include_private, base_cfg.expected_index_digest)
+        has_vec = _has_embeddings(conn)
+        idx = build_index(conn, base_cfg.include_private)
+        emb().encode(["warmup"])
+        for it in items:
+            q = it["question"]
+            q_private = bool(it.get("private", False))
+            eff_as_of = item_as_of(it)
+            tr = time.perf_counter()
+            # 正式 C 现场改写绕过磁盘与进程内存改写缓存，且直接交给本次检索使用
+            with bypass_cache(), collect() as rw_calls:
+                live_rw = rewrite_uncached(q, use_llm=True, private=q_private)
+            t_rw = time.perf_counter() - tr
+            rw_budget = rewrite_budget_calls(rw_calls, True, live_rw)
+            opts = AskOptions(
+                k=base_cfg.k,
+                include_private=base_cfg.include_private,
+                has_vectors=has_vec,
+                mode="hybrid",
+                use_rewrite=True,
+                dedupe=True,
+                versions=False,
+                as_of=eff_as_of,
+                v1=True,
+                v23=True,
+                retry="all",
+                short_retry=True,
+                engine="graph",
+                condition_align=False,
+                function_calling=False,
+            )
+            with bypass_cache(), collect() as gen_calls:
+                r = answer_question(
+                    conn, idx, emb, settings.embedding_model, q, opts,
+                    rw=live_rw, prior_llm_calls=rw_budget, started=tr,
+                )
+            rows[it["id"]] = _build_eval_row(
+                it, r, eff_as_of=eff_as_of, engine="graph",
+                rw_calls=rw_calls, gen_calls=gen_calls, rw_budget=rw_budget,
+                t_rw=t_rw, path_id=path_id, live_rewrite_used=True,
+            )
+            print(f"  生成[C] {it['id']}  found={r.answer.found}  {time.perf_counter() - tr:.1f}s  "
+                  f"调用 {rows[it['id']]['llm_calls']} 次")
+    return rows
+
+
 def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = True,
                    dedupe: bool = True, private: bool = False,
                    v1: bool | None = None, v23: bool | None = None, retry: str | None = None,
@@ -399,6 +621,9 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
     不开时不调这次改写（省一次调用），延迟里没有改写这一项；存盘里缺的题仍会现场补一次。
 
     versions：版本规则，不传时读配置。开着时把题目的 as_of（没写就是 EVAL_AS_OF）当"今天"传给检索。"""
+    eff_engine = engine or settings.agent_engine
+    if eff_engine == "direct":
+        return run_direct_generation(items, private=private, versions=versions, path_id="A")
     versions = settings.version_rules if versions is None else versions
     cache = load_cache(private)
     emb = lambda: get_embedder(settings.embedding_model)
@@ -421,7 +646,7 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
             rw_budget = rewrite_budget_calls(rw_calls, use_rewrite, rw)
             opts = AskOptions.from_settings(include_private=private, mode=mode, use_rewrite=use_rewrite,
                                             dedupe=dedupe, versions=versions, as_of=item_as_of(it),
-                                            v1=v1, v23=v23, retry=retry, short_retry=short_retry, engine=engine)
+                                            v1=v1, v23=v23, retry=retry, short_retry=short_retry, engine=eff_engine)
             with collect() as gen_calls:        # rw 已给定，检索和补检索不调模型：这里收到的都是生成
                 r = answer_question(conn, idx, emb, settings.embedding_model, q, opts, rw=rw,
                                     prior_llm_calls=rw_budget, started=tr)
@@ -464,12 +689,112 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
 
 
 LATENCY_MODE_NOTES = {
+    "direct_vector_end_to_end": "纯向量检索 + 直接生成（不改写、无补查与核验重写），为单轮 A 完整端到端延迟",
     "live_rewrite_end_to_end": "现场查询改写 + 检索 + 生成（含补检索、重写），为完整端到端延迟",
     "disk_rewrite_retrieve_generate": "使用存盘改写，仅统计检索 + 生成（含补检索、重写），不含查询改写耗时",
     "no_rewrite_retrieve_generate": "实验主动关闭查询改写，仅统计检索 + 生成（含补检索、重写）",
     "gen_cache_hit": "命中生成/改写本地缓存，不计本次真实端到端延迟（要测真实延迟请加 --timing 或 --no-cache）",
     "reused_history": "复用历史回答（--judge-only），不计本次真实端到端延迟",
 }
+
+
+def summarize_generation_only(
+    items: list[dict],
+    rows: dict[str, dict],
+    *,
+    use_rewrite: bool,
+    direct: bool = False,
+) -> tuple[dict, dict]:
+    """仅生成模式（--no-judge / --single-turn A/C）汇总：不调自动评判，不虚报评判失败，未评判指标一律为 None。"""
+    scores = {it["id"]: score_item(it, rows[it["id"]], require_answer=True, judge_enabled=False) for it in items}
+    entries = usage_entries([rows[it["id"]] for it in items])
+    gen_cached = any(e.get("cached") for e in entries if e.get("role") != "judge")
+    if gen_cached:
+        lat0, lat = [], []
+    else:
+        lat0 = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
+        lat = [x + rows[it["id"]]["latency"].get("rewrite", 0.0) for x, it in zip(lat0, items)]
+    calls = [rows[it["id"]]["llm_calls"] for it in items if "llm_calls" in rows[it["id"]]]
+
+    gen_ok = lambda xs: [s for s in xs if not s.get("generation_error")]
+    all_scores = [scores[i["id"]] for i in items]
+    ans = gen_ok([scores[i["id"]] for i in items if has_evidence(i)])
+    none = gen_ok([scores[i["id"]] for i in items if refuse_kind(i) == "none"])
+    answered_ev = [s for s in ans if not s["refused"] and "evidence_cited" in s]
+    pct = lambda xs, q: statistics.quantiles(xs, n=20)[q - 1] if len(xs) >= 2 else (xs[0] if xs else 0.0)
+    n_gen_err = sum(bool(s.get("generation_error")) for s in all_scores)
+    n_ok = len(all_scores) - n_gen_err
+    n_refused = sum(not s.get("generation_error") and bool(s.get("refused")) for s in all_scores)
+
+    llm_all = llm_summary()
+    summary: dict = {
+        "judged": False,
+        "judge_mode": "not_run",
+        "n_items": len(items),
+        "n_answerable": sum(i["answerable"] for i in items),
+        "n_unanswerable": sum(not i["answerable"] for i in items),
+        "n_insufficient": sum(refuse_kind(i) == "insufficient" for i in items),
+        "n_found": n_ok - n_refused,
+        "n_refused": n_refused,
+        "n_generation_errors": n_gen_err,
+        "n_judge_not_run": n_ok,
+        "n_judge_succeeded": 0,
+        "n_judge_failed": 0,
+        "n_judge_calls": 0,
+        "n_judge_retries": 0,
+        "n_judge_cache_hits": 0,
+        "refusal_rate": sum(s["refused"] for s in none) / len(none) if none else None,
+        "miss_refusal_rate": None,
+        "n_unstated_missing": None,
+        "false_refusal_rate": sum(s["refused"] for s in ans) / len(ans) if ans else None,
+        "evidence_cited": statistics.mean(s["evidence_cited"] for s in answered_ev) if answered_ev else None,
+        "citation_precision": None,
+        "uncited_claim_rate": None,
+        "point_coverage": None,
+        "ungrounded_claim_rate": None,
+        "ungrounded_claim_rate_unanswerable": None,
+        "n_ungrounded_answers": None,
+        "latency_p50": round(statistics.median(lat), 3) if lat else None,
+        "latency_p95": round(pct(lat, 19), 3) if lat else None,
+        "latency_mean": round(statistics.mean(lat), 3) if lat else None,
+        "latency_no_rewrite_p95": round(pct(lat0, 19), 3) if lat0 else None,
+        "llm_calls_mean": round(statistics.mean(calls), 2) if calls else None,
+        "llm": {
+            "rewrite": None if (direct or not use_rewrite) else llm_all["rewrite"],
+            "answer": llm_all["answer"],
+            "judge": None,
+        },
+        "cost": cost.report(entries),
+    }
+    if gen_cached:
+        summary["latency_mode"] = "gen_cache_hit"
+        summary["latency_with_rewrite"] = False
+        summary["latency_valid"] = False
+        summary["latency_p50"] = None
+        summary["latency_p95"] = None
+        summary["latency_mean"] = None
+        summary["latency_no_rewrite_p95"] = None
+        summary["latency_note"] = LATENCY_MODE_NOTES["gen_cache_hit"]
+    elif direct:
+        summary["latency_mode"] = "direct_vector_end_to_end"
+        summary["latency_with_rewrite"] = False
+        summary["latency_valid"] = True
+        summary["latency_note"] = LATENCY_MODE_NOTES["direct_vector_end_to_end"]
+    else:
+        has_live_rw = bool(items) and all("rewrite" in rows[it["id"]]["latency"] for it in items)
+        if not use_rewrite:
+            mode_name = "no_rewrite_retrieve_generate"
+            summary["latency_with_rewrite"] = False
+        elif has_live_rw:
+            mode_name = "live_rewrite_end_to_end"
+            summary["latency_with_rewrite"] = True
+        else:
+            mode_name = "disk_rewrite_retrieve_generate"
+            summary["latency_with_rewrite"] = False
+        summary["latency_mode"] = mode_name
+        summary["latency_valid"] = True
+        summary["latency_note"] = LATENCY_MODE_NOTES[mode_name]
+    return scores, summary
 
 
 def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool = False, *,
@@ -739,17 +1064,77 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("split", nargs="?", default="dev")
     ap.add_argument("--judge-only", action="store_true")
+    ap.add_argument("--no-judge", action="store_true",
+                    help="仅执行生成与记录，不调用自动评判（供盲评使用；未评判指标记为 null，不记 0 分或评判失败）")
+    ap.add_argument("--single-turn", choices=["A", "C"],
+                    help="正式单轮仅生成入口：A（纯向量直答 direct）或 C（混合检索 + graph 现场改写）；默认关闭自动评判、全部本地缓存与非公开范围")
+    ap.add_argument("--index-digest", default="",
+                    help="可选预期公开索引 SHA256 摘要（至少 12 位十六进制），开跑前校验不符即停")
+    ap.add_argument("--strict-profile", action="store_true",
+                    help="严格核对正式签字单轮配置（公开范围、BGE-M3、DeepSeek formal、原提示摘要与输出上限）")
     ap.add_argument("--source", help="--judge-only 时可选指定要复用的历史结果文件")
     ap.add_argument("--reviewed-only", action="store_true")
     ap.add_argument("--tag", default="", help="结果另存为 answer-<split>-<tag>.json：同一配置跑几次看生成波动时用")
-    ap.add_argument("--engine", choices=["legacy", "graph", "agent"],
-                    help="显式指定编排引擎（覆盖 AGENT_ENGINE；需要对照历史 legacy 基线时可传 --engine legacy）")
+    ap.add_argument("--engine", choices=["direct", "legacy", "graph", "agent"],
+                    help="显式指定编排引擎（覆盖 AGENT_ENGINE；不修改全局默认配置）")
     ap.add_argument("--private", action="store_true", help="全量索引 + 非公开题；结果和改写缓存写到 evals/private/")
     runopts.add_args(ap, answer=True)
     args = ap.parse_args()
     runopts.apply(args)
-    if args.engine:
-        settings.agent_engine = args.engine
+
+    # 参数与配置冲突前置校验（在读取缓存、建索引或估算费用之前拦截）
+    if args.judge_only and args.no_judge:
+        raise SystemExit("参数冲突：--judge-only 与 --no-judge 不能同时使用")
+    if args.single_turn and args.judge_only:
+        raise SystemExit("参数冲突：--single-turn 为正式单轮仅生成入口，不能与 --judge-only 同时使用")
+    if args.single_turn == "A" and args.engine not in (None, "direct"):
+        raise SystemExit(f"参数冲突：--single-turn A 固定使用 engine=direct，不能指定 --engine {args.engine}")
+    if args.single_turn == "C" and args.engine not in (None, "graph"):
+        raise SystemExit(f"参数冲突：--single-turn C 固定使用 engine=graph，不能指定 --engine {args.engine}")
+    if args.single_turn and args.private:
+        raise SystemExit("配置冲突：正式单轮评测（--single-turn A/C）限定公开范围，不允许 --private")
+    if args.single_turn and args.gen_cache:
+        raise SystemExit("配置冲突：正式单轮评测关闭本地生成缓存，不允许 --gen-cache")
+    if args.single_turn and args.rewrite_cache == "legacy":
+        raise SystemExit("配置冲突：正式单轮评测禁用历史改写缓存，不允许 --rewrite-cache legacy")
+
+    effective_engine: str = (
+        "direct" if args.single_turn == "A"
+        else ("graph" if args.single_turn == "C" else (args.engine or settings.agent_engine))
+    )
+    if effective_engine == "direct" and args.gen_cache:
+        raise SystemExit("配置冲突：direct 模式关闭本地生成缓存，不允许 --gen-cache")
+    no_judge = bool(args.no_judge or args.single_turn is not None)
+    is_direct = effective_engine == "direct"
+    is_formal_c = args.single_turn == "C"
+
+    # 前置校验单轮配置（k、strict_profile、索引摘要格式等），不修改全局 settings
+    single_turn_cfg = None
+    if is_direct:
+        try:
+            single_turn_cfg = direct_single_turn_config(
+                k=settings.answer_k,
+                include_private=args.private,
+                expected_index_digest=args.index_digest or None,
+                strict_profile=True if args.strict_profile else None,
+            )
+            if single_turn_cfg.strict_profile:
+                validate_formal_profile(single_turn_cfg)
+        except DirectConfigError as exc:
+            raise SystemExit(str(exc)) from exc
+    elif is_formal_c:
+        try:
+            single_turn_cfg = graph_single_turn_config(
+                k=settings.answer_k,
+                include_private=args.private,
+                expected_index_digest=args.index_digest or None,
+                strict_profile=True if args.strict_profile else None,
+                require_k6=True,
+            )
+            if single_turn_cfg.strict_profile:
+                validate_formal_profile(single_turn_cfg)
+        except DirectConfigError as exc:
+            raise SystemExit(str(exc)) from exc
 
     items = runopts.select([i for i in load(args.split, args.private) if i["reviewed"] or not args.reviewed_only],
                            args, args.split)
@@ -761,7 +1146,16 @@ def main() -> None:
     rev_part = "-reviewed" if args.reviewed_only else ""
     tag_part = f"-{args.tag}" if args.tag else ""
     rejudge_part = "-rejudge" if args.judge_only else ""
-    base_out = res_dir / f"answer-{args.split}{rev_part}{runopts.suffix(args)}{tag_part}{rejudge_part}.json"
+    if args.single_turn:
+        path_part = f"-single-turn-{args.single_turn}"
+        nojudge_part = ""
+    elif is_direct:
+        path_part = "-direct"
+        nojudge_part = "-nojudge" if no_judge else ""
+    else:
+        path_part = ""
+        nojudge_part = "-nojudge" if no_judge else ""
+    base_out = res_dir / f"answer-{args.split}{path_part}{rev_part}{runopts.suffix(args)}{tag_part}{rejudge_part}{nojudge_part}.json"
 
     old: dict = {}
     src_path: Path | None = None
@@ -771,11 +1165,40 @@ def main() -> None:
         old = _load_json_strict(src_path)
         preloaded_rows = _prepare_judge_only_rows(items, old, src_path.name, allow_private=bool(args.private))
 
-    roles = runopts.cache_roles(args)
-    n_rw = 0 if args.judge_only else (len(items) if args.timing else runopts.rewrite_misses(items, load_cache(args.private)))
-    est = cost.estimate({"rewrite": n_rw, "answer": 0 if args.judge_only else len(items), "judge": len(items)})
-    print(f"{len(items)} 题；模型：" + "；".join(f"{cost.ROLE_NAMES[r]} {v.get('provider')}/{v.get('model')}"
-                                              f"（思考 {v.get('thinking')}）" for r, v in llm_summary().items()))
+    # A 在改写缓存读取与估价前分流；正式单轮 A/C 与 --no-judge 禁用对应缓存
+    if args.single_turn:
+        roles: set[str] = set()
+    else:
+        roles = set(runopts.cache_roles(args))
+        if is_direct:
+            roles -= {"rewrite", "answer"}
+        if no_judge:
+            roles.discard("judge")
+
+    if args.judge_only:
+        n_rw = 0
+    elif is_direct:
+        n_rw = 0
+    elif is_formal_c:
+        n_rw = len(items)
+    else:
+        n_rw = len(items) if args.timing else runopts.rewrite_misses(items, load_cache(args.private))
+
+    est = cost.estimate(
+        {"rewrite": n_rw, "answer": 0 if args.judge_only else len(items), "judge": 0 if no_judge else len(items)},
+        calls_per_item={"answer": 1.0} if is_direct else None,
+    )
+    llm_roles_all = llm_summary()
+    shown_roles = [
+        r for r in ("rewrite", "answer", "judge")
+        if not (r == "rewrite" and is_direct) and not (r == "judge" and no_judge)
+    ]
+    print(f"{len(items)} 题；路径：{effective_engine}"
+          + (f"（正式单轮 {args.single_turn}）" if args.single_turn else "")
+          + "；模型：" + "；".join(
+              f"{cost.ROLE_NAMES[r]} {llm_roles_all[r].get('provider')}/{llm_roles_all[r].get('model')}"
+              f"（思考 {llm_roles_all[r].get('thinking')}）" for r in shown_roles
+          ))
     print(f"复用缓存的环节：{', '.join(cost.ROLE_NAMES[r] for r in sorted(roles)) or '无'}")
     print(cost.format_estimate(est))
     runopts.confirm_budget(est["total"], args)
@@ -787,7 +1210,11 @@ def main() -> None:
         "private": bool(args.private),
         "n_items": len(items),
     }
-    judge_cfg = runopts.effective_judge_config(cache_roles_used=roles, include_private=args.private)
+    judge_cfg = (
+        {"enabled": False, "mode": "blind_eval_generation_only", "include_private": bool(args.private)}
+        if no_judge
+        else runopts.effective_judge_config(cache_roles_used=roles, include_private=args.private)
+    )
 
     with runopts.reserve_output(base_out) as reserved:
         out = reserved.paths["out"]
@@ -795,9 +1222,49 @@ def main() -> None:
             if args.judge_only:
                 assert preloaded_rows is not None and src_path is not None
                 rows = preloaded_rows
+            elif is_direct:
+                assert single_turn_cfg is not None
+                try:
+                    rows = run_direct_generation(
+                        items,
+                        private=args.private,
+                        versions=single_turn_cfg.version_rules,
+                        k=single_turn_cfg.k,
+                        expected_index_digest=single_turn_cfg.expected_index_digest or None,
+                        strict_profile=single_turn_cfg.strict_profile,
+                        path_id="A",
+                    )
+                except (DirectConfigError, DirectUnavailableError) as exc:
+                    raise SystemExit(str(exc)) from exc
+            elif is_formal_c:
+                assert single_turn_cfg is not None
+                try:
+                    rows = run_formal_c_generation(
+                        items,
+                        private=args.private,
+                        k=single_turn_cfg.k,
+                        expected_index_digest=single_turn_cfg.expected_index_digest or None,
+                        strict_profile=single_turn_cfg.strict_profile,
+                        path_id="C",
+                    )
+                except (DirectConfigError, DirectUnavailableError) as exc:
+                    raise SystemExit(str(exc)) from exc
             else:
-                rows = run_generation(items, private=args.private, timing=args.timing)
-            scores, summary = judge_and_score(items, rows, judge_only=args.judge_only)
+                rows = run_generation(items, private=args.private, timing=args.timing, engine=effective_engine)
+
+            if no_judge:
+                scores, summary = summarize_generation_only(
+                    items, rows, use_rewrite=not is_direct, direct=is_direct,
+                )
+            else:
+                scores, summary = judge_and_score(
+                    items, rows, judge_only=args.judge_only,
+                    use_rewrite=False if is_direct else None,
+                )
+                if is_direct and summary.get("latency_mode") == "no_rewrite_retrieve_generate":
+                    summary["latency_mode"] = "direct_vector_end_to_end"
+                    summary["latency_note"] = LATENCY_MODE_NOTES["direct_vector_end_to_end"]
+
             if args.judge_only:      # 保留原生成阶段配置（缺失项标 unknown），单独记录本次评判配置
                 assert src_path is not None
                 gen_cfg = runopts.extract_historical_generation_config(old.get("summary") or {}, src_path.name)
@@ -807,9 +1274,65 @@ def main() -> None:
                     "answer": gen_cfg["llm"]["answer"],
                     "judge": judge_cfg["llm"],
                 }
+            elif is_direct:
+                assert single_turn_cfg is not None
+                gen_cfg = runopts.effective_generation_config(
+                    engine="direct",
+                    mode="vector",
+                    k=single_turn_cfg.k,
+                    use_rewrite=False,
+                    dedupe=False,
+                    versions=single_turn_cfg.version_rules,
+                    v1=False,
+                    v23=False,
+                    retry=None,
+                    short_retry=False,
+                    condition_align=False,
+                    function_calling=False,
+                    include_private=args.private,
+                    cache_roles_used=set(),
+                    rewrite_cache_mode="disabled",
+                    timing=False,
+                    candidates=SINGLE_TURN_CANDIDATES,
+                    default_as_of=SINGLE_TURN_DEFAULT_AS_OF.isoformat(),
+                    max_format_retries=single_turn_cfg.max_format_retries,
+                    local_answer_cache=False,
+                    single_turn_path="A",
+                    system_sha256=prompt_sha256(SYSTEM)[:12],
+                    expected_index_digest=single_turn_cfg.expected_index_digest or None,
+                )
+            elif is_formal_c:
+                assert single_turn_cfg is not None
+                gen_cfg = runopts.effective_generation_config(
+                    engine="graph",
+                    mode="hybrid",
+                    k=single_turn_cfg.k,
+                    use_rewrite=True,
+                    dedupe=True,
+                    versions=False,
+                    v1=True,
+                    v23=True,
+                    retry="all",
+                    short_retry=True,
+                    condition_align=False,
+                    function_calling=False,
+                    include_private=args.private,
+                    cache_roles_used=set(),
+                    rewrite_cache_mode="disabled",
+                    timing=True,
+                    candidates=single_turn_cfg.candidates,
+                    default_as_of=SINGLE_TURN_DEFAULT_AS_OF.isoformat(),
+                    max_format_retries=single_turn_cfg.max_format_retries,
+                    local_answer_cache=False,
+                    live_rewrite_used_for_retrieval=True,
+                    rewrite_memory_cache=False,
+                    single_turn_path="C",
+                    system_sha256=prompt_sha256(SYSTEM_V1)[:12],
+                    expected_index_digest=single_turn_cfg.expected_index_digest or None,
+                )
             else:
                 gen_cfg = runopts.effective_generation_config(
-                    engine=settings.agent_engine,
+                    engine=effective_engine,
                     mode="hybrid",
                     k=settings.answer_k,
                     use_rewrite=True,
@@ -827,6 +1350,10 @@ def main() -> None:
                     timing=args.timing,
                 )
             summary["engine"] = gen_cfg["engine"]
+            if args.single_turn:
+                summary["single_turn_path"] = args.single_turn
+            elif is_direct:
+                summary["single_turn_path"] = "A"
             summary["version_rules"] = gen_cfg["version_rules"]
             summary["condition_align"] = gen_cfg["condition_align"]
             summary["function_calling"] = gen_cfg["function_calling"]
@@ -840,26 +1367,40 @@ def main() -> None:
         # 先原子落盘再打印，避免格式化异常导致整组付费实验结果丢失
         reserved.write_text("out", json.dumps({"summary": summary, "scores": scores, "rows": rows}, ensure_ascii=False, indent=1))
 
-    print(f"\n{'题':<9}{'类型':<14}{'作答':>4}{'证据':>6}{'引用对/有引用':>12}{'无引用':>6}{'要点':>6}{'秒':>6}")
-    for it in items:
-        s, r = scores[it["id"]], rows[it["id"]]
-        lat_map = r.get("latency") if isinstance(r.get("latency"), dict) else {}
-        has_sec = bool(lat_map) and not args.judge_only
-        sec_col = f"{sum(lat_map.values()):>6.1f}" if has_sec else f"{'—':>6}"
-        sec_err = f"{sum(lat_map.values()):>20.1f}" if has_sec else f"{'—':>20}"
-        sec_jf = f"{sum(lat_map.values()):>14.1f}" if has_sec else f"{'—':>14}"
-        if s.get("generation_error"):
-            print(f"{it['id']:<9}{it['type']:<14}{'错!':>4}  生成失败，不计入{sec_err}")
-        elif refuse_kind(it) == "none":
-            print(f"{it['id']:<9}{it['type']:<14}{'拒' if s['refused'] else '答!':>4}{'':>6}{'':>12}{'':>6}{'':>6}{sec_col}")
-        elif s["refused"]:
-            print(f"{it['id']:<9}{it['type']:<14}{'拒!':>4}{'':>6}{'':>12}{'':>6}{'0':>6}{sec_col}")
-        elif s.get("judge_failed"):
-            print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{s['evidence_cited']:>6.2f}  评判失败，不计入{sec_jf}")
-        else:
-            flag = "  编造缺失点!" if s.get("leaked") else ("  未说明缺失" if s.get("unstated") else "")
-            print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{s['evidence_cited']:>6.2f}"
-                  f"{s['supported']:>7}/{s['claims']:<4}{s['uncited']:>6}{s['points']:>6.2f}{sec_col}{flag}")
+    if no_judge:
+        print(f"\n{'题':<9}{'类型':<14}{'作答':>4}{'证据':>6}{'评判':>8}{'秒':>6}")
+        for it in items:
+            s, r = scores[it["id"]], rows[it["id"]]
+            lat_map = r.get("latency") if isinstance(r.get("latency"), dict) else {}
+            sec_col = f"{sum(lat_map.values()):>6.2f}" if lat_map else f"{'—':>6}"
+            if s.get("generation_error"):
+                print(f"{it['id']:<9}{it['type']:<14}{'错!':>4}{'—':>6}{'未评判':>8}{sec_col}")
+            elif s["refused"]:
+                print(f"{it['id']:<9}{it['type']:<14}{'拒':>4}{'—':>6}{'未评判':>8}{sec_col}")
+            else:
+                ev_str = f"{s['evidence_cited']:>6.2f}" if "evidence_cited" in s else f"{'—':>6}"
+                print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{ev_str}{'未评判':>8}{sec_col}")
+    else:
+        print(f"\n{'题':<9}{'类型':<14}{'作答':>4}{'证据':>6}{'引用对/有引用':>12}{'无引用':>6}{'要点':>6}{'秒':>6}")
+        for it in items:
+            s, r = scores[it["id"]], rows[it["id"]]
+            lat_map = r.get("latency") if isinstance(r.get("latency"), dict) else {}
+            has_sec = bool(lat_map) and not args.judge_only
+            sec_col = f"{sum(lat_map.values()):>6.1f}" if has_sec else f"{'—':>6}"
+            sec_err = f"{sum(lat_map.values()):>20.1f}" if has_sec else f"{'—':>20}"
+            sec_jf = f"{sum(lat_map.values()):>14.1f}" if has_sec else f"{'—':>14}"
+            if s.get("generation_error"):
+                print(f"{it['id']:<9}{it['type']:<14}{'错!':>4}  生成失败，不计入{sec_err}")
+            elif refuse_kind(it) == "none":
+                print(f"{it['id']:<9}{it['type']:<14}{'拒' if s['refused'] else '答!':>4}{'':>6}{'':>12}{'':>6}{'':>6}{sec_col}")
+            elif s["refused"]:
+                print(f"{it['id']:<9}{it['type']:<14}{'拒!':>4}{'':>6}{'':>12}{'':>6}{'0':>6}{sec_col}")
+            elif s.get("judge_failed"):
+                print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{s['evidence_cited']:>6.2f}  评判失败，不计入{sec_jf}")
+            else:
+                flag = "  编造缺失点!" if s.get("leaked") else ("  未说明缺失" if s.get("unstated") else "")
+                print(f"{it['id']:<9}{it['type']:<14}{'答':>4}{s['evidence_cited']:>6.2f}"
+                      f"{s['supported']:>7}/{s['claims']:<4}{s['uncited']:>6}{s['points']:>6.2f}{sec_col}{flag}")
     print()
     for k, v in summary.items():
         if not isinstance(v, dict):
@@ -872,7 +1413,8 @@ def main() -> None:
     for r, v in (summary.get("cache_hits") or {}).items():
         n = v["hit"] + v["miss"]
         print(f"  {cost.ROLE_NAMES[r]}缓存命中 {v['hit']}/{n}" + (f"（{v['hit'] / n:.0%}）" if n else ""))
-    print(f"\n结果已写入 {runopts.display_rel(out, EVALS_DIR.parent)}（每句的评判理由在 rows.*.judge 里）")
+    note_tail = "（仅生成，未调用自动评判）" if no_judge else "（每句的评判理由在 rows.*.judge 里）"
+    print(f"\n结果已写入 {runopts.display_rel(out, EVALS_DIR.parent)}{note_tail}")
 
 
 if __name__ == "__main__":

@@ -275,6 +275,17 @@ class CallCache:
 
 
 _cache: CallCache | None = None
+_bypass_cache: ContextVar[bool] = ContextVar("llm_bypass_cache", default=False)
+
+
+@contextmanager
+def bypass_cache():
+    """在当前协程/线程上下文内禁用本地调用缓存（不修改全局 _cache，线程安全）。"""
+    tok = _bypass_cache.set(True)
+    try:
+        yield
+    finally:
+        _bypass_cache.reset(tok)
 
 
 @contextmanager
@@ -319,7 +330,7 @@ def chat_json(prompt: str, *, role: str = "answer", system: str | None = None, m
     base = {"role": role, "provider": cfg.provider, "request_model": cfg.model, "thinking": cfg.thinking}
 
     key = None
-    if _cache is not None and role in _cache.roles:
+    if not _bypass_cache.get() and _cache is not None and role in _cache.roles:
         key = CallCache.key(cfg, body)
         hit = _cache.get(role, key, check)
         if hit:

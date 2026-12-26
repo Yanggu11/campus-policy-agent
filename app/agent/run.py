@@ -11,6 +11,19 @@ from typing import Callable, Literal
 
 import psycopg
 
+from app.agent.single_turn import (
+    SINGLE_TURN_CANDIDATES,
+    SINGLE_TURN_DEFAULT_AS_OF,
+    SINGLE_TURN_ENGINE,
+    SINGLE_TURN_K,
+    SINGLE_TURN_VERSION_RULES,
+    DirectConfigError,
+    DirectUnavailableError,
+    SingleTurnConfig,
+    answer_direct,
+    direct_single_turn_config,
+    graph_single_turn_config,
+)
 from app.answer import Answer, answer_verified
 from app.config import settings
 from app.llm import collect
@@ -20,8 +33,8 @@ from app.retrieval.hits import Hit
 from app.retrieval.pipeline import Mode, retrieve, retrieve_more
 from app.retrieval.rewrite import Rewrite
 
-Engine = Literal["legacy", "graph", "agent"]
-ENGINES = ("legacy", "graph", "agent")
+Engine = Literal["direct", "legacy", "graph", "agent"]
+ENGINES = ("direct", "legacy", "graph", "agent")
 
 
 @dataclass
@@ -46,7 +59,41 @@ class AskOptions:
     @classmethod
     def from_settings(cls, *, include_private: bool | None = None, has_vectors: bool = True,
                       k: int | None = None, **overrides) -> "AskOptions":
-        """overrides 里值为 None 的项也读配置：评测脚本的开关默认是 None，表示"和 /ask 一样"。"""
+        """overrides 里值为 None 的项也读配置：评测脚本的开关默认是 None，表示"和 /ask 一样"。
+        当解析后的 engine 为 direct 时，使用共用单轮配置（版本规则、条件核验、标准工具调用独立于全局设置，
+        显式传入冲突参数直接报错）。"""
+        eff_engine = overrides.get("engine") or settings.agent_engine
+        if eff_engine == "direct":
+            cfg = direct_single_turn_config(
+                k=k,
+                include_private=include_private,
+                as_of=overrides.get("as_of"),
+                versions=overrides.get("versions"),
+                mode=overrides.get("mode"),
+                use_rewrite=overrides.get("use_rewrite"),
+                dedupe=overrides.get("dedupe"),
+                v1=overrides.get("v1"),
+                v23=overrides.get("v23"),
+                condition_align=overrides.get("condition_align"),
+                function_calling=overrides.get("function_calling"),
+            )
+            return cls(
+                k=cfg.k,
+                include_private=cfg.include_private,
+                has_vectors=has_vectors,
+                mode="vector",
+                use_rewrite=False,
+                dedupe=False,
+                versions=cfg.version_rules,
+                as_of=cfg.as_of,
+                v1=False,
+                v23=False,
+                retry="none",
+                short_retry=False,
+                engine="direct",
+                condition_align=False,
+                function_calling=False,
+            )
         base = dict(k=k or settings.answer_k,
                     include_private=settings.include_private if include_private is None else include_private,
                     has_vectors=has_vectors, versions=settings.version_rules,
@@ -78,6 +125,7 @@ class AskResult:
     hits: list[Hit]                          # 首轮前 k 条：检索指标只看这一层（补检索的不算）
     mode: Mode                               # 实际用的检索方式（没有向量时退回 bm25）
     timing: dict[str, float] = field(default_factory=dict)   # 秒，未取整：retrieve（rw 没传时含改写）、generate
+    as_of: date | None = None                # 本次问答实际生效的基准日期
 
 
 def rewrite_budget_calls(rw_calls: list[dict], use_rewrite: bool, rw: Rewrite) -> int:
@@ -98,6 +146,8 @@ def prepare_question(conn: psycopg.Connection, index: BM25Index, get_embedder: C
                      started: float | None = None, clock: Callable[[], float] | None = None,
                      on_event: Callable[[dict], None] | None = None) -> Prepared:
     """第一阶段：查询改写与首轮混合检索（不生成回答）。"""
+    if opts.engine == "direct":
+        raise DirectConfigError("单轮 direct 模式绕过 prepare_question 与 BM25，请调用 answer_direct")
     if opts.engine not in ENGINES:
         raise ValueError(f"未知的编排引擎：{opts.engine}")
     _clock = time.perf_counter if clock is None else clock
@@ -137,6 +187,8 @@ def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
                     prior_llm_calls: int | None = None, clock: Callable[[], float] | None = None,
                     on_event: Callable[[dict], None] | None = None) -> AskResult:
     """第二阶段：基于 prepare_question 的检索结果调用指定编排引擎生成并核查回答。"""
+    if opts.engine == "direct":
+        raise DirectConfigError("单轮 direct 模式绕过 answer_prepared，请调用 answer_direct")
     if opts.engine not in ENGINES:
         raise ValueError(f"未知的编排引擎：{opts.engine}")
     _clock = time.perf_counter if clock is None else clock
@@ -188,10 +240,10 @@ def answer_prepared(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
         )
     t2 = _clock()
     return AskResult(ans, prepared.rewrite, use_hits, prepared.mode,
-                     {"retrieve": prepared.timing_retrieve, "generate": t2 - t1})
+                     {"retrieve": prepared.timing_retrieve, "generate": t2 - t1}, as_of=opts.as_of)
 
 
-def answer_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Callable[[], Embedder], model: str,
+def answer_question(conn: psycopg.Connection, index: BM25Index | None, get_embedder: Callable[[], Embedder], model: str,
                     q: str, opts: AskOptions, rw: Rewrite | None = None, *,
                     prior_llm_calls: int | None = None, started: float | None = None,
                     clock: Callable[[], float] | None = None,
@@ -199,6 +251,27 @@ def answer_question(conn: psycopg.Connection, index: BM25Index, get_embedder: Ca
     """rw：评测传入存盘的改写结果，保证各组检索一致；/ask 不传，检索时现场改写（计入 retrieve 耗时）。
     prior_llm_calls / started：由评测等外层入口传入已消耗的改写调用数和起点时刻，避免漏算或重复扣费。
     on_event：可选阶段进度回调（S6 SSE 用），只推送脱敏后的阶段元数据，不改变问答逻辑与返回值。"""
+    if opts.engine == "direct":
+        if rw is not None:
+            raise DirectConfigError("单轮 direct 模式不使用查询改写结果（rw 必须为 None）")
+        cfg = direct_single_turn_config(
+            k=opts.k,
+            include_private=opts.include_private,
+            as_of=opts.as_of,
+            versions=opts.versions,
+            embedding_model=model,
+            mode=opts.mode,
+            use_rewrite=opts.use_rewrite,
+            dedupe=opts.dedupe,
+            v1=opts.v1,
+            v23=opts.v23,
+            condition_align=opts.condition_align,
+            function_calling=opts.function_calling,
+        )
+        return answer_direct(
+            conn, get_embedder, model, q, cfg,
+            has_vectors=opts.has_vectors, clock=clock, on_event=on_event,
+        )
     prepared = prepare_question(
         conn, index, get_embedder, model, q, opts, rw=rw,
         started=started, clock=clock, on_event=on_event,

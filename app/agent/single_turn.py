@@ -26,7 +26,7 @@ import psycopg
 from app.answer import SYSTEM, SYSTEM_V1, SYSTEM_V1_SHORT, generate
 from app.campuses import question_campus
 from app.config import settings
-from app.llm import bypass_cache, collect, role_config
+from app.llm import bypass_cache, collect, has_key, role_config
 from app.retrieval.embed import Embedder
 from app.retrieval.hits import Hit, fetch_hits
 from app.retrieval.rewrite import PROMPT as REWRITE_PROMPT, Rewrite
@@ -244,6 +244,7 @@ def validate_formal_profile(
     check_llm: bool = True,
     check_prompts: bool = True,
     require_index_digest: bool = False,
+    check_keys: bool = False,
 ) -> dict:
     """按定版清单（docs/release-signoff.md）逐项核对正式单轮配置，任何不符立即报错。"""
     errors: list[str] = []
@@ -304,6 +305,8 @@ def validate_formal_profile(
                 errors.append(f"{role} 模型不符：期望 {FORMAL_ANSWER_MODEL}，当前为 {rc.model}")
             if rc.thinking != FORMAL_ANSWER_THINKING:
                 errors.append(f"{role} 思考模式不符：期望 {FORMAL_ANSWER_THINKING}，当前为 {rc.thinking}")
+            if check_keys and not has_key(role):
+                errors.append(f"{role} 环节缺少可用模型密钥（{rc.provider}），已在生成前停止")
         if int(settings.answer_max_tokens) != FORMAL_ANSWER_MAX_TOKENS:
             errors.append(
                 f"answer_max_tokens 不符：期望 {FORMAL_ANSWER_MAX_TOKENS}，当前为 {settings.answer_max_tokens}"

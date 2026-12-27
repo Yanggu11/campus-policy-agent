@@ -8,12 +8,14 @@ import hashlib
 import json
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
@@ -1393,23 +1395,30 @@ def test_review_group3_formal_c_never_degrades_to_bm25_and_reports_truthful_rewr
     }
     monkeypatch.setattr(ra, "load", lambda split, priv: [dict(item)])
 
-    # 1) 无密钥运行正式 C：0 次模型请求，live_rewrite_used 必须为 False，状态为 no_key，汇总一致
+    # 1) 无密钥运行正式 C：严格入口在生成前直接拒绝（0 次请求、不生成结果文件）；
+    #    非严格调用 run_formal_c_generation 时 0 次请求，live_rewrite_used=False、状态 no_key，且汇总标延迟无效
     with monkeypatch.context() as mp:
         mp.setattr(settings, "deepseek_api_key", "")
         cap_nk = _install_http_capture(monkeypatch, ['{"found": true, "answer": "x"}'])
         mp.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
                                  "--index-digest", meta["digest"][:16], "--yes"])
-        ra.main()
+        with pytest.raises(SystemExit):
+            ra.main()
         assert cap_nk == []
-        f_nk = next((tmp_path / "pub").glob("answer-dev-single-turn-C*.json"))
-        d_nk = json.loads(f_nk.read_text(encoding="utf-8"))
-        row_nk = d_nk["rows"]["c1"]
+        assert not list((tmp_path / "pub").glob("answer-dev-single-turn-C*.json"))
+
+        rows_nk = ra.run_formal_c_generation([dict(item)], private=False, strict_profile=False)
+        assert cap_nk == []
+        row_nk = rows_nk["c1"]
         assert row_nk["live_rewrite_used"] is False
         assert row_nk["live_rewrite_status"] == "no_key"
         assert row_nk["rewrite_digest"]["source"] == "none"
-        assert d_nk["summary"]["generation_config"]["cache"]["live_rewrite_used_for_retrieval"] is False
-        assert d_nk["summary"]["generation_config"]["cache"]["live_rewrite_stats"]["n_no_key"] == 1
-        assert d_nk["summary"]["latency_valid"] is False
+        _, sum_nk = ra.summarize_generation_only([dict(item)], rows_nk, use_rewrite=True, direct=False)
+        assert sum_nk["n_generation_errors"] == 1
+        assert sum_nk["latency_valid"] is False
+        assert sum_nk["latency_mode"] == "generation_incomplete"
+        assert sum_nk["latency_p50"] is None and sum_nk["latency_p95"] is None
+        assert sum_nk["latency_mean"] is None and sum_nk["latency_no_rewrite_p95"] is None
 
     # 2) 改写超时回退（非 LLM 成功）：live_rewrite_used 必须为 False，状态为 failed，延迟标 rewrite_incomplete
     cap_to = _install_http_capture(monkeypatch, [
@@ -1577,3 +1586,982 @@ def test_review_group5_global_settings_restored_after_conflict_error_and_normal_
     ra.main()
     assert len(cap_a) == 1 and cap_a[0]["body"]["model"] == "deepseek-flash"
     assert settings.llm_preset == "formal" and common.REWRITE_PROFILE is None
+
+
+# ---------- 8. 二审返修与发布前离线联调回归测试 ----------
+
+def test_r2_group1_generation_failure_latency_invalidation_and_valid_controls(test_db, monkeypatch, tmp_path, capsys):  # noqa: F811
+    """二审组 1（P0）：单题/混批生成失败（缺密钥、超时、格式重试最终失败）必须令批次 latency_valid=False 且清空全部延迟统计，
+    保留逐题原始耗时/错误/调用/用量；正常无证据拒答、格式重试成功与全成功批次保持有效延迟，且终端与落盘一致。"""
+    meta = _seed_synthetic_public_db(test_db)
+    fake_emb = _FakeEmbedder()
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(settings, "llm_preset", "formal")
+    monkeypatch.setattr(ra, "connect", fake_connect)
+    monkeypatch.setattr(ra, "get_embedder", lambda m: fake_emb)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path / ("priv" if priv else "pub"))
+
+    it_ok = {
+        "id": "q1", "split": "dev", "type": "fact", "lang": "en",
+        "question": "What is the CVEC fee?", "answerable": True,
+        "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+        "answer_points": ["105"], "author": "t", "reviewed": True, "private": False,
+    }
+    it_ok2 = {
+        "id": "q2", "split": "dev", "type": "fact", "lang": "en",
+        "question": "What is the dormitory rent?", "answerable": True,
+        "evidence": [[{"doc_id": "pub-02", "quote": "420 euros"}]],
+        "answer_points": ["420"], "author": "t", "reviewed": True, "private": False,
+    }
+    it_unans = {
+        "id": "q_none", "split": "dev", "type": "unanswerable", "lang": "en",
+        "question": "What is the moon shuttle schedule?", "answerable": False,
+        "evidence": [], "answer_points": [], "author": "t", "reviewed": True, "private": False,
+    }
+    rw_ok = '{"queries": [{"en": "CVEC student contribution fee"}]}'
+    a_ok = '{"found": true, "answer": "CVEC is 105 euros [1]."}'
+    c_ok = '{"sufficiency": "full", "missing": [], "missing_core": false, "missing_queries": [], "found": true, "answer": "CVEC is 105 euros [1]."}'
+    c_ok_fb = '{"sufficiency": "full", "missing": [], "missing_core": false, "missing_queries": [], "found": true, "answer": "CVEC is 105 euros [2]."}'
+    c_refuse = '{"sufficiency": "full", "missing": [], "missing_core": false, "missing_queries": [], "found": false, "answer": "Not found in the documents."}'
+
+    # 1) 正式 A 缺密钥：在生成前明确拒绝（0 次调用、不写结果文件）
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(it_ok)])
+    with monkeypatch.context() as mp:
+        mp.setattr(settings, "deepseek_api_key", "")
+        cap_nk = _install_http_capture(monkeypatch, [a_ok])
+        mp.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A",
+                                 "--index-digest", meta["digest"][:16], "--tag", "a-nokey", "--yes"])
+        with pytest.raises(SystemExit):
+            ra.main()
+        assert cap_nk == []
+        assert not (tmp_path / "pub" / "answer-dev-single-turn-A-a-nokey.json").exists()
+
+        # 非严格 --engine direct --no-judge 缺密钥：落盘但延迟标无效且清空分位数，逐题原始耗时与错误保留
+        mp.setattr(sys, "argv", ["run_answer", "dev", "--engine", "direct", "--no-judge", "--tag", "d-nokey", "--yes"])
+        ra.main()
+        d_nk = json.loads((tmp_path / "pub" / "answer-dev-direct-d-nokey-nojudge.json").read_text(encoding="utf-8"))
+        assert d_nk["summary"]["n_generation_errors"] == 1
+        assert d_nk["summary"]["latency_valid"] is False
+        assert d_nk["summary"]["latency_mode"] == "generation_incomplete"
+        for k in ("latency_p50", "latency_p95", "latency_mean", "latency_no_rewrite_p95"):
+            assert d_nk["summary"][k] is None
+        assert d_nk["rows"]["q1"]["error"] and "retrieve" in d_nk["rows"]["q1"]["latency"]
+
+    # 2) 单题 A 生成超时：1 次调用，延迟无效且分位数清空，逐题耗时/错误/用量保留，终端与 JSON 一致
+    cap_ato = _install_http_capture(monkeypatch, [httpx.ReadTimeout("a timeout")])
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A",
+                                      "--index-digest", meta["digest"][:16], "--tag", "a-to", "--yes"])
+    ra.main()
+    out_ato = capsys.readouterr().out
+    assert len(cap_ato) == 1
+    d_ato = json.loads((tmp_path / "pub" / "answer-dev-single-turn-A-a-to.json").read_text(encoding="utf-8"))
+    assert d_ato["summary"]["n_generation_errors"] == 1
+    assert d_ato["summary"]["latency_valid"] is False
+    assert d_ato["summary"]["latency_mode"] == "generation_incomplete"
+    for k in ("latency_p50", "latency_p95", "latency_mean", "latency_no_rewrite_p95"):
+        assert d_ato["summary"][k] is None
+    assert d_ato["rows"]["q1"]["llm_calls"] == 1 and d_ato["rows"]["q1"]["error"]
+    assert "retrieve" in d_ato["rows"]["q1"]["latency"] and "generate" in d_ato["rows"]["q1"]["latency"]
+    assert d_ato["summary"]["cost"]["total"]["cost_complete"] is False
+    assert d_ato["summary"]["audit_status"] == "needs_review"
+    assert "latency_valid       False" in out_ato and "generation_incomplete" in out_ato
+    assert "模型与用量复核：待核" in out_ato
+
+    # 3) 单题 C 改写成功 + 生成超时：2 次调用，延迟无效且清空分位数，逐题 rewrite/retrieve/generate 均保留
+    cap_cto = _install_http_capture(monkeypatch, [rw_ok, httpx.ReadTimeout("c gen timeout")])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
+                                      "--index-digest", meta["digest"][:16], "--tag", "c-to", "--yes"])
+    ra.main()
+    assert len(cap_cto) == 2
+    d_cto = json.loads((tmp_path / "pub" / "answer-dev-single-turn-C-c-to.json").read_text(encoding="utf-8"))
+    assert d_cto["summary"]["n_generation_errors"] == 1
+    assert d_cto["summary"]["latency_valid"] is False
+    assert d_cto["summary"]["latency_mode"] == "generation_incomplete"
+    for k in ("latency_p50", "latency_p95", "latency_mean", "latency_no_rewrite_p95"):
+        assert d_cto["summary"][k] is None
+    assert "rewrite" in d_cto["rows"]["q1"]["latency"] and len(d_cto["rows"]["q1"]["usage_rewrite"]) == 1
+    assert len(d_cto["rows"]["q1"]["usage_answer"]) == 1
+
+    # 4) 混批（1 成功 + 1 失败）：A 与 C 均不得发布完整批次延迟，两条逐题原始数据完整保留
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(it_ok), dict(it_ok2)])
+    _install_http_capture(monkeypatch, [a_ok, httpx.ReadTimeout("mix a fail")])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A",
+                                      "--index-digest", meta["digest"][:16], "--tag", "a-mix", "--yes"])
+    ra.main()
+    d_amix = json.loads((tmp_path / "pub" / "answer-dev-single-turn-A-a-mix.json").read_text(encoding="utf-8"))
+    assert d_amix["summary"]["n_found"] == 1 and d_amix["summary"]["n_generation_errors"] == 1
+    assert d_amix["summary"]["latency_valid"] is False
+    for k in ("latency_p50", "latency_p95", "latency_mean", "latency_no_rewrite_p95"):
+        assert d_amix["summary"][k] is None
+    assert d_amix["rows"]["q1"]["found"] is True and "generate" in d_amix["rows"]["q1"]["latency"]
+    assert d_amix["rows"]["q2"]["error"] and "generate" in d_amix["rows"]["q2"]["latency"]
+
+    # 5) C 改写超时回退（生成仍成功）：不标 generation_error，但 latency_mode=rewrite_incomplete 且 latency_valid=False
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(it_ok)])
+    _install_http_capture(monkeypatch, [httpx.ReadTimeout("rw fail"), c_ok_fb])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
+                                      "--index-digest", meta["digest"][:16], "--tag", "c-rwfb", "--yes"])
+    ra.main()
+    d_rwfb = json.loads((tmp_path / "pub" / "answer-dev-single-turn-C-c-rwfb.json").read_text(encoding="utf-8"))
+    assert d_rwfb["summary"]["n_generation_errors"] == 0 and d_rwfb["summary"]["n_found"] == 1
+    assert d_rwfb["summary"]["latency_mode"] == "rewrite_incomplete"
+    assert d_rwfb["summary"]["latency_valid"] is False
+    for k in ("latency_p50", "latency_p95", "latency_mean", "latency_no_rewrite_p95"):
+        assert d_rwfb["summary"][k] is None
+
+    # 6) 格式重试成功（第 1 次坏 JSON -> 第 2 次成功）：仍为有效样本，latency_valid=True，2 次均计调用与用量
+    _install_http_capture(monkeypatch, ["not valid json", a_ok])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A",
+                                      "--index-digest", meta["digest"][:16], "--tag", "a-retry-ok", "--yes"])
+    ra.main()
+    d_rok = json.loads((tmp_path / "pub" / "answer-dev-single-turn-A-a-retry-ok.json").read_text(encoding="utf-8"))
+    assert d_rok["summary"]["n_generation_errors"] == 0 and d_rok["summary"]["n_found"] == 1
+    assert d_rok["summary"]["latency_valid"] is True and d_rok["summary"]["latency_p50"] is not None
+    assert d_rok["rows"]["q1"]["llm_calls"] == 2 and len(d_rok["rows"]["q1"]["usage_answer"]) == 2
+
+    # 7) 格式重试最终失败（两次坏 JSON）：generation_error=1，latency_valid=False，分位数为 None
+    _install_http_capture(monkeypatch, ["bad json 1", "bad json 2"])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A",
+                                      "--index-digest", meta["digest"][:16], "--tag", "a-retry-fail", "--yes"])
+    ra.main()
+    d_rf = json.loads((tmp_path / "pub" / "answer-dev-single-turn-A-a-retry-fail.json").read_text(encoding="utf-8"))
+    assert d_rf["summary"]["n_generation_errors"] == 1 and d_rf["summary"]["latency_valid"] is False
+    for k in ("latency_p50", "latency_p95", "latency_mean", "latency_no_rewrite_p95"):
+        assert d_rf["summary"][k] is None
+    assert d_rf["rows"]["q1"]["llm_calls"] == 2 and len(d_rf["rows"]["q1"]["usage_answer"]) == 2
+
+    # 8) 正常无证据拒答（found=False, error=None）：与失败分开，latency_valid=True 且 n_refused=1
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(it_unans)])
+    _install_http_capture(monkeypatch, ['{"found": false, "answer": "资料中未提及月球班车时刻表。"}'])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A",
+                                      "--index-digest", meta["digest"][:16], "--tag", "a-refuse", "--yes"])
+    ra.main()
+    d_ref = json.loads((tmp_path / "pub" / "answer-dev-single-turn-A-a-refuse.json").read_text(encoding="utf-8"))
+    assert d_ref["summary"]["n_generation_errors"] == 0 and d_ref["summary"]["n_refused"] == 1
+    assert d_ref["summary"]["refusal_rate"] == 1.0
+    assert d_ref["summary"]["latency_valid"] is True and d_ref["summary"]["latency_p50"] is not None
+
+    # 9) 全成功对照（2 题 A + 2 题 C）：latency_valid=True、audit_status=ok，终端与结果文件完全一致
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(it_ok), dict(it_unans)])
+    _install_http_capture(monkeypatch, [rw_ok, c_ok, rw_ok, c_refuse])
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
+                                      "--index-digest", meta["digest"][:16], "--tag", "c-full-ok", "--yes"])
+    ra.main()
+    out_cok = capsys.readouterr().out
+    d_cok = json.loads((tmp_path / "pub" / "answer-dev-single-turn-C-c-full-ok.json").read_text(encoding="utf-8"))
+    assert d_cok["summary"]["n_generation_errors"] == 0
+    assert d_cok["summary"]["n_found"] == 1 and d_cok["summary"]["n_refused"] == 1
+    assert d_cok["summary"]["latency_valid"] is True and d_cok["summary"]["latency_mode"] == "live_rewrite_end_to_end"
+    assert d_cok["summary"]["latency_p50"] is not None and d_cok["summary"]["latency_p95"] is not None
+    assert d_cok["summary"]["audit_status"] == "ok"
+    assert "latency_valid       True" in out_cok and "模型与用量复核：通过" in out_cok
+
+
+def test_r2_group2_strict_flags_rejected_on_legacy_and_judge_only_and_process_recovers(test_db, monkeypatch, tmp_path):  # noqa: F811
+    """二审组 2（P1）：未传 --single-turn 的默认引擎、显式旧引擎（graph/legacy/agent）及 --judge-only 附加
+    --strict-profile 或 --index-digest 时，必须在读题、读缓存和发请求前明确拒绝并提示正确入口，不污染全局配置。"""
+    meta = _seed_synthetic_public_db(test_db)
+    fake_emb = _FakeEmbedder()
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "qwen_api_key", "test-qwen-key")
+    monkeypatch.setattr(settings, "llm_preset", "formal")
+    monkeypatch.setattr(settings, "agent_engine", "graph")
+    monkeypatch.setattr(common, "REWRITE_PROFILE", None)
+    monkeypatch.setattr(ra, "connect", fake_connect)
+    monkeypatch.setattr(ra, "get_embedder", lambda m: fake_emb)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path / ("priv" if priv else "pub"))
+
+    touched = []
+    monkeypatch.setattr(ra, "load", lambda *a, **kw: touched.append("load") or [])
+    monkeypatch.setattr(ra, "load_cache", lambda *a, **kw: touched.append("load_cache") or {})
+    cap = _install_http_capture(monkeypatch, ['{"queries":[{"en":"x"}]}', '{"found":true,"answer":"x [1]."}'])
+
+    bad_invocations = [
+        # Codex 二审精确反例
+        ["run_answer", "dev", "--engine", "graph", "--no-judge", "--llm", "dev", "--yes", "--strict-profile"],
+        ["run_answer", "dev", "--engine", "graph", "--no-judge", "--llm", "dev", "--yes", "--index-digest", "bogus"],
+        ["run_answer", "dev", "--engine", "graph", "--no-judge", "--llm", "dev", "--yes", "--index-digest", meta["digest"][:16]],
+        # 默认引擎（未传 --engine）
+        ["run_answer", "dev", "--no-judge", "--llm", "dev", "--yes", "--strict-profile"],
+        ["run_answer", "dev", "--no-judge", "--llm", "dev", "--yes", "--index-digest", meta["digest"][:16]],
+        # 显式旧引擎 legacy / agent
+        ["run_answer", "dev", "--engine", "legacy", "--no-judge", "--yes", "--strict-profile"],
+        ["run_answer", "dev", "--engine", "agent", "--no-judge", "--yes", "--index-digest", meta["digest"][:16]],
+        # --judge-only（即使默认引擎为 direct 也不能带生成索引校验参数）
+        ["run_answer", "dev", "--judge-only", "--yes", "--strict-profile"],
+        ["run_answer", "dev", "--judge-only", "--yes", "--index-digest", meta["digest"][:16]],
+    ]
+    for argv in bad_invocations:
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit) as exc_info:
+            ra.main()
+        msg = str(exc_info.value)
+        assert "--single-turn" in msg or "--judge-only" in msg, f"错误提示缺少入口指引：{msg}"
+        assert touched == [], f"{argv} 不应在拒绝前读取题集或缓存：{touched}"
+        assert cap == [], f"{argv} 不应发出任何模型请求"
+        assert settings.llm_preset == "formal" and common.REWRITE_PROFILE is None
+
+    # 即使 AGENT_ENGINE=direct，--judge-only 附带 --index-digest 仍拒绝
+    with monkeypatch.context() as mp:
+        mp.setattr(settings, "agent_engine", "direct")
+        mp.setattr(sys, "argv", ["run_answer", "dev", "--judge-only", "--yes", "--index-digest", meta["digest"][:16]])
+        with pytest.raises(SystemExit):
+            ra.main()
+        assert touched == [] and cap == []
+
+    # 失败后同进程继续执行：1) 普通开发旧 graph 命令仍保持兼容（不自动变为正式 C）；2) 正式 A 正常通过
+    item = {
+        "id": "r2g2", "split": "dev", "type": "fact", "lang": "en",
+        "question": "What is the CVEC fee?", "answerable": True,
+        "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+        "answer_points": ["105"], "author": "t", "reviewed": True, "private": False,
+    }
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(item)])
+    monkeypatch.setattr(ra, "load_cache", lambda priv: {})
+    monkeypatch.setattr(ra, "save_cache", lambda cache, priv: None)
+    monkeypatch.setattr(runopts, "LLM_CACHE_DIR", tmp_path / "llm_cache")
+    cap_dev = _install_http_capture(monkeypatch, [
+        '{"queries": [{"en": "CVEC fee"}]}',
+        '{"sufficiency": "full", "missing": [], "missing_core": false, "missing_queries": [], "found": true, "answer": "105 euros [1]."}',
+    ])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--engine", "graph", "--llm", "dev", "--no-judge", "--yes"])
+    ra.main()
+    assert len(cap_dev) == 2 and all(c["body"]["model"] == "qwen3.7-flash" for c in cap_dev)
+    assert settings.llm_preset == "formal" and common.REWRITE_PROFILE is None
+
+    cap_formal = _install_http_capture(monkeypatch, ['{"found": true, "answer": "105 euros [1]."}'])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A",
+                                      "--index-digest", meta["digest"][:16], "--yes"])
+    ra.main()
+    assert len(cap_formal) == 1 and cap_formal[0]["body"]["model"] == "deepseek-flash"
+    assert settings.llm_preset == "formal"
+
+
+def test_r2_group3_model_return_audit_and_independent_cost_recalculation(test_db, monkeypatch, tmp_path):  # noqa: F811
+    """二审组 3a：核查异名模型、别名模型、缺失返回名、未知用量、零用量、改写/首答/补检再答/格式重试/超时/异常，
+    确认不擅自判答案错误或认可别名，且独立按 evals/pricing.json 逐条复算请求数与已知费用完全一致。"""
+    meta = _seed_synthetic_public_db(test_db)
+    fake_emb = _FakeEmbedder()
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(settings, "llm_preset", "formal")
+    monkeypatch.setattr(ra, "connect", fake_connect)
+    monkeypatch.setattr(ra, "get_embedder", lambda m: fake_emb)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path / ("priv" if priv else "pub"))
+    # 固定非高峰时段，保证独立复算单价确定
+    monkeypatch.setattr(llm, "is_peak", lambda provider, now=None: False)
+
+    items = [
+        {"id": "m_other", "split": "dev", "type": "fact", "lang": "en", "question": "What is the CVEC fee?",
+         "answerable": True, "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+         "answer_points": ["105"], "author": "t", "reviewed": True, "private": False},
+        {"id": "m_alias", "split": "dev", "type": "fact", "lang": "en", "question": "What is the CVEC fee?",
+         "answerable": True, "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+         "answer_points": ["105"], "author": "t", "reviewed": True, "private": False},
+        {"id": "m_nousage", "split": "dev", "type": "fact", "lang": "en", "question": "What is the CVEC fee?",
+         "answerable": True, "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+         "answer_points": ["105"], "author": "t", "reviewed": True, "private": False},
+        {"id": "m_nomodel", "split": "dev", "type": "fact", "lang": "en", "question": "What is the CVEC fee?",
+         "answerable": True, "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+         "answer_points": ["105"], "author": "t", "reviewed": True, "private": False},
+        {"id": "m_zero", "split": "dev", "type": "fact", "lang": "en", "question": "What is the CVEC fee?",
+         "answerable": True, "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+         "answer_points": ["105"], "author": "t", "reviewed": True, "private": False},
+    ]
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(i) for i in items])
+
+    ok_content = '{"found": true, "answer": "CVEC is 105 euros [1]."}'
+    responses = [
+        # m_other: 异名模型（仍记成功，但标待核 model_mismatch）
+        {"model": "unexpected-model", "usage": {"prompt_tokens": 1000, "prompt_cache_hit_tokens": 400, "completion_tokens": 200},
+         "choices": [{"finish_reason": "stop", "message": {"content": ok_content}}]},
+        # m_alias: 同族别名（不擅自认可别名，同样标待核 model_mismatch）
+        {"model": "deepseek-v4-flash", "usage": {"prompt_tokens": 800, "prompt_cache_hit_tokens": 0, "completion_tokens": 100},
+         "choices": [{"finish_reason": "stop", "message": {"content": ok_content}}]},
+        # m_nousage: 缺 usage（仍记成功，cost_complete=False 且标待核 unknown_usage）
+        {"model": "deepseek-flash",
+         "choices": [{"finish_reason": "stop", "message": {"content": ok_content}}]},
+        # m_nomodel: 缺返回模型名（仍记成功，标待核 missing_served_model）
+        {"usage": {"prompt_tokens": 500, "prompt_cache_hit_tokens": 100, "completion_tokens": 50},
+         "choices": [{"finish_reason": "stop", "message": {"content": ok_content}}]},
+        # m_zero: 明确返回 0 token 用量（与未知用量区分，audit 为 ok）
+        {"model": "deepseek-flash", "usage": {"prompt_tokens": 0, "prompt_cache_hit_tokens": 0, "completion_tokens": 0},
+         "choices": [{"finish_reason": "stop", "message": {"content": ok_content}}]},
+    ]
+    cap_a = _install_http_capture(monkeypatch, responses)
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A",
+                                      "--index-digest", meta["digest"][:16], "--tag", "audit-a", "--yes"])
+    ra.main()
+    assert len(cap_a) == 5
+    d_a = json.loads((tmp_path / "pub" / "answer-dev-single-turn-A-audit-a.json").read_text(encoding="utf-8"))
+    s_a = d_a["summary"]
+
+    # 不擅自将任何一题判生成错误
+    assert s_a["n_generation_errors"] == 0 and s_a["n_found"] == 5
+    assert s_a["audit_status"] == "needs_review"
+    aud = s_a["model_usage_audit"]
+    assert aud["needs_review"] is True
+    assert aud["total_real_calls"] == 5
+    assert aud["model_mismatch_calls"] == 2
+    assert aud["missing_served_model_calls"] == 1
+    assert aud["unknown_usage_calls"] == 1
+    assert aud["affected_item_ids"] == ["m_other", "m_alias", "m_nousage", "m_nomodel"]
+    assert d_a["rows"]["m_other"]["audit"]["model_mismatch_calls"] == 1
+    assert d_a["rows"]["m_alias"]["audit"]["model_mismatch_calls"] == 1
+    assert d_a["rows"]["m_nousage"]["audit"]["unknown_usage_calls"] == 1
+    assert d_a["rows"]["m_nomodel"]["audit"]["missing_served_model_calls"] == 1
+    assert d_a["rows"]["m_zero"]["audit"]["needs_review"] is False
+
+    # 覆盖 C 多阶段（改写 + 首答 partial 补检再答 + 格式重试 + 超时 + 中途 ConnectError）并独立复算费用
+    c_items = [
+        {"id": "c_supp", "split": "dev", "type": "fact", "lang": "en", "question": "What is the CVEC fee?",
+         "answerable": True, "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+         "answer_points": ["105"], "author": "t", "reviewed": True, "private": False},
+        {"id": "c_err", "split": "dev", "type": "fact", "lang": "en", "question": "What is the dormitory rent?",
+         "answerable": True, "evidence": [[{"doc_id": "pub-02", "quote": "420 euros"}]],
+         "answer_points": ["420"], "author": "t", "reviewed": True, "private": False},
+    ]
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(i) for i in c_items])
+    c_resps = [
+        # c_supp 改写（正常）
+        {"model": "deepseek-flash", "usage": {"prompt_tokens": 500, "prompt_cache_hit_tokens": 200, "completion_tokens": 100},
+         "choices": [{"finish_reason": "stop", "message": {"content": '{"queries": [{"en": "CVEC fee"}]}'}}]},
+        # c_supp 首答：格式错一次（仍返回用量）-> 重试返回 partial 触发补检
+        {"model": "deepseek-flash", "usage": {"prompt_tokens": 1200, "prompt_cache_hit_tokens": 300, "completion_tokens": 60},
+         "choices": [{"finish_reason": "stop", "message": {"content": "BROKEN JSON"}}]},
+        {"model": "deepseek-flash", "usage": {"prompt_tokens": 1200, "prompt_cache_hit_tokens": 300, "completion_tokens": 150},
+         "choices": [{"finish_reason": "stop", "message": {"content": '{"sufficiency":"partial","missing":["campus"],"missing_core":false,"missing_queries":["dormitory rent"],"found":true,"answer":"CVEC is 105 euros [1]."}'}}]},
+        # c_supp 补检后再答（返回异名模型）
+        {"model": "deepseek-flash-shadow", "usage": {"prompt_tokens": 2000, "prompt_cache_hit_tokens": 500, "completion_tokens": 250},
+         "choices": [{"finish_reason": "stop", "message": {"content": '{"sufficiency":"full","missing":[],"missing_core":false,"missing_queries":[],"found":true,"answer":"CVEC is 105 euros [1]."}'}}]},
+        # c_err 改写成功 + 首答 ConnectError 中途异常（无用量、无返回模型名）
+        {"model": "deepseek-flash", "usage": {"prompt_tokens": 400, "prompt_cache_hit_tokens": 100, "completion_tokens": 80},
+         "choices": [{"finish_reason": "stop", "message": {"content": '{"queries": [{"en": "dormitory rent"}]}'}}]},
+        httpx.ConnectError("simulated mid-run disconnect"),
+    ]
+    cap_c = _install_http_capture(monkeypatch, c_resps)
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
+                                      "--index-digest", meta["digest"][:16], "--tag", "audit-c", "--yes"])
+    ra.main()
+    assert len(cap_c) == 6
+    d_c = json.loads((tmp_path / "pub" / "answer-dev-single-turn-C-audit-c.json").read_text(encoding="utf-8"))
+
+    # 独立直接读取 evals/pricing.json 逐条复算，核对 cost.report 与实际流水一致
+    pricing = json.loads((Path(__file__).resolve().parent.parent / "evals" / "pricing.json").read_text(encoding="utf-8"))
+    off = pricing["deepseek"]["models"]["deepseek-flash"]["offpeak"]
+    calc = lambda p, h, o: (h * off["hit"] + (p - h) * off["miss"] + o * off["output"]) / 1e6
+
+    exp_rw_cost = round(calc(500, 200, 100) + calc(400, 100, 80), 4)
+    exp_ans_cost = round(calc(1200, 300, 60) + calc(1200, 300, 150) + calc(2000, 500, 250), 4)
+    exp_tot_cost = round(exp_rw_cost + exp_ans_cost, 4)
+
+    rep_c = d_c["summary"]["cost"]
+    assert rep_c["rewrite"]["calls"] == 2 and rep_c["rewrite"]["known_usage_calls"] == 2
+    assert rep_c["rewrite"]["known_cost"] == exp_rw_cost and rep_c["rewrite"]["cost_complete"] is True
+    assert rep_c["answer"]["calls"] == 4 and rep_c["answer"]["known_usage_calls"] == 3
+    assert rep_c["answer"]["unknown_usage_calls"] == 1 and rep_c["answer"]["failed"] == 2
+    assert rep_c["answer"]["known_cost"] == exp_ans_cost and rep_c["answer"]["cost_complete"] is False
+    assert rep_c["total"]["calls"] == 6 and rep_c["total"]["unknown_usage_calls"] == 1
+    assert rep_c["total"]["known_cost"] == exp_tot_cost and rep_c["total"]["cost_complete"] is False
+    # 核查审计同时检出 c_supp 的返回模型不一致与 c_err 的返回名缺失/用量未知
+    aud_c = d_c["summary"]["model_usage_audit"]
+    assert aud_c["needs_review"] is True
+    assert aud_c["model_mismatch_calls"] == 1
+    assert aud_c["missing_served_model_calls"] == 1
+    assert aud_c["unknown_usage_calls"] == 1
+    assert aud_c["affected_item_ids"] == ["c_supp", "c_err"]
+
+
+def test_r2_group3_synthetic_budget_stop_drill_and_completed_preservation(test_db, monkeypatch, tmp_path):  # noqa: F811
+    """二审组 3b / 三审收尾（仅测试内演练，不新增生产调度）：
+    在模拟发送边界逐次检查请求次数、金额预留与未知用量熔断，覆盖同题格式重试与 C 改写后生成，
+    保留此前已完成记录、本题已发请求与停止原因（未完成题不计入完成），并核对既有 --budget/--yes 边界。"""
+    meta = _seed_synthetic_public_db(test_db)
+    fake_emb = _FakeEmbedder()
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(settings, "llm_preset", "formal")
+    monkeypatch.setattr(llm, "is_peak", lambda provider, now=None: False)
+
+    questions = [
+        ("b1", "What is the CVEC fee?"),
+        ("b2", "What is the dormitory rent?"),
+        ("b3", "What is the printing fee?"),
+        ("b4", "What is the library hours?"),
+    ]
+    cfg = st.direct_single_turn_config(
+        k=6, include_private=False, expected_index_digest=meta["digest"][:16], strict_profile=True
+    )
+
+    def run_drill(*, max_calls: int | None, max_cost: float | None, reserve_per_call: float,
+                  stop_on_unknown: bool, responses: list, mode: str = "A", index=None):
+        """离线演练用按请求预算守卫：在每次实际模拟 HTTP 发送前校验次数、金额预留与未知用量状态。
+
+        覆盖单题多调用（同题格式重试、C 改写后生成/补检）：
+        - 任意一次模拟请求发送前若触及上限或此前已收到未知用量，立即抛 _BudgetStopError 阻断发送；
+        - 已完成题目增量落盘到 JSONL 并记入 completed；
+        - 因停发或异常未完成的当前题不记入 completed / saved_lines，另在 stopped_item 保留已发请求与停止原因；
+        - 使用独立于 collect() 的 transport 计数器 actual_sent 校验真实发送次数。
+        """
+        class _BudgetStopError(RuntimeError):
+            pass
+
+        cap = _install_http_capture(monkeypatch, responses)
+        raw_post = llm.httpx.post
+        ledger = tmp_path / f"ledger-{mode}-{max_calls}-{max_cost}-{stop_on_unknown}.jsonl"
+        ledger.unlink(missing_ok=True)
+        spent = 0.0
+        unknown_reserved = 0.0
+        calls_used = 0
+        actual_sent = 0
+        unknown_hit = False
+        completed: dict[str, dict] = {}
+        stopped_item: dict | None = None
+        stop_reason: str | None = None
+        current_iid = ""
+        current_item_sent: list[dict] = []
+
+        def guarded_post(url, headers=None, json=None, timeout=None):  # noqa: A002
+            nonlocal spent, unknown_reserved, calls_used, actual_sent, unknown_hit, stop_reason
+            if stop_on_unknown and unknown_hit:
+                stop_reason = stop_reason or f"unknown_usage_at:{current_iid}"
+                raise _BudgetStopError(stop_reason)
+            if max_calls is not None and calls_used + 1 > max_calls:
+                stop_reason = f"max_calls_reached:{calls_used}/{max_calls}"
+                raise _BudgetStopError(stop_reason)
+            if max_cost is not None and (spent + unknown_reserved + reserve_per_call) > max_cost + 1e-12:
+                stop_reason = (
+                    f"max_cost_reserve_exceeded:{spent + unknown_reserved:.6f}"
+                    f"+{reserve_per_call:.6f}>{max_cost:.6f}"
+                )
+                raise _BudgetStopError(stop_reason)
+
+            actual_sent += 1
+            calls_used += 1
+            req_model = (json or {}).get("model") or "deepseek-flash"
+            provider = "qwen" if "qianwenaiapi" in str(url) else "deepseek"
+            peak = llm.is_peak(provider)
+            try:
+                resp_obj = raw_post(url, headers=headers, json=json, timeout=timeout)
+            except Exception as exc:
+                unknown_reserved += reserve_per_call
+                unknown_hit = True
+                current_item_sent.append({
+                    "request_model": req_model,
+                    "usage_known": False,
+                    "error": type(exc).__name__,
+                })
+                if stop_on_unknown and not stop_reason:
+                    stop_reason = f"unknown_usage_at:{current_iid}"
+                raise
+
+            body = resp_obj.json()
+            entry = {"provider": provider, "request_model": req_model, "peak": peak} | llm.usage_entry(body, 0.0)
+            known = cost.has_known_usage(entry)
+            if known:
+                call_cost = cost.raw_cost(entry)
+                spent += call_cost
+            else:
+                call_cost = 0.0
+                unknown_reserved += reserve_per_call
+                unknown_hit = True
+                if stop_on_unknown and not stop_reason:
+                    stop_reason = f"unknown_usage_at:{current_iid}"
+            current_item_sent.append({
+                "request_model": req_model,
+                "served_model": entry.get("model"),
+                "usage_known": known,
+                "cost": call_cost,
+            })
+            return resp_obj
+
+        monkeypatch.setattr(llm.httpx, "post", guarded_post)
+
+        for iid, q in questions:
+            if stop_on_unknown and unknown_hit:
+                stop_reason = stop_reason or f"unknown_usage_at:{iid}"
+                break
+            if max_calls is not None and calls_used + 1 > max_calls:
+                stop_reason = f"max_calls_reached:{calls_used}/{max_calls}"
+                break
+            if max_cost is not None and (spent + unknown_reserved + reserve_per_call) > max_cost + 1e-12:
+                stop_reason = (
+                    f"max_cost_reserve_exceeded:{spent + unknown_reserved:.6f}"
+                    f"+{reserve_per_call:.6f}>{max_cost:.6f}"
+                )
+                break
+
+            current_iid = iid
+            current_item_sent = []
+            try:
+                if mode == "C":
+                    from app.agent.run import AskOptions, answer_question
+                    from app.retrieval.rewrite import rewrite_uncached
+
+                    with llm.bypass_cache(), llm.collect() as all_calls:
+                        live_rw = rewrite_uncached(q, use_llm=True, private=False)
+                        opts_c = AskOptions(
+                            k=cfg.k,
+                            include_private=False,
+                            has_vectors=True,
+                            mode="hybrid",
+                            use_rewrite=True,
+                            dedupe=True,
+                            versions=False,
+                            as_of=cfg.as_of,
+                            v1=True,
+                            v23=True,
+                            retry="all",
+                            short_retry=True,
+                            engine="graph",
+                            condition_align=False,
+                            function_calling=False,
+                        )
+                        r = answer_question(
+                            test_db, index, lambda: fake_emb, settings.embedding_model, q, opts_c, rw=live_rw
+                        )
+                else:
+                    with llm.bypass_cache(), llm.collect() as all_calls:
+                        r = st.answer_direct(test_db, lambda: fake_emb, settings.embedding_model, q, cfg, has_vectors=True)
+            except _BudgetStopError:
+                stopped_item = {
+                    "id": iid,
+                    "completed": False,
+                    "stop_reason": stop_reason,
+                    "sent_calls": list(current_item_sent),
+                }
+                break
+
+            real = [c for c in all_calls if not c.get("cached")]
+            if r.answer.error:
+                stopped_item = {
+                    "id": iid,
+                    "completed": False,
+                    "error": r.answer.error,
+                    "stop_reason": stop_reason,
+                    "sent_calls": list(current_item_sent),
+                }
+                if stop_on_unknown and unknown_hit:
+                    stop_reason = stop_reason or f"unknown_usage_at:{iid}"
+                    stopped_item["stop_reason"] = stop_reason
+                    break
+                continue
+
+            rec = {
+                "id": iid,
+                "found": r.answer.found,
+                "error": r.answer.error,
+                "calls": real,
+                "usage_unknown": any(not cost.has_known_usage(c) for c in real),
+            }
+            completed[iid] = rec
+            with ledger.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            if stop_on_unknown and unknown_hit:
+                stop_reason = stop_reason or f"unknown_usage_at:{iid}"
+                break
+
+        saved_lines = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()] if ledger.exists() else []
+        assert actual_sent == len(cap) == calls_used
+        return {
+            "stop_reason": stop_reason,
+            "sent": actual_sent,
+            "actual_sent": actual_sent,
+            "captured": len(cap),
+            "completed": completed,
+            "stopped_item": stopped_item,
+            "saved_lines": saved_lines,
+            "spent": round(spent, 6),
+            "unknown_reserved": round(unknown_reserved, 6),
+        }
+
+    def mk_resp(content: str, *, usage: bool = True) -> dict:
+        d: dict = {
+            "model": "deepseek-flash",
+            "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+        }
+        if usage:
+            d["usage"] = {"prompt_tokens": 1000, "prompt_cache_hit_tokens": 0, "completion_tokens": 100}
+        return d
+
+    # 单次 offpeak 费用 = (1000*1.0 + 100*4.0) / 1e6 = 0.0014 元
+    ok_a = mk_resp('{"found": true, "answer": "OK [1]."}', usage=True)
+    ok_a_nousage = mk_resp('{"found": true, "answer": "OK [1]."}', usage=False)
+    broken_with_usage = mk_resp("broken json", usage=True)
+    broken_no_usage = mk_resp("broken json", usage=False)
+    rw_c = mk_resp('{"queries": [{"en": "CVEC student fee"}]}', usage=True)
+    rw_c_nousage = mk_resp('{"queries": [{"en": "CVEC student fee"}]}', usage=False)
+    ok_c = mk_resp(
+        '{"sufficiency": "full", "missing": [], "missing_core": false, "missing_queries": [], '
+        '"found": true, "answer": "CVEC is 105 euros [1]."}',
+        usage=True,
+    )
+
+    # 1) 跨题基础演练：请求数硬上限 = 2 -> 完成 b1、b2 后停发，b3/b4 零外发
+    d_calls = run_drill(max_calls=2, max_cost=None, reserve_per_call=0.0, stop_on_unknown=True,
+                        responses=[ok_a, ok_a, ok_a, ok_a])
+    assert d_calls["stop_reason"] == "max_calls_reached:2/2"
+    assert d_calls["sent"] == d_calls["actual_sent"] == 2
+    assert [x["id"] for x in d_calls["saved_lines"]] == ["b1", "b2"] and d_calls["stopped_item"] is None
+
+    # 2) 跨题基础演练：金额预留上限 = 0.0030 元（单次预留 0.0015、单次实花 0.0014）-> 2 次后停发零超支
+    d_cost = run_drill(max_calls=None, max_cost=0.0030, reserve_per_call=0.0015, stop_on_unknown=True,
+                       responses=[ok_a, ok_a, ok_a, ok_a])
+    assert d_cost["stop_reason"] and d_cost["stop_reason"].startswith("max_cost_reserve_exceeded")
+    assert d_cost["sent"] == 2 and d_cost["spent"] == pytest.approx(0.0028) and d_cost["spent"] <= 0.0030
+    assert [x["id"] for x in d_cost["saved_lines"]] == ["b1", "b2"]
+
+    # 3) 跨题基础演练：b2 正常作答但缺 usage -> b1、b2 落盘后立即停发，b3/b4 零外发
+    d_unk = run_drill(max_calls=10, max_cost=1.0, reserve_per_call=0.0050, stop_on_unknown=True,
+                      responses=[ok_a, ok_a_nousage, ok_a, ok_a])
+    assert d_unk["stop_reason"] == "unknown_usage_at:b2"
+    assert d_unk["sent"] == 2 and d_unk["unknown_reserved"] == pytest.approx(0.0050)
+    assert [x["id"] for x in d_unk["saved_lines"]] == ["b1", "b2"]
+
+    # 4) 三审反例 1（同题格式重试-请求次数超限）：max_calls=1 且首次返回坏 JSON -> 第 2 次重试被发送前阻断，仅发 1 次，b1 不计入完成
+    d_retry_cnt = run_drill(max_calls=1, max_cost=None, reserve_per_call=0.0015, stop_on_unknown=True,
+                            responses=[broken_with_usage, ok_a])
+    assert d_retry_cnt["sent"] == d_retry_cnt["actual_sent"] == 1
+    assert d_retry_cnt["spent"] == pytest.approx(0.0014)
+    assert d_retry_cnt["stop_reason"] == "max_calls_reached:1/1"
+    assert d_retry_cnt["completed"] == {} and d_retry_cnt["saved_lines"] == []
+    assert d_retry_cnt["stopped_item"]["id"] == "b1" and len(d_retry_cnt["stopped_item"]["sent_calls"]) == 1
+
+    # 5) 三审反例 2（同题格式重试-金额超限）：max_cost=0.0015、reserve=0.0015 且首次坏 JSON -> 0.0014+0.0015>0.0015 阻断重试，仅发 1 次
+    d_retry_money = run_drill(max_calls=None, max_cost=0.0015, reserve_per_call=0.0015, stop_on_unknown=True,
+                              responses=[broken_with_usage, ok_a])
+    assert d_retry_money["sent"] == d_retry_money["actual_sent"] == 1
+    assert d_retry_money["spent"] == pytest.approx(0.0014) and d_retry_money["spent"] <= 0.0015
+    assert d_retry_money["stop_reason"] and d_retry_money["stop_reason"].startswith("max_cost_reserve_exceeded")
+    assert d_retry_money["completed"] == {} and d_retry_money["stopped_item"]["id"] == "b1"
+
+    # 6) 三审反例 3（同题格式重试-首次缺 usage）：首次坏 JSON 且缺 usage -> 立即阻断第 2 次重试，仅发 1 次，b1 不计入完成
+    d_retry_unk = run_drill(max_calls=10, max_cost=1.0, reserve_per_call=0.0015, stop_on_unknown=True,
+                            responses=[broken_no_usage, ok_a])
+    assert d_retry_unk["sent"] == d_retry_unk["actual_sent"] == 1
+    assert d_retry_unk["spent"] == 0.0 and d_retry_unk["unknown_reserved"] == pytest.approx(0.0015)
+    assert d_retry_unk["stop_reason"] == "unknown_usage_at:b1"
+    assert d_retry_unk["completed"] == {} and d_retry_unk["stopped_item"]["id"] == "b1"
+
+    # 7) 正例对照（额度充足时保留原始格式重试策略，且前序已完成题不受后续停发影响）：
+    #    max_calls=3、max_cost=0.0045：b1（坏 JSON + 重试成功 = 2 次，完成落盘）；b2（首次坏 JSON = 第 3 次，重试被阻断 -> b1 仍完整保留，b2 不计完成）
+    d_retry_ok = run_drill(max_calls=3, max_cost=0.0045, reserve_per_call=0.0015, stop_on_unknown=True,
+                           responses=[broken_with_usage, ok_a, broken_with_usage, ok_a])
+    assert d_retry_ok["sent"] == d_retry_ok["actual_sent"] == 3
+    assert d_retry_ok["spent"] == pytest.approx(0.0042)
+    assert [x["id"] for x in d_retry_ok["saved_lines"]] == ["b1"]
+    assert d_retry_ok["completed"]["b1"]["found"] is True and len(d_retry_ok["completed"]["b1"]["calls"]) == 2
+    assert "b2" not in d_retry_ok["completed"]
+    assert d_retry_ok["stopped_item"]["id"] == "b2" and d_retry_ok["stop_reason"] == "max_calls_reached:3/3"
+
+    # 8) C 跨阶段用例（改写 -> 生成）：分别验证次数、金额预留、改写缺 usage 均在生成发送前阻断，以及额度充足时正常完成
+    idx = bm25_mod.build_index(test_db, include_private=False)
+
+    d_c_cnt = run_drill(max_calls=1, max_cost=None, reserve_per_call=0.0015, stop_on_unknown=True,
+                        responses=[rw_c, ok_c], mode="C", index=idx)
+    assert d_c_cnt["sent"] == d_c_cnt["actual_sent"] == 1
+    assert d_c_cnt["stop_reason"] == "max_calls_reached:1/1"
+    assert d_c_cnt["completed"] == {} and d_c_cnt["stopped_item"]["id"] == "b1"
+    assert len(d_c_cnt["stopped_item"]["sent_calls"]) == 1
+
+    d_c_money = run_drill(max_calls=None, max_cost=0.0015, reserve_per_call=0.0015, stop_on_unknown=True,
+                          responses=[rw_c, ok_c], mode="C", index=idx)
+    assert d_c_money["sent"] == d_c_money["actual_sent"] == 1
+    assert d_c_money["spent"] == pytest.approx(0.0014)
+    assert d_c_money["stop_reason"] and d_c_money["stop_reason"].startswith("max_cost_reserve_exceeded")
+    assert d_c_money["completed"] == {} and d_c_money["stopped_item"]["id"] == "b1"
+
+    d_c_unk = run_drill(max_calls=10, max_cost=1.0, reserve_per_call=0.0015, stop_on_unknown=True,
+                        responses=[rw_c_nousage, ok_c], mode="C", index=idx)
+    assert d_c_unk["sent"] == d_c_unk["actual_sent"] == 1
+    assert d_c_unk["stop_reason"] == "unknown_usage_at:b1"
+    assert d_c_unk["completed"] == {} and d_c_unk["stopped_item"]["id"] == "b1"
+
+    # C 额度充足：b1（改写 + 生成 = 2 次，完成落盘），b2（改写 = 第 3 次，生成被阻断 -> 保留 b1，b2 不计完成）
+    d_c_ok = run_drill(max_calls=3, max_cost=0.0050, reserve_per_call=0.0015, stop_on_unknown=True,
+                       responses=[rw_c, ok_c, rw_c, ok_c], mode="C", index=idx)
+    assert d_c_ok["sent"] == d_c_ok["actual_sent"] == 3
+    assert d_c_ok["spent"] == pytest.approx(0.0042)
+    assert [x["id"] for x in d_c_ok["saved_lines"]] == ["b1"]
+    assert d_c_ok["completed"]["b1"]["found"] is True and len(d_c_ok["completed"]["b1"]["calls"]) == 2
+    assert "b2" not in d_c_ok["completed"] and d_c_ok["stopped_item"]["id"] == "b2"
+
+    # 9) 核实既有 runopts.confirm_budget 行为边界：--budget 仅为运行前估价确认，--yes 会绕过
+    args_bypass = SimpleNamespace(budget=0.0001, yes=True)
+    runopts.confirm_budget(9.99, args_bypass)  # 不抛异常（证实 --yes 绕过估价确认）
+    args_block = SimpleNamespace(budget=0.0001, yes=False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    with pytest.raises(SystemExit, match="超过预算"):
+        runopts.confirm_budget(0.5, args_block)
+
+
+def test_r2_group4_temp_db_wrong_index_source_model_visibility_zero_calls(test_db, monkeypatch, tmp_path):  # noqa: F811
+    """二审组 4a（真实临时 PostgreSQL）：固定合成公开摘要后分别改变索引、来源、向量模型与可见性，
+    严格模式下 /ask、/ask/stream 与正式评测 --single-turn A/C 均在首次模型请求前停止（0 次外发）。"""
+    meta = _seed_synthetic_public_db(test_db)
+    base_digest = meta["digest"]
+    fake_emb = _FakeEmbedder()
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(settings, "llm_preset", "formal")
+    monkeypatch.setattr(settings, "single_turn_strict_profile", True)
+    monkeypatch.setattr(settings, "single_turn_index_digest", base_digest[:16])
+    monkeypatch.setattr(main, "connect", fake_connect)
+    monkeypatch.setattr(main, "embedder", lambda: fake_emb)
+    monkeypatch.setattr(main, "_index", None)
+    monkeypatch.setattr(ra, "connect", fake_connect)
+    monkeypatch.setattr(ra, "get_embedder", lambda m: fake_emb)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path / ("priv" if priv else "pub"))
+    item = {
+        "id": "wdb1", "split": "dev", "type": "fact", "lang": "en",
+        "question": "What is the CVEC fee?", "answerable": True,
+        "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+        "answer_points": ["105"], "author": "t", "reviewed": True, "private": False,
+    }
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(item)])
+    cap = _install_http_capture(monkeypatch, ['{"found": true, "answer": "should never be called"}'])
+    client = TestClient(main.app)
+
+    def assert_all_blocked(expected_web_status: int):
+        for eng, path in (("direct", "A"), ("graph", "C")):
+            r_ask = client.get("/ask", params={"q": "What is the CVEC fee?", "engine": eng})
+            assert r_ask.status_code == expected_web_status, (eng, r_ask.status_code, r_ask.text)
+            r_stream = client.get("/ask/stream", params={"q": "What is the CVEC fee?", "engine": eng})
+            if expected_web_status == 400:
+                assert r_stream.status_code == 400
+            else:
+                errs = [d for name, d in _parse_sse(r_stream.text) if name == "error"]
+                assert len(errs) == 1 and errs[0]["code"] == "DirectUnavailableError"
+            monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", path,
+                                              "--index-digest", base_digest[:16], "--yes"])
+            with pytest.raises(SystemExit):
+                ra.main()
+        assert cap == []
+
+    # 1) 索引变动（块正文与向量改变）-> 503 / DirectUnavailableError / CLI SystemExit，0 次请求
+    for sql in (
+        "UPDATE chunk SET text = text || ' altered' WHERE chunk_id = 'pub-01#h1:0'",
+        f"UPDATE embedding SET vector = '{to_pgvector(_vec({9: 1.0}))}'::vector WHERE chunk_id = 'pub-01#h1:0'",
+    ):
+        test_db.execute("SAVEPOINT sp_idx")
+        test_db.execute(sql)
+        assert_all_blocked(503)
+        test_db.execute("ROLLBACK TO SAVEPOINT sp_idx")
+        test_db.execute("RELEASE SAVEPOINT sp_idx")
+
+    # 2) 来源元数据变动（source_url / family.title / page_start）-> 503 / 0 次请求
+    for sql in (
+        "UPDATE document_version SET source_url = 'https://other.example/doc.pdf' WHERE doc_id = 'pub-01'",
+        "UPDATE document_family SET title = 'Altered Family' WHERE family_id = 'fam-labs'",
+    ):
+        test_db.execute("SAVEPOINT sp_src")
+        test_db.execute(sql)
+        assert_all_blocked(503)
+        test_db.execute("ROLLBACK TO SAVEPOINT sp_src")
+        test_db.execute("RELEASE SAVEPOINT sp_src")
+
+    # 3) 向量模型不符 -> 503 / 0 次请求
+    wrong_emb = _FakeEmbedder(name="sentence-transformers/wrong-model")
+    with monkeypatch.context() as mp:
+        mp.setattr(main, "embedder", lambda: wrong_emb)
+        mp.setattr(ra, "get_embedder", lambda m: wrong_emb)
+        assert_all_blocked(503)
+
+    # 4) 可见性违规：开启 INCLUDE_PRIVATE=true 在严格模式下 -> Web 400，CLI --private 拒绝，0 次请求
+    with monkeypatch.context() as mp:
+        mp.setattr(settings, "include_private", True)
+        for eng in ("direct", "graph"):
+            assert client.get("/ask", params={"q": "What is the CVEC fee?", "engine": eng}).status_code == 400
+            assert client.get("/ask/stream", params={"q": "What is the CVEC fee?", "engine": eng}).status_code == 400
+        for path in ("A", "C"):
+            mp.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", path, "--private",
+                                     "--index-digest", base_digest[:16], "--yes"])
+            with pytest.raises(SystemExit):
+                ra.main()
+        assert cap == []
+
+    # 5) 仅保留非公开向量（删除全部公开向量）-> 503 / 0 次请求
+    test_db.execute("SAVEPOINT sp_vis")
+    test_db.execute(
+        "DELETE FROM embedding WHERE chunk_id IN ("
+        "SELECT c.chunk_id FROM chunk c JOIN section s ON s.section_id = c.section_id "
+        "JOIN document_version v ON v.doc_id = s.doc_id WHERE v.access = 'public')"
+    )
+    assert_all_blocked(503)
+    test_db.execute("ROLLBACK TO SAVEPOINT sp_vis")
+    test_db.execute("RELEASE SAVEPOINT sp_vis")
+
+
+def test_r2_group4_temp_db_continuous_warm_cache_cross_matrix_and_concurrency(test_db, monkeypatch, tmp_path):  # noqa: F811
+    """二审组 4b（真实临时 PostgreSQL 多连接并发）：热改写缓存 + 交叉日期/校区/公开范围/并发混合请求与旧客户端，
+    验证三入口请求体与有序证据一致、零私有泄露、全局配置与进程缓存互不污染。"""
+    meta = _seed_synthetic_public_db(test_db)
+    test_db.commit()  # 令独立并发连接可见全部合成表数据
+    db_url = settings.database_url.rsplit("/", 1)[0] + "/" + test_db.info.dbname
+
+    @contextmanager
+    def multi_connect():
+        with psycopg.connect(db_url) as c:
+            yield c
+
+    fake_emb = _FakeEmbedder()
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(settings, "llm_preset", "formal")
+    monkeypatch.setattr(settings, "agent_engine", "graph")
+    monkeypatch.setattr(settings, "version_rules", False)
+    monkeypatch.setattr(settings, "single_turn_strict_profile", False)
+    monkeypatch.setattr(settings, "single_turn_index_digest", "")
+    monkeypatch.setattr(main, "connect", multi_connect)
+    monkeypatch.setattr(main, "embedder", lambda: fake_emb)
+    monkeypatch.setattr(main, "_index", None)
+    monkeypatch.setattr(ra, "connect", multi_connect)
+    monkeypatch.setattr(ra, "get_embedder", lambda m: fake_emb)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path / ("priv" if priv else "pub"))
+    monkeypatch.setattr(main, "chat_service", main.ChatService())
+
+    q_cvec = "What is the CVEC fee?"
+    q_lens = "Lens campus exam rules?"
+    # 预先向进程内存改写缓存灌入旧改写（不清空，贯穿全过程）
+    rw_mod.llm_variants.cache_clear()
+    _install_http_capture(monkeypatch, ['{"queries": [{"en": "stale cached rewrite"}]}'])
+    assert rw_mod.rewrite(q_cvec).variants == ["stale cached rewrite"]
+
+    # 1) 交叉显式日期与校区：A/C 同步、流式、评测连续同问不清缓存
+    rw_live = '{"queries": [{"en": "fresh live rewrite CVEC"}]}'
+    ans_a = '{"found": true, "answer": "CVEC is 105 euros [1]."}'
+    ans_c = '{"sufficiency": "full", "missing": [], "missing_core": false, "missing_queries": [], "found": true, "answer": "CVEC is 105 euros [1]."}'
+    client = TestClient(main.app)
+
+    for eng, path, as_of_val, replies in (
+        ("direct", "A", "2025-10-01", [ans_a]),
+        ("graph", "C", "2025-10-01", [rw_live, ans_c]),
+    ):
+        item = {
+            "id": f"x_{path}", "split": "dev", "type": "fact", "lang": "en",
+            "question": q_cvec, "as_of": as_of_val, "answerable": True,
+            "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+            "answer_points": ["105"], "author": "t", "reviewed": True, "private": False,
+        }
+        monkeypatch.setattr(ra, "load", lambda split, priv, it=item: [dict(it)])
+        shas = []
+        src_ids = []
+        for entry in ("/ask", "/ask/stream", "eval"):
+            cap = _install_http_capture(monkeypatch, list(replies))
+            if entry == "/ask":
+                d = client.get("/ask", params={"q": q_cvec, "engine": eng, "as_of": as_of_val}).json()
+                assert d["as_of"] == as_of_val and d["engine"] == eng
+                src_ids.append([s["doc_id"] for s in d["sources"]])
+            elif entry == "/ask/stream":
+                ev = _parse_sse(client.get("/ask/stream", params={"q": q_cvec, "engine": eng, "as_of": as_of_val}).text)
+                d = next(p for name, p in ev if name == "done")
+                assert d["as_of"] == as_of_val and d["engine"] == eng
+                src_ids.append([s["doc_id"] for s in d["sources"]])
+            else:
+                monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", path,
+                                                  "--index-digest", meta["digest"][:16], "--tag", f"x{path}", "--yes"])
+                ra.main()
+                d_eval = json.loads((tmp_path / "pub" / f"answer-dev-single-turn-{path}-x{path}.json").read_text(encoding="utf-8"))
+                row = d_eval["rows"][item["id"]]
+                assert row["as_of"] == as_of_val and row["as_of_source"] == "explicit"
+                assert "priv-99" not in [h["doc_id"] for h in row["first_hits_meta"]]
+                src_ids.append([s["doc_id"] for s in row["sources"]])
+            assert "PRIVATE_CANARY_T16_DO_NOT_LEAK" not in str(cap) and "priv-99" not in str(cap)
+            shas.append([c["sha256"] for c in cap])
+        assert shas[0] == shas[1] == shas[2]
+        assert src_ids[0] == src_ids[1] == src_ids[2] == ["pub-01"]
+        # 进程内存改写缓存未被单轮清空或覆写
+        assert rw_mod.rewrite(q_cvec).variants == ["stale cached rewrite"]
+
+    # 2) 并发混合请求：A(direct)、C(graph 显式日期)、Lens 校区 A、旧客户端(不传 engine 命中旧缓存)、多轮 /chat
+    def mock_post_concurrent(url, headers=None, json=None, timeout=None):  # noqa: A002
+        msgs = json.get("messages") or []
+        sys_msg = msgs[0]["content"] if msgs and msgs[0].get("role") == "system" else ""
+        user_msg = msgs[-1]["content"] if msgs else ""
+        assert "PRIVATE_CANARY_T16_DO_NOT_LEAK" not in user_msg and "priv-99" not in user_msg
+        if not sys_msg:
+            content = rw_live
+        elif "sufficiency" in sys_msg:
+            content = ans_c
+        else:
+            content = ans_a
+        body = {
+            "model": json.get("model"),
+            "usage": {"prompt_tokens": 120, "prompt_cache_hit_tokens": 20, "completion_tokens": 30},
+            "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+        }
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda b=body: b)
+
+    monkeypatch.setattr(llm.httpx, "post", mock_post_concurrent)
+
+    def call_a_default():
+        r = TestClient(main.app).get("/ask", params={"q": q_cvec, "engine": "direct"})
+        return ("a_def", r.status_code, r.json())
+
+    def call_c_stream():
+        r = TestClient(main.app).get("/ask/stream", params={"q": q_cvec, "engine": "graph", "as_of": "2025-10-01"})
+        done = next(p for name, p in _parse_sse(r.text) if name == "done")
+        return ("c_stream", r.status_code, done)
+
+    def call_a_lens():
+        r = TestClient(main.app).get("/ask", params={"q": q_lens, "engine": "direct"})
+        return ("a_lens", r.status_code, r.json())
+
+    def call_legacy_client():
+        r = TestClient(main.app).get("/ask", params={"q": q_cvec})
+        return ("legacy", r.status_code, r.json())
+
+    def call_chat():
+        r = TestClient(main.app).post("/chat", json={"message": q_cvec})
+        return ("chat", r.status_code, r.headers.get("cache-control"), r.json())
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        futs = [ex.submit(fn) for fn in (call_a_default, call_c_stream, call_a_lens, call_legacy_client, call_chat)]
+        results = {res[0]: res for res in (f.result() for f in futs)}
+
+    # 校验并发结果彼此完全隔离
+    assert results["a_def"][1] == 200 and results["a_def"][2]["engine"] == "direct"
+    assert results["a_def"][2]["as_of"] == "2026-12-11" and results["a_def"][2]["rewrite"]["source"] == "none"
+
+    assert results["c_stream"][1] == 200 and results["c_stream"][2]["engine"] == "graph"
+    assert results["c_stream"][2]["as_of"] == "2025-10-01"
+    assert "fresh live rewrite CVEC" in results["c_stream"][2]["rewrite"]["queries"]
+    assert "stale cached rewrite" not in results["c_stream"][2]["rewrite"]["queries"]
+
+    assert results["a_lens"][1] == 200 and results["a_lens"][2]["engine"] == "direct"
+    assert "pub-lille" not in [s["doc_id"] for s in results["a_lens"][2]["sources"]]
+
+    assert results["legacy"][1] == 200 and results["legacy"][2]["engine"] == "graph"
+    # 旧客户端（未传 engine）继续复用进程内存改写缓存，不受并发显式 graph 的 bypass_rewrite_cache 干扰
+    assert "stale cached rewrite" in results["legacy"][2]["rewrite"]["queries"]
+
+    assert results["chat"][1] == 200 and results["chat"][2] == "no-store"
+    assert results["chat"][3]["engine"] == "graph" and results["chat"][3]["status"] == "completed"
+
+    # 全局配置与改写缓存保持未污染
+    assert settings.llm_preset == "formal" and settings.agent_engine == "graph"
+    assert settings.version_rules is False and settings.include_private is False
+    assert rw_mod.rewrite(q_cvec).variants == ["stale cached rewrite"]

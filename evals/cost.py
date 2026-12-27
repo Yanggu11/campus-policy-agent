@@ -170,3 +170,127 @@ def format_report(rep: dict) -> str:
             )
     lines.append("  " + format_total_line(rep))
     return "\n".join(lines)
+
+
+def audit_usage_entries(entries_by_item: dict[str, list[dict]]) -> tuple[dict[str, dict], dict]:
+    """按题和按批次机械核查真实模型调用的返回模型名与用量完整性。
+
+    检查项（仅针对真实发出的调用，跳过本地缓存命中；不擅自判答案错误，也不擅自认可异名别名）：
+    - model_mismatch：接口返回 model 非空且与 request_model 不完全一致；
+    - missing_served_model：接口未返回 model（None 或空串，常见于超时/异常或非标准返回）；
+    - unknown_usage：缺少可用于计费的明确 prompt/completion 用量或供应商不在定价表中。
+    """
+    per_item: dict[str, dict] = {}
+    all_issues: list[dict] = []
+    affected_items: list[str] = []
+    tot_real = 0
+    tot_mm = 0
+    tot_ms = 0
+    tot_uu = 0
+
+    for item_id, entries in entries_by_item.items():
+        real = [e for e in entries if not e.get("cached")]
+        item_issues: list[dict] = []
+        n_mm = 0
+        n_ms = 0
+        n_uu = 0
+        for idx, e in enumerate(real, 1):
+            role = e.get("role", "answer")
+            req_model = e.get("request_model")
+            raw_served = e.get("model")
+            served_model = raw_served.strip() if isinstance(raw_served, str) and raw_served.strip() else None
+            err = e.get("error")
+            if served_model is None:
+                n_ms += 1
+                item_issues.append({
+                    "item_id": item_id,
+                    "role": role,
+                    "call_index": idx,
+                    "kind": "missing_served_model",
+                    "request_model": req_model,
+                    "served_model": None,
+                    "error": err,
+                })
+            elif isinstance(req_model, str) and req_model and served_model != req_model:
+                n_mm += 1
+                item_issues.append({
+                    "item_id": item_id,
+                    "role": role,
+                    "call_index": idx,
+                    "kind": "model_mismatch",
+                    "request_model": req_model,
+                    "served_model": served_model,
+                    "error": err,
+                })
+            if not has_known_usage(e):
+                n_uu += 1
+                item_issues.append({
+                    "item_id": item_id,
+                    "role": role,
+                    "call_index": idx,
+                    "kind": "unknown_usage",
+                    "request_model": req_model,
+                    "served_model": served_model,
+                    "error": err,
+                })
+        tot_real += len(real)
+        tot_mm += n_mm
+        tot_ms += n_ms
+        tot_uu += n_uu
+        if item_issues:
+            affected_items.append(item_id)
+            all_issues.extend(item_issues)
+        per_item[item_id] = {
+            "status": "needs_review" if item_issues else "ok",
+            "needs_review": bool(item_issues),
+            "real_calls": len(real),
+            "model_mismatch_calls": n_mm,
+            "missing_served_model_calls": n_ms,
+            "unknown_usage_calls": n_uu,
+            "issues": item_issues,
+        }
+
+    batch = {
+        "status": "needs_review" if all_issues else "ok",
+        "needs_review": bool(all_issues),
+        "total_real_calls": tot_real,
+        "model_mismatch_calls": tot_mm,
+        "missing_served_model_calls": tot_ms,
+        "unknown_usage_calls": tot_uu,
+        "affected_item_ids": affected_items,
+        "issues": all_issues,
+    }
+    return per_item, batch
+
+
+def format_audit(audit: dict) -> str:
+    """格式化模型返回名与用量核查摘要（供终端输出与报告使用）。"""
+    if not audit.get("needs_review"):
+        return f"模型与用量复核：通过（共核对 {audit.get('total_real_calls', 0)} 次真实调用，请求与返回模型一致且用量完整）"
+    parts = []
+    if audit.get("model_mismatch_calls"):
+        parts.append(f"返回模型不一致 {audit['model_mismatch_calls']} 次")
+    if audit.get("missing_served_model_calls"):
+        parts.append(f"返回模型名缺失 {audit['missing_served_model_calls']} 次")
+    if audit.get("unknown_usage_calls"):
+        parts.append(f"用量未知 {audit['unknown_usage_calls']} 次")
+    affected = ", ".join(audit.get("affected_item_ids") or [])
+    lines = [f"模型与用量复核：待核（{'；'.join(parts)}；涉及题目：{affected or '—'}）"]
+    for issue in (audit.get("issues") or [])[:20]:
+        iid = issue.get("item_id", "?")
+        role_name = ROLE_NAMES.get(issue.get("role", ""), issue.get("role", "?"))
+        cidx = issue.get("call_index", "?")
+        kind = issue.get("kind")
+        req = issue.get("request_model") or "—"
+        srv = issue.get("served_model") or "—"
+        err = f"（错误：{issue['error']}）" if issue.get("error") else ""
+        if kind == "model_mismatch":
+            lines.append(f"  - {iid} [{role_name}#{cidx}] 返回模型不一致：请求 {req}，接口返回 {srv}{err}")
+        elif kind == "missing_served_model":
+            lines.append(f"  - {iid} [{role_name}#{cidx}] 接口未返回模型名（请求 {req}）{err}")
+        elif kind == "unknown_usage":
+            lines.append(f"  - {iid} [{role_name}#{cidx}] 用量未知（请求 {req}，接口返回 {srv}）{err}")
+    extra = len(audit.get("issues") or []) - 20
+    if extra > 0:
+        lines.append(f"  - 其余 {extra} 条待核项见结果 JSON 的 summary.model_usage_audit.issues")
+    return "\n".join(lines)

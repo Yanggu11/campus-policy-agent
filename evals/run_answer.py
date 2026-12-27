@@ -504,7 +504,7 @@ def run_direct_generation(
         max_format_retries=max_format_retries,
     )
     if base_cfg.strict_profile:
-        validate_formal_profile(base_cfg, require_index_digest=True)
+        validate_formal_profile(base_cfg, require_index_digest=True, check_keys=True)
     emb = lambda: get_embedder(settings.embedding_model)
     rows: dict[str, dict] = {}
     with connect() as conn:
@@ -582,7 +582,7 @@ def run_formal_c_generation(
         require_k6=True,
     )
     if base_cfg.strict_profile:
-        validate_formal_profile(base_cfg, require_index_digest=True)
+        validate_formal_profile(base_cfg, require_index_digest=True, check_keys=True)
     emb = lambda: get_embedder(settings.embedding_model)
     rows: dict[str, dict] = {}
     with connect() as conn:
@@ -746,12 +746,20 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
 LATENCY_MODE_NOTES = {
     "direct_vector_end_to_end": "纯向量检索 + 直接生成（不改写、无补查与核验重写），为单轮 A 完整端到端延迟",
     "live_rewrite_end_to_end": "现场查询改写 + 检索 + 生成（含补检索、重写），为完整端到端延迟",
+    "generation_incomplete": "批次存在生成失败题目（如超时、异常、缺密钥、格式重试失败或空正文），不发布完整批次延迟统计（逐题原始耗时保留在 rows.*.latency）",
     "rewrite_incomplete": "部分或全部题目未完成现场模型改写（如缺密钥或失败回退），不作为有效现场改写端到端延迟",
     "disk_rewrite_retrieve_generate": "使用存盘改写，仅统计检索 + 生成（含补检索、重写），不含查询改写耗时",
     "no_rewrite_retrieve_generate": "实验主动关闭查询改写，仅统计检索 + 生成（含补检索、重写）",
     "gen_cache_hit": "命中生成/改写本地缓存，不计本次真实端到端延迟（要测真实延迟请加 --timing 或 --no-cache）",
     "reused_history": "复用历史回答（--judge-only），不计本次真实端到端延迟",
 }
+
+
+def _row_usage_entries(row: dict) -> list[dict]:
+    gen = row.get("usage_answer")
+    if gen is None:
+        gen = [c for calls in ((row.get("verify") or {}).get("usage") or {}).values() for c in calls]
+    return list(row.get("usage_rewrite", [])) + list(gen) + list(row.get("usage_judge", []))
 
 
 def summarize_generation_only(
@@ -763,15 +771,13 @@ def summarize_generation_only(
 ) -> tuple[dict, dict]:
     """仅生成模式（--no-judge / --single-turn A/C）汇总：不调自动评判，不虚报评判失败，未评判指标一律为 None。"""
     scores = {it["id"]: score_item(it, rows[it["id"]], require_answer=True, judge_enabled=False) for it in items}
-    entries = usage_entries([rows[it["id"]] for it in items])
-    gen_cached = any(e.get("cached") for e in entries if e.get("role") != "judge")
-    if gen_cached:
-        lat0, lat = [], []
-    else:
-        lat0 = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
-        lat = [x + rows[it["id"]]["latency"].get("rewrite", 0.0) for x, it in zip(lat0, items)]
-    calls = [rows[it["id"]]["llm_calls"] for it in items if "llm_calls" in rows[it["id"]]]
+    entries_by_item = {it["id"]: _row_usage_entries(rows[it["id"]]) for it in items}
+    entries = [e for es in entries_by_item.values() for e in es]
+    per_item_audit, batch_audit = cost.audit_usage_entries(entries_by_item)
+    for it in items:
+        rows[it["id"]]["audit"] = per_item_audit[it["id"]]
 
+    gen_cached = any(e.get("cached") for e in entries if e.get("role") != "judge")
     gen_ok = lambda xs: [s for s in xs if not s.get("generation_error")]
     all_scores = [scores[i["id"]] for i in items]
     ans = gen_ok([scores[i["id"]] for i in items if has_evidence(i)])
@@ -781,6 +787,20 @@ def summarize_generation_only(
     n_gen_err = sum(bool(s.get("generation_error")) for s in all_scores)
     n_ok = len(all_scores) - n_gen_err
     n_refused = sum(not s.get("generation_error") and bool(s.get("refused")) for s in all_scores)
+
+    if gen_cached or n_gen_err > 0 or not items:
+        lat0, lat = [], []
+    else:
+        lat0 = [
+            (rows[it["id"]].get("latency") or {}).get("retrieve", 0.0)
+            + (rows[it["id"]].get("latency") or {}).get("generate", 0.0)
+            for it in items
+        ]
+        lat = [
+            x + (rows[it["id"]].get("latency") or {}).get("rewrite", 0.0)
+            for x, it in zip(lat0, items)
+        ]
+    calls = [rows[it["id"]]["llm_calls"] for it in items if "llm_calls" in rows[it["id"]]]
 
     llm_all = llm_summary()
     summary: dict = {
@@ -815,6 +835,8 @@ def summarize_generation_only(
         "latency_mean": round(statistics.mean(lat), 3) if lat else None,
         "latency_no_rewrite_p95": round(pct(lat0, 19), 3) if lat0 else None,
         "llm_calls_mean": round(statistics.mean(calls), 2) if calls else None,
+        "audit_status": batch_audit["status"],
+        "model_usage_audit": batch_audit,
         "llm": {
             "rewrite": None if (direct or not use_rewrite) else llm_all["rewrite"],
             "answer": llm_all["answer"],
@@ -831,6 +853,15 @@ def summarize_generation_only(
         summary["latency_mean"] = None
         summary["latency_no_rewrite_p95"] = None
         summary["latency_note"] = LATENCY_MODE_NOTES["gen_cache_hit"]
+    elif n_gen_err > 0 or not items:
+        summary["latency_mode"] = "generation_incomplete"
+        summary["latency_with_rewrite"] = False
+        summary["latency_valid"] = False
+        summary["latency_p50"] = None
+        summary["latency_p95"] = None
+        summary["latency_mean"] = None
+        summary["latency_no_rewrite_p95"] = None
+        summary["latency_note"] = LATENCY_MODE_NOTES["generation_incomplete"]
     elif direct:
         summary["latency_mode"] = "direct_vector_end_to_end"
         summary["latency_with_rewrite"] = False
@@ -839,7 +870,7 @@ def summarize_generation_only(
     else:
         has_live_status = bool(items) and any("live_rewrite_status" in rows[it["id"]] for it in items)
         all_live_ok = bool(items) and all(rows[it["id"]].get("live_rewrite_used") is True for it in items)
-        has_live_rw = bool(items) and all("rewrite" in rows[it["id"]]["latency"] for it in items)
+        has_live_rw = bool(items) and all("rewrite" in (rows[it["id"]].get("latency") or {}) for it in items)
         if not use_rewrite:
             mode_name = "no_rewrite_retrieve_generate"
             summary["latency_with_rewrite"] = False
@@ -897,19 +928,34 @@ def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool =
             row["usage_judge"] = calls
             print(f"  评判 {it['id']}{'（命中缓存）' if calls and all(c.get('cached') for c in calls) else ''}")
     scores = {it["id"]: score_item(it, rows[it["id"]], require_answer=True) for it in items}
-    entries = usage_entries([rows[it["id"]] for it in items])
+    entries_by_item = {it["id"]: _row_usage_entries(rows[it["id"]]) for it in items}
+    entries = [e for es in entries_by_item.values() for e in es]
     gen_cached = (not judge_only) and any(e.get("cached") for e in entries if e.get("role") != "judge")
-    if judge_only or gen_cached:
+    n_gen_err = sum(bool(scores[it["id"]].get("generation_error")) for it in items)
+    if judge_only or gen_cached or n_gen_err > 0 or not items:
         lat0, lat = [], []
     else:
-        lat0 = [rows[it["id"]]["latency"]["retrieve"] + rows[it["id"]]["latency"]["generate"] for it in items]
-        lat = [x + rows[it["id"]]["latency"].get("rewrite", 0.0) for x, it in zip(lat0, items)]
+        lat0 = [
+            (rows[it["id"]].get("latency") or {}).get("retrieve", 0.0)
+            + (rows[it["id"]].get("latency") or {}).get("generate", 0.0)
+            for it in items
+        ]
+        lat = [
+            x + (rows[it["id"]].get("latency") or {}).get("rewrite", 0.0)
+            for x, it in zip(lat0, items)
+        ]
     calls = [rows[it["id"]]["llm_calls"] for it in items if "llm_calls" in rows[it["id"]]]
     judge_usage = [rows[it["id"]].get("usage_judge") or [] for it in items]
     judge_calls = [sum(not e.get("cached") for e in u) for u in judge_usage]
     judge_cache_hits = [sum(bool(e.get("cached")) for e in u) for u in judge_usage]
     summary = summarize(items, scores, lat, lat0, calls, judge_calls=judge_calls, judge_cache_hits=judge_cache_hits)
     summary["llm"] = llm_summary()
+    if not judge_only:
+        per_item_audit, batch_audit = cost.audit_usage_entries(entries_by_item)
+        for it in items:
+            rows[it["id"]]["audit"] = per_item_audit[it["id"]]
+        summary["audit_status"] = batch_audit["status"]
+        summary["model_usage_audit"] = batch_audit
     if judge_only:
         summary["latency_mode"] = "reused_history"
         summary["latency_with_rewrite"] = False
@@ -932,8 +978,18 @@ def judge_and_score(items: list[dict], rows: dict[str, dict], judge_only: bool =
         summary["latency_no_rewrite_p95"] = None
         summary["latency_note"] = LATENCY_MODE_NOTES["gen_cache_hit"]
         summary["cost"] = cost.report(entries)
+    elif n_gen_err > 0 or not items:
+        summary["latency_mode"] = "generation_incomplete"
+        summary["latency_with_rewrite"] = False
+        summary["latency_valid"] = False
+        summary["latency_p50"] = None
+        summary["latency_p95"] = None
+        summary["latency_mean"] = None
+        summary["latency_no_rewrite_p95"] = None
+        summary["latency_note"] = LATENCY_MODE_NOTES["generation_incomplete"]
+        summary["cost"] = cost.report(entries)
     else:
-        has_live_rw = bool(items) and all("rewrite" in rows[it["id"]]["latency"] for it in items)
+        has_live_rw = bool(items) and all("rewrite" in (rows[it["id"]].get("latency") or {}) for it in items)
         if use_rewrite is False:
             mode = "no_rewrite_retrieve_generate"
             summary["latency_with_rewrite"] = False
@@ -1179,10 +1235,23 @@ def _run_main(args) -> None:
     no_judge = bool(args.no_judge or args.single_turn is not None)
     is_direct = effective_engine == "direct"
     is_formal_c = args.single_turn == "C"
+    # 严格参数（--strict-profile / --index-digest）不允许在无法实际执行校验的入口静默失效
+    has_strict_args = bool(args.strict_profile or args.index_digest)
+    if has_strict_args:
+        if args.judge_only:
+            raise SystemExit(
+                "参数冲突：--strict-profile / --index-digest 仅用于正式单轮生成校验，不能与 --judge-only 同用"
+            )
+        if args.single_turn is None and not is_direct:
+            raise SystemExit(
+                "参数冲突：--strict-profile / --index-digest 仅支持正式单轮入口（请改用 --single-turn A、"
+                "--single-turn C 或 --engine direct）；当前入口（"
+                f"{effective_engine}）不执行单轮严格校验，禁止静默忽略参数"
+            )
     # 正式单轮入口（--single-turn A/C）自动启用正式配置与索引摘要强制校验；普通开发入口保留灵活度
     enforce_formal = bool(args.single_turn is not None or args.strict_profile)
 
-    # 前置校验单轮配置（k、strict_profile、索引摘要与正式模型等），不修改全局 settings
+    # 前置校验单轮配置（k、strict_profile、索引摘要、正式模型与可用密钥等），不修改全局 settings
     single_turn_cfg = None
     if is_direct:
         try:
@@ -1193,7 +1262,7 @@ def _run_main(args) -> None:
                 strict_profile=True if enforce_formal else None,
             )
             if single_turn_cfg.strict_profile:
-                validate_formal_profile(single_turn_cfg, require_index_digest=True)
+                validate_formal_profile(single_turn_cfg, require_index_digest=True, check_keys=True)
         except DirectConfigError as exc:
             raise SystemExit(str(exc)) from exc
     elif is_formal_c:
@@ -1206,7 +1275,7 @@ def _run_main(args) -> None:
                 require_k6=True,
             )
             if single_turn_cfg.strict_profile:
-                validate_formal_profile(single_turn_cfg, require_index_digest=True)
+                validate_formal_profile(single_turn_cfg, require_index_digest=True, check_keys=True)
         except DirectConfigError as exc:
             raise SystemExit(str(exc)) from exc
 
@@ -1504,6 +1573,8 @@ def _run_main(args) -> None:
     cost_title = "本次评判费用（历史生成费用另记在 summary.cost_generation；价格见 evals/pricing.json）：" if args.judge_only \
         else "费用（实际调用；价格见 evals/pricing.json）："
     print(f"\n{cost_title}\n" + cost.format_report(summary["cost"]))
+    if isinstance(summary.get("model_usage_audit"), dict):
+        print(cost.format_audit(summary["model_usage_audit"]))
     for r, v in (summary.get("cache_hits") or {}).items():
         n = v["hit"] + v["miss"]
         print(f"  {cost.ROLE_NAMES[r]}缓存命中 {v['hit']}/{n}" + (f"（{v['hit'] / n:.0%}）" if n else ""))

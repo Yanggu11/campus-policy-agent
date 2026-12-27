@@ -1,44 +1,61 @@
-# Campus Policy Agent
+# Campus Policy Agent · 多语种校园制度 Agent
 
-国际学生用中文问“春季交换项目哪天截止”，资料却分散在英法文手册、表格和不同学年的通知里。这个项目检索 Centrale Lille 的公开制度，用中、英、法三种语言回答，并把每条结论链接到原文，方便学生核对学年、项目和适用条件。
+[![公开环境离线测试](https://github.com/Yanggu11/campus-policy-agent/actions/workflows/public.yml/badge.svg)](https://github.com/Yanggu11/campus-policy-agent/actions/workflows/public.yml)
+![Python](https://img.shields.io/badge/Python-FastAPI-3776AB)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-4169E1)
+![LangGraph](https://img.shields.io/badge/Agent-LangGraph-1C3C3C)
+![MCP](https://img.shields.io/badge/MCP-只读-555555)
+
+国际学生用中文问“春季交换项目哪天截止”，资料却分散在英法文手册、表格和不同学年的通知里。这个项目检索 Centrale Lille 的公开制度，用中、英、法三种语言回答，并把结论链接到原文，方便学生核对学年、项目和适用条件。
+
+**重点解决的问题：** 数字和引用都在，却套错了学院、年级或学年。这类回答看起来正确，自动评判也可能给满分。
+
+- **跨语言问答**　中文提问，检索英法文制度，回答附原文出处，资料不足时说明缺什么。
+- **多轮与主动追问**　LangGraph 工作流记住学院、学期和校区，条件不清时先问再答。
+- **工具与协议**　实现并验证标准工具调用协议与本地只读 MCP，工具只能读取公开资料。
+- **用评测做取舍**　故障注入、真实错答回放和 186 份回答盲评，不利结果同样公开。
 
 <img src="docs/assets/public-answer.png" width="680" alt="开发题历史回放。中文询问 CVEC 金额，回答标出 2025/26 学年的 105 欧元，并显示对应的英文原文。">
 
-[公开开发题 dev-001 的历史回答](evals/results/answer-dev.json)，在当前页面离线回放。金额仅对应图示学年。
+[公开开发题 dev-001 的历史回答](evals/results/answer-dev.json)，在页面离线回放。金额仅对应图示学年。
 
 ## 一次问答怎样完成
 
 ```mermaid
 flowchart LR
-    D[公开 PDF 与网页] --> P[解析正文与表格] --> I[(PostgreSQL · pgvector)]
-    Q[中英法提问] --> R[查询改写] --> H[BM25 + BGE-M3]
-    I --> H
-    H --> F[排名融合与去重] --> G{资料够吗}
-    G -->|不足| T[补检索一次]
-    T --> V[核对数值与引用]
-    G -->|足够| V
-    V --> A[带出处回答或说明缺失]
+    Q[中英法提问] --> M{问答方式}
+    M -->|"单轮 A"| VA[BGE-M3 检索<br/>取前 6 条] --> GA[直接生成<br/>并标引用] --> ANS[带出处回答<br/>或说明缺失]
+    M -->|"多轮 / 单轮 C"| R[补全条件<br/>改写问题] --> H[BM25 + BGE-M3<br/>融合去重] --> G[判断资料<br/>不足则补查一次] --> V[核对数值与引用<br/>必要时重写] --> ANS
+    H -->|"多轮中条件不明"| ASK[主动追问<br/>学院、学期或校区]
+    ASK -.->|"用户补充"| R
 ```
 
-图示为当前 LangGraph 主流程。另实现并验证了[标准工具调用协议](docs/fc-retest.md)与[本地只读 MCP](docs/decisions/013-mcp.md)。
+两条路径共用一个 PostgreSQL + pgvector 索引，资料来自公开 PDF 与网页，入库时解析正文和表格，并标注学年与校区。
 
-## 对照结果
+单轮目标方案是 A，C 保留作对照，多轮固定使用 LangGraph。**网页单轮默认目前仍是 C（graph）**，A 可在下拉框手动选择，验收后再切换。选型依据见[决策 014](docs/decisions/014-single-turn.md)。
 
-| 范围与指标 | 基线 | 对照方案 | 结果 |
-|---|---|---|---|
-| 正式公开测试，严格答对题数 | A 纯向量直接生成 | 签字定版方案 | |
-| [E48（冻结前盲评）](docs/pre-freeze-results.md)，公开开发 55 题＋版本 7 题 | A 纯向量 40/62 | B 混合检索 39/62，C 主流程 41/62 | C 对 A 为 8 胜 7 负，仅净多 1 道正确拒答，误拒多 2 题 |
-| 同一批题的中位耗时和版本表现 | A 2.36 秒，版本 2/7 | B 3.69 秒、C 4.77 秒，版本均 2/7 | C 版本错答 3 题，A 为 1 题 |
-| [E16（旧开发集）](evals/results/ablation-dev-answer.md)，前 6 条覆盖全部必要证据组 | 纯向量 41/45 | 完整检索 41/45 | 持平，误拒从 1 题增至 2 题 |
-| [E47（公开开发小样本）](docs/basic-rag.md)，必答点和引用都完整 | 基础链 7/11 | 主流程 5/11 | 少答对 2 题，另有 1 道拒答题两边都正确 |
-| 同一批 12 题的模型请求与生成阶段中位耗时 | 12 次，2.14 秒 | 21 次，3.61 秒 | 多 9 次请求，慢 1.47 秒 |
+## 复杂流程值得吗
 
-正式结果待独立测试集冻结后填写。各次开发实验使用不同数据和口径。E48（冻结前盲评）使用 DeepSeek，严格答对含正确拒答，三组均关闭版本规则。仅凭这批单轮题无法判定 C 更优，也无法评价多轮或主动追问。E47（基础链对照）两边共用混合检索结果。详见[冻结前的三组对照方案](docs/pre-freeze-comparison.md)。
+同一份公开索引、同一个模型，对 62 道公开开发题的 186 份回答做盲评。严格答对要求要点、引用和适用条件都正确。
+
+| 单轮方案 | 严格答对 | 错答或漏拒 | 误拒 | 中位耗时 | P95 耗时 |
+|---|---:|---:|---:|---:|---:|
+| **A** 纯向量直接生成 | 40/62 | 9 | 2 | **2.36 秒** | **4.61 秒** |
+| **B** 混合检索直接生成 | 39/62 | 9 | 4 | 3.69 秒 | 7.07 秒 |
+| **C** LangGraph 工作流 | 41/62 | 7 | 4 | 4.77 秒 | 17.26 秒 |
+
+C 对 A 为 8 胜 7 负，不能说明 C 更优，延迟差距则很明显。按实验前写定的规则，单轮选 A。这个结论只适用于当前规模的公开资料和单轮问答，未测多轮。
+
+- **版本问题仍是短板。** 62 题中的 7 道版本题，三组都只严格答对 2 题。[补测版本规则](docs/version-switch-results.md)后仅净增 1 题，未达到预定的 2 题，保持关闭。
+- **较早的小样本方向相近。** [12 题对照](docs/basic-rag.md)中，基础链严格答对 7/11，主流程 5/11，主流程多 9 次请求。[旧开发集消融](evals/results/ablation-dev-answer.md)中，两者前 6 条证据完整命中均为 41/45。
+- **正式成绩待公布。** 独立测试集尚未冻结。届时 A 和 C 的结果都会公开。
+
+以上均为开发集结果，单人盲评，各实验口径不同。完整得失见[逐题报告](docs/pre-freeze-results.md)与[实验方案](docs/pre-freeze-comparison.md)。
 
 ## 三个技术难点
 
 1. **数字对，项目却错了。** 一道 S8 提名题中，正确证据排在第 2 位，主流程却引用了 S9 的日期。用[故障注入和真实错答回放](#条件核验的局限)分别测量规则能发现什么。
-2. **同一句话出现在多个学年的文件中。** 通过[版本链](docs/decisions/007-version-chain.md)区分发布日期、适用学年和替代关系。检索时的版本规则默认关闭。[宿主机与容器核对方法](docs/release-signoff.md#四版本开关核对)。
+2. **同一句话出现在多个学年的文件中。** 通过[版本链](docs/decisions/007-version-chain.md)区分发布日期、适用学年和替代关系。检索时的版本规则默认关闭。[宿主机与容器核对方法](docs/release-signoff.md#四全局版本开关核对)。
 3. **资料只能回答一半。** [回答核验流程](docs/decisions/006-verifier.md)先列出缺失事项，再补查一次。评测分别统计整体误拒、捏造缺失内容和遗漏说明。
 
 ## 快速运行
@@ -102,7 +119,7 @@ uv run --locked --extra mcp python -m evals.mcp_smoke
 | `read_section` | 使用本会话返回的 `source` 扩读同节内容。若没有新增片段则返回 `no_new` |
 | `lookup_versions` | 使用 `source` 和可选的 `academic_year`（如 `2025-26`）核对版本，说明保存在 `version_note` |
 
-本地服务采用 BM25，跨语言检索能力有限。每个进程保留最近 32 个来源标识，最多处理 64 次工具请求，拒绝的请求也计数。进程退出后来源标识失效。默认问答流程仍为 graph。详见[设计与验证](docs/decisions/013-mcp.md)。
+本地服务采用 BM25，跨语言检索能力有限。每个进程保留最近 32 个来源标识，最多处理 64 次工具请求，拒绝的请求也计数。进程退出后来源标识失效。网页单轮默认与多轮对话目前均为 graph。详见[设计与验证](docs/decisions/013-mcp.md)。
 
 ## 条件核验的局限
 
@@ -150,6 +167,8 @@ uv run pytest
 
 - [需求文档](docs/prd.md)
 - [基础 RAG 与主流程的 12 题对照](docs/basic-rag.md)
+- [冻结前三组对照逐题报告](docs/pre-freeze-results.md)与[版本规则补测](docs/version-switch-results.md)
+- [单轮与多轮入口方案](docs/decisions/014-single-turn.md)
 - [离线 CI、问答记录与反馈](docs/feedback.md)（记录默认关闭）
 - [条款 schema](docs/schema.md)
 - [设计决策记录](docs/decisions/)

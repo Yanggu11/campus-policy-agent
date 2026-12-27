@@ -839,13 +839,17 @@ def test_cli_conflicts_non_overwrite_and_rejudge_compat(test_db, monkeypatch, tm
 
     # 连续运行两次 A：防覆盖生成 -run2，原文件逐字节不变
     _install_http_capture(monkeypatch, ['{"found": true, "answer": "CVEC is 105 euros [1]."}'])
-    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A", "--yes"])
+    digest_prefix = st.compute_index_digest(test_db, "BAAI/bge-m3", False)[:16]
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A", "--index-digest", digest_prefix, "--yes"])
     ra.main()
     f1 = tmp_path / "pub" / "answer-dev-single-turn-A.json"
     raw1 = f1.read_bytes()
     ra.main()
     f2 = tmp_path / "pub" / "answer-dev-single-turn-A-run2.json"
     assert f1.read_bytes() == raw1 and f2.exists()
+    data_f1 = json.loads(raw1.decode("utf-8"))
+    assert data_f1["summary"]["generation_config"]["verified_index_digest"].startswith(digest_prefix)
+    assert data_f1["summary"]["generation_config"]["index_digest_format"] == st.INDEX_DIGEST_FORMAT
 
     # 兼容 --judge-only --source 复评 A 的仅生成文件
     _install_http_capture(monkeypatch, [json.dumps({
@@ -1263,3 +1267,313 @@ def test_frontend_js_execution_trilingual_fallback_and_isolation(tmp_path):
     )
     assert proc.returncode == 0, f"Node UI 验证失败：\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
     assert "ALL_NODE_UI_CHECKS_PASSED" in proc.stdout
+
+
+# ---------- 7. 首审返修五组回归测试（全部独立复现并验证修复） ----------
+
+@pytest.mark.parametrize("path", ["A", "C"])
+def test_review_group1_formal_cli_enforces_model_and_required_index_digest(test_db, monkeypatch, tmp_path, path):  # noqa: F811
+    """组 1：--single-turn A/C 自动强制核对正式模型与索引摘要，--llm dev、继承 dev 预设、缺摘要均在首次请求前停止。"""
+    meta = _seed_synthetic_public_db(test_db)
+    fake_emb = _FakeEmbedder()
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "qwen_api_key", "test-qwen-key")
+    monkeypatch.setattr(settings, "single_turn_index_digest", "")
+    monkeypatch.setattr(settings, "single_turn_strict_profile", False)
+    monkeypatch.setattr(ra, "connect", fake_connect)
+    monkeypatch.setattr(ra, "get_embedder", lambda m: fake_emb)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path / ("priv" if priv else "pub"))
+    item = {
+        "id": "r1", "split": "dev", "type": "fact", "lang": "en",
+        "question": "What is the CVEC fee?", "answerable": True,
+        "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+        "answer_points": ["105"], "author": "t", "reviewed": True, "private": False,
+    }
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(item)])
+    cap = _install_http_capture(monkeypatch, ['{"found": true, "answer": "x [1]."}'])
+
+    # 1) --llm dev 被拦截（即使提供有效摘要）
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", path, "--llm", "dev",
+                                      "--index-digest", meta["digest"][:16], "--yes"])
+    with pytest.raises(SystemExit):
+        ra.main()
+    assert cap == []
+
+    # 2) 进程默认继承 llm_preset='dev'（未传 --llm）同样被拦截
+    with monkeypatch.context() as mp:
+        mp.setattr(settings, "llm_preset", "dev")
+        mp.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", path,
+                                 "--index-digest", meta["digest"][:16], "--yes"])
+        with pytest.raises(SystemExit):
+            ra.main()
+    assert cap == []
+
+    # 3) 缺少索引摘要（不传 --index-digest 且未配 SINGLE_TURN_INDEX_DIGEST）无论是否加 --strict-profile 均拦截
+    for extra in ([], ["--strict-profile"]):
+        monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", path, *extra, "--yes"])
+        with pytest.raises(SystemExit):
+            ra.main()
+    assert cap == []
+
+    # 4) Web API 开启 SINGLE_TURN_STRICT_PROFILE 但缺索引摘要时，direct 和 graph 均返回 400 且 0 次模型调用
+    monkeypatch.setattr(settings, "single_turn_strict_profile", True)
+    client = TestClient(main.app)
+    for eng in ("direct", "graph"):
+        assert client.get("/ask", params={"q": "CVEC?", "engine": eng}).status_code == 400
+        assert client.get("/ask/stream", params={"q": "CVEC?", "engine": eng}).status_code == 400
+    assert cap == []
+
+
+def test_review_group2_index_digest_covers_citations_text_versions_and_compose_passthrough(test_db):  # noqa: F811
+    """组 2：在真实临时 PostgreSQL 验证页码、路径、标题、版本、正文、scope、取代状态与向量任一变化均改变摘要，且 Compose 透传两项配置。"""
+    _seed_synthetic_public_db(test_db)
+    base = st.compute_index_digest(test_db, "BAAI/bge-m3", False)
+
+    mutations = [
+        ("page_start", "UPDATE section SET page_start = 999 WHERE section_id = 'pub-01#h1'"),
+        ("path", "UPDATE section SET path = ARRAY['Public Guide CVEC', 'Changed Path'] WHERE section_id = 'pub-01#h1'"),
+        ("heading", "UPDATE section SET heading = 'Modified Heading' WHERE section_id = 'pub-01#h1'"),
+        ("family_title", "UPDATE document_family SET title = 'Modified Family Title' WHERE family_id = 'fam-labs'"),
+        ("version_label", "UPDATE document_version SET version_label = 'v99' WHERE doc_id = 'pub-01'"),
+        ("source_url", "UPDATE document_version SET source_url = 'https://centralelille.fr/changed' WHERE doc_id = 'pub-01'"),
+        ("chunk_text_without_hash", "UPDATE chunk SET text = text || ' mutated' WHERE chunk_id = 'pub-01#h1:0'"),
+        ("chunk_scope", "UPDATE chunk SET scope = '{\"campus\": [\"Lille\"]}'::jsonb WHERE chunk_id = 'pub-01#h1:0'"),
+        ("supersedes_status", "UPDATE version_supersedes SET status = 'proposed' WHERE doc_id = 'pub-v26'"),
+        ("embedding_deleted", "DELETE FROM embedding WHERE chunk_id = 'pub-01#h1:0'"),
+    ]
+    # 用显式 SAVEPOINT 独立验证每一项
+    for label, sql in mutations:
+        test_db.execute("SAVEPOINT sp_mut")
+        test_db.execute(sql)
+        changed = st.compute_index_digest(test_db, "BAAI/bge-m3", False)
+        test_db.execute("ROLLBACK TO SAVEPOINT sp_mut")
+        test_db.execute("RELEASE SAVEPOINT sp_mut")
+        assert changed != base, f"修改 {label} 后公开索引摘要未变化"
+
+    # 非公开文档的改动不应影响公开摘要（权限隔离）
+    test_db.execute("SAVEPOINT sp_priv")
+    test_db.execute("UPDATE chunk SET text = 'changed private text' WHERE chunk_id = 'priv-99#h1:0'")
+    assert st.compute_index_digest(test_db, "BAAI/bge-m3", False) == base
+    test_db.execute("ROLLBACK TO SAVEPOINT sp_priv")
+    test_db.execute("RELEASE SAVEPOINT sp_priv")
+
+    # 校验 docker-compose.yml 透传两项单轮环境变量且保持原默认
+    compose_txt = (Path(__file__).resolve().parent.parent / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "SINGLE_TURN_INDEX_DIGEST: ${SINGLE_TURN_INDEX_DIGEST:-}" in compose_txt
+    assert "SINGLE_TURN_STRICT_PROFILE: ${SINGLE_TURN_STRICT_PROFILE:-false}" in compose_txt
+
+
+def test_review_group3_formal_c_never_degrades_to_bm25_and_reports_truthful_rewrite_status(test_db, monkeypatch, tmp_path):  # noqa: F811
+    """组 3：正式 C（含严格演示路径）缺公开向量或模型不符时改写前即停、不退化 BM25；无密钥/改写超时绝不虚报 live_rewrite_used=true。"""
+    meta = _seed_synthetic_public_db(test_db)
+    fake_emb = _FakeEmbedder()
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(main, "connect", fake_connect)
+    monkeypatch.setattr(main, "embedder", lambda: fake_emb)
+    monkeypatch.setattr(main, "_index", None)
+    monkeypatch.setattr(ra, "connect", fake_connect)
+    monkeypatch.setattr(ra, "get_embedder", lambda m: fake_emb)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path / ("priv" if priv else "pub"))
+    item = {
+        "id": "c1", "split": "dev", "type": "fact", "lang": "en",
+        "question": "What is the CVEC fee?", "answerable": True,
+        "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+        "answer_points": ["105"], "author": "t", "reviewed": True, "private": False,
+    }
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(item)])
+
+    # 1) 无密钥运行正式 C：0 次模型请求，live_rewrite_used 必须为 False，状态为 no_key，汇总一致
+    with monkeypatch.context() as mp:
+        mp.setattr(settings, "deepseek_api_key", "")
+        cap_nk = _install_http_capture(monkeypatch, ['{"found": true, "answer": "x"}'])
+        mp.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
+                                 "--index-digest", meta["digest"][:16], "--yes"])
+        ra.main()
+        assert cap_nk == []
+        f_nk = next((tmp_path / "pub").glob("answer-dev-single-turn-C*.json"))
+        d_nk = json.loads(f_nk.read_text(encoding="utf-8"))
+        row_nk = d_nk["rows"]["c1"]
+        assert row_nk["live_rewrite_used"] is False
+        assert row_nk["live_rewrite_status"] == "no_key"
+        assert row_nk["rewrite_digest"]["source"] == "none"
+        assert d_nk["summary"]["generation_config"]["cache"]["live_rewrite_used_for_retrieval"] is False
+        assert d_nk["summary"]["generation_config"]["cache"]["live_rewrite_stats"]["n_no_key"] == 1
+        assert d_nk["summary"]["latency_valid"] is False
+
+    # 2) 改写超时回退（非 LLM 成功）：live_rewrite_used 必须为 False，状态为 failed，延迟标 rewrite_incomplete
+    cap_to = _install_http_capture(monkeypatch, [
+        httpx.ReadTimeout("rw timeout"),
+        '{"sufficiency": "full", "missing": [], "missing_core": false, "missing_queries": [], "found": true, "answer": "105 euros [2]."}',
+    ])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
+                                      "--index-digest", meta["digest"][:16], "--tag", "rwto", "--yes"])
+    ra.main()
+    assert len(cap_to) == 2
+    d_to = json.loads((tmp_path / "pub" / "answer-dev-single-turn-C-rwto.json").read_text(encoding="utf-8"))
+    assert d_to["rows"]["c1"]["live_rewrite_used"] is False
+    assert d_to["rows"]["c1"]["live_rewrite_status"] == "failed"
+    assert d_to["summary"]["generation_config"]["cache"]["live_rewrite_used_for_retrieval"] is False
+    assert d_to["summary"]["latency_mode"] == "rewrite_incomplete"
+
+    # 3) 向量模型不符：正式 C 在改写前即停，0 次模型调用
+    wrong_emb = _FakeEmbedder(name="wrong/embed")
+    with monkeypatch.context() as mp:
+        mp.setattr(ra, "get_embedder", lambda m: wrong_emb)
+        cap_wm = _install_http_capture(monkeypatch, ['{"queries":[{"en":"x"}]}'])
+        mp.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
+                                 "--index-digest", meta["digest"][:16], "--yes"])
+        with pytest.raises(SystemExit):
+            ra.main()
+        assert cap_wm == []
+
+    # 4) 删除全部公开向量（仅留 priv-99 非公开向量）：正式 C 与严格演示 /ask、/ask/stream 均在改写前明确停止，0 次模型调用
+    test_db.execute(
+        "DELETE FROM embedding WHERE chunk_id IN ("
+        "SELECT c.chunk_id FROM chunk c JOIN section s ON s.section_id = c.section_id "
+        "JOIN document_version v ON v.doc_id = s.doc_id WHERE v.access = 'public')"
+    )
+    test_db.commit()
+    cap_nv = _install_http_capture(monkeypatch, ['{"queries":[{"en":"x"}]}'])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
+                                      "--index-digest", meta["digest"][:16], "--yes"])
+    with pytest.raises(SystemExit):
+        ra.main()
+    assert cap_nv == []
+
+    with monkeypatch.context() as mp:
+        mp.setattr(settings, "single_turn_strict_profile", True)
+        mp.setattr(settings, "single_turn_index_digest", meta["digest"][:16])
+        client = TestClient(main.app)
+        assert client.get("/ask", params={"q": "What is the CVEC fee?", "engine": "graph"}).status_code == 503
+        s_resp = client.get("/ask/stream", params={"q": "What is the CVEC fee?", "engine": "graph"})
+        errs = [d for name, d in _parse_sse(s_resp.text) if name == "error"]
+        assert len(errs) == 1 and errs[0]["code"] == "DirectUnavailableError"
+        assert cap_nv == []
+
+
+def test_review_group4_warm_rewrite_cache_consistent_across_sync_stream_eval_without_clearing_global(test_db, monkeypatch, tmp_path):  # noqa: F811
+    """组 4：预先向进程改写缓存填入旧改写，连续不清理缓存执行 /ask、/ask/stream、正式 C，
+    三入口均绕过旧缓存、发出现场改写并得到完全一致的改写/首答请求体 SHA256 与有序证据，且不清空全局改写缓存。"""
+    meta = _seed_synthetic_public_db(test_db)
+    fake_emb = _FakeEmbedder()
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "include_private", False)
+    monkeypatch.setattr(main, "connect", fake_connect)
+    monkeypatch.setattr(main, "embedder", lambda: fake_emb)
+    monkeypatch.setattr(main, "_index", None)
+    monkeypatch.setattr(ra, "connect", fake_connect)
+    monkeypatch.setattr(ra, "get_embedder", lambda m: fake_emb)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path / ("priv" if priv else "pub"))
+    q = "What is the CVEC fee?"
+    item = {
+        "id": "w1", "split": "dev", "type": "fact", "lang": "en",
+        "question": q, "answerable": True,
+        "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+        "answer_points": ["105"], "author": "t", "reviewed": True, "private": False,
+    }
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(item)])
+
+    # 先预热一条旧改写进全局进程缓存 _LLM_VARIANTS_CACHE
+    rw_mod.llm_variants.cache_clear()
+    _install_http_capture(monkeypatch, ['{"queries": [{"en": "stale heading"}]}'])
+    assert rw_mod.rewrite(q).variants == ["stale heading"]
+
+    rw_new = '{"queries": [{"en": "current heading"}]}'
+    c_ans = '{"sufficiency": "full", "missing": [], "missing_core": false, "missing_queries": [], "found": true, "answer": "CVEC is 105 euros [2]."}'
+
+    client = TestClient(main.app)
+    # 1) /ask?engine=graph（不清缓存）
+    cap_sync = _install_http_capture(monkeypatch, [rw_new, c_ans])
+    d_sync = client.get("/ask", params={"q": q, "engine": "graph"}).json()
+    assert len(cap_sync) == 2
+    assert "current heading" in d_sync["rewrite"]["queries"] and "stale heading" not in d_sync["rewrite"]["queries"]
+
+    # 2) /ask/stream?engine=graph（不清缓存）
+    cap_stream = _install_http_capture(monkeypatch, [rw_new, c_ans])
+    ev_stream = _parse_sse(client.get("/ask/stream", params={"q": q, "engine": "graph"}).text)
+    d_stream = next(d for name, d in ev_stream if name == "done")
+    assert len(cap_stream) == 2
+    assert "current heading" in d_stream["rewrite"]["queries"] and "stale heading" not in d_stream["rewrite"]["queries"]
+
+    # 3) 正式评测 --single-turn C（不清缓存）
+    cap_eval = _install_http_capture(monkeypatch, [rw_new, c_ans])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "C",
+                                      "--index-digest", meta["digest"][:16], "--yes"])
+    ra.main()
+    assert len(cap_eval) == 2
+    d_eval = json.loads((tmp_path / "pub" / "answer-dev-single-turn-C.json").read_text(encoding="utf-8"))
+
+    # 三入口改写请求、首答请求 SHA256 与最终来源完全一致
+    assert [c["sha256"] for c in cap_sync] == [c["sha256"] for c in cap_stream] == [c["sha256"] for c in cap_eval]
+    assert d_sync["sources"] == d_stream["sources"] == d_eval["rows"]["w1"]["sources"]
+    # 全局进程缓存未被清空或覆写（供普通非单轮入口继续使用）
+    assert rw_mod.rewrite(q).variants == ["stale heading"]
+
+
+def test_review_group5_global_settings_restored_after_conflict_error_and_normal_run(test_db, monkeypatch, tmp_path):  # noqa: F811
+    """组 5：同进程连续执行参数冲突退出、运行时异常退出与正常完成后，settings.llm_preset 与 common.REWRITE_PROFILE 均完整恢复。"""
+    meta = _seed_synthetic_public_db(test_db)
+    fake_emb = _FakeEmbedder()
+
+    @contextmanager
+    def fake_connect():
+        yield test_db
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "qwen_api_key", "test-qwen-key")
+    monkeypatch.setattr(settings, "llm_preset", "formal")
+    monkeypatch.setattr(common, "REWRITE_PROFILE", None)
+    monkeypatch.setattr(ra, "connect", fake_connect)
+    monkeypatch.setattr(ra, "get_embedder", lambda m: fake_emb)
+    monkeypatch.setattr(ra, "results_dir", lambda priv: tmp_path / ("priv" if priv else "pub"))
+    item = {
+        "id": "g1", "split": "dev", "type": "fact", "lang": "en",
+        "question": "What is the CVEC fee?", "answerable": True,
+        "evidence": [[{"doc_id": "pub-01", "quote": "105 euros"}]],
+        "answer_points": ["105"], "author": "t", "reviewed": True, "private": False,
+    }
+    monkeypatch.setattr(ra, "load", lambda split, priv: [dict(item)])
+
+    # 1) 参数冲突退出（--llm dev --private）
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A", "--llm", "dev", "--private", "--yes"])
+    with pytest.raises(SystemExit):
+        ra.main()
+    assert settings.llm_preset == "formal" and common.REWRITE_PROFILE is None
+
+    # 2) 普通开发 --llm dev --rewrite-cache legacy 运行中异常退出
+    with monkeypatch.context() as mp:
+        mp.setattr(ra, "run_generation", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+        mp.setattr(sys, "argv", ["run_answer", "dev", "--llm", "dev", "--rewrite-cache", "legacy", "--no-judge", "--yes"])
+        with pytest.raises(RuntimeError, match="boom"):
+            ra.main()
+    assert settings.llm_preset == "formal" and common.REWRITE_PROFILE is None
+
+    # 3) 普通开发 --llm dev --no-judge 正常完成后同样恢复 formal
+    _install_http_capture(monkeypatch, ['{"found": true, "answer": "105 [1]."}'])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--engine", "direct", "--llm", "dev", "--no-judge", "--yes"])
+    ra.main()
+    assert settings.llm_preset == "formal" and common.REWRITE_PROFILE is None
+
+    # 4) 紧接着同进程运行正式 --single-turn A 顺利通过（未被前序 dev 污染）
+    cap_a = _install_http_capture(monkeypatch, ['{"found": true, "answer": "105 [1]."}'])
+    monkeypatch.setattr(sys, "argv", ["run_answer", "dev", "--single-turn", "A",
+                                      "--index-digest", meta["digest"][:16], "--yes"])
+    ra.main()
+    assert len(cap_a) == 1 and cap_a[0]["body"]["model"] == "deepseek-flash"
+    assert settings.llm_preset == "formal" and common.REWRITE_PROFILE is None

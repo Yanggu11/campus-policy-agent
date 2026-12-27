@@ -44,6 +44,19 @@ def apply(args) -> None:
     common.REWRITE_PROFILE = common.LEGACY if args.rewrite_cache == "legacy" else None
 
 
+@contextmanager
+def applied(args):
+    """在当前作用域内临时应用命令行预设与改写配置；无论正常返回、参数退出还是运行异常均恢复原值。"""
+    old_preset = settings.llm_preset
+    old_profile = common.REWRITE_PROFILE
+    try:
+        apply(args)
+        yield
+    finally:
+        settings.llm_preset = old_preset
+        common.REWRITE_PROFILE = old_profile
+
+
 def quick_ids(split: str, private: bool) -> set[str]:
     ids = set()
     for p in [EVALS_DIR / f"quick-{split}.txt"] + ([PRIVATE_DIR / f"quick-{split}.txt"] if private else []):
@@ -261,7 +274,10 @@ def effective_generation_config(*, engine: str, mode: str, k: int, use_rewrite: 
                                 rewrite_memory_cache: bool | None = None,
                                 single_turn_path: str | None = None,
                                 system_sha256: str | None = None,
-                                expected_index_digest: str | None = None) -> dict:
+                                expected_index_digest: str | None = None,
+                                verified_index_digest: str | None = None,
+                                index_digest_format: str | None = None,
+                                live_rewrite_stats: dict | None = None) -> dict:
     """按真实执行路径记录生效的生成阶段配置（排除密钥与私有路径）。"""
     is_direct = engine == "direct"
     if is_direct:
@@ -308,6 +324,8 @@ def effective_generation_config(*, engine: str, mode: str, k: int, use_rewrite: 
         cache_cfg["local_answer_cache"] = False if is_direct else bool(local_answer_cache)
     if live_rewrite_used_for_retrieval is not None:
         cache_cfg["live_rewrite_used_for_retrieval"] = bool(live_rewrite_used_for_retrieval)
+    if live_rewrite_stats is not None:
+        cache_cfg["live_rewrite_stats"] = dict(live_rewrite_stats)
     if rewrite_memory_cache is not None:
         cache_cfg["rewrite_memory_cache"] = bool(rewrite_memory_cache)
 
@@ -342,8 +360,12 @@ def effective_generation_config(*, engine: str, mode: str, k: int, use_rewrite: 
         out["max_format_retries"] = int(max_format_retries)
     if system_sha256 is not None:
         out["system_sha256"] = system_sha256
+    if index_digest_format is not None:
+        out["index_digest_format"] = index_digest_format
     if expected_index_digest:
         out["expected_index_digest"] = expected_index_digest[:12]
+    if verified_index_digest:
+        out["verified_index_digest"] = verified_index_digest
     return out
 
 

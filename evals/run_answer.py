@@ -42,6 +42,7 @@ import unicodedata
 
 from app.agent.run import AskOptions, answer_question, rewrite_budget_calls
 from app.agent.single_turn import (
+    INDEX_DIGEST_FORMAT,
     SINGLE_TURN_CANDIDATES,
     SINGLE_TURN_DEFAULT_AS_OF,
     SINGLE_TURN_K,
@@ -59,7 +60,7 @@ from app.agent.single_turn import (
 from app.answer import MAX_SOURCE_CHARS, SYSTEM, SYSTEM_V1, has_substantive_body, source_note
 from app.config import settings
 from app.db import connect
-from app.llm import LLMError, LLMFormatError, bypass_cache, chat_json, collect, llm_summary, use_cache
+from app.llm import LLMError, LLMFormatError, bypass_cache, chat_json, collect, has_key, llm_summary, use_cache
 from app.retrieval.bm25 import build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.rewrite import Rewrite, llm_variants, rewrite, rewrite_uncached
@@ -424,6 +425,7 @@ def _build_eval_row(
     t_rw: float | None = None,
     path_id: str | None = None,
     live_rewrite_used: bool | None = None,
+    live_rewrite_status: str | None = None,
 ) -> dict:
     a, hits = r.answer, r.hits
     first_hits_meta = [
@@ -443,6 +445,7 @@ def _build_eval_row(
     row = {
         "question": it["question"],
         "engine": engine,
+        "retrieval_mode": r.mode,
         "answer": a.text,
         "found": a.found,
         "warnings": a.warnings,
@@ -469,6 +472,8 @@ def _build_eval_row(
         row["path_id"] = path_id
     if live_rewrite_used is not None:
         row["live_rewrite_used"] = bool(live_rewrite_used)
+    if live_rewrite_status is not None:
+        row["live_rewrite_status"] = live_rewrite_status
     return row
 
 
@@ -482,6 +487,7 @@ def run_direct_generation(
     strict_profile: bool = False,
     max_format_retries: int = SINGLE_TURN_MAX_FORMAT_RETRIES,
     path_id: str | None = "A",
+    meta_out: dict | None = None,
 ) -> dict[str, dict]:
     """正式单轮 A（engine="direct"）评测生成入口：与网页共用 direct_single_turn_config 和 answer_direct。
 
@@ -498,16 +504,30 @@ def run_direct_generation(
         max_format_retries=max_format_retries,
     )
     if base_cfg.strict_profile:
-        validate_formal_profile(base_cfg)
+        validate_formal_profile(base_cfg, require_index_digest=True)
     emb = lambda: get_embedder(settings.embedding_model)
     rows: dict[str, dict] = {}
     with connect() as conn:
         has_vec = has_direct_vectors(conn, settings.embedding_model, base_cfg.include_private)
         if not has_vec:
             raise DirectUnavailableError("单轮纯向量模式缺少可用向量索引，禁止自动回退 BM25 或 graph")
+        verified_digest = ""
         if base_cfg.expected_index_digest:
-            verify_index_digest(conn, settings.embedding_model, base_cfg.include_private, base_cfg.expected_index_digest)
-        emb().encode(["warmup"])
+            verified_digest = verify_index_digest(
+                conn, settings.embedding_model, base_cfg.include_private, base_cfg.expected_index_digest
+            )
+            if base_cfg.strict_profile and not verified_digest:
+                raise DirectUnavailableError("正式单轮 A 模式未能核验公开索引摘要，已停止执行")
+        emb_obj = emb()
+        emb_name = getattr(emb_obj, "name", None)
+        if emb_name and emb_name != settings.embedding_model:
+            raise DirectUnavailableError(
+                f"已加载的向量模型与配置不符：期望 {settings.embedding_model}，实际 {emb_name}"
+            )
+        if meta_out is not None:
+            meta_out["verified_index_digest"] = verified_digest or None
+            meta_out["index_digest_format"] = INDEX_DIGEST_FORMAT
+        emb_obj.encode(["warmup"])
         for it in items:
             eff_as_of = item_as_of(it)
             cfg = direct_single_turn_config(
@@ -547,8 +567,13 @@ def run_formal_c_generation(
     expected_index_digest: str | None = None,
     strict_profile: bool = False,
     path_id: str | None = "C",
+    meta_out: dict | None = None,
 ) -> dict[str, dict]:
-    """正式单轮 C（engine="graph"）冷启动生成入口：现场改写实际用于检索，关闭版本规则/条件核验/工具与本地缓存。"""
+    """正式单轮 C（engine="graph"）冷启动生成入口：现场改写实际用于检索，关闭版本规则/条件核验/工具与本地缓存。
+
+    在首次模型请求前校验公开向量可用性、向量模型名与索引摘要，绝不静默退化为 BM25。
+    按每题真实改写调用结果如实记录 live_rewrite_used 与 live_rewrite_status。
+    """
     base_cfg = graph_single_turn_config(
         k=k,
         include_private=private,
@@ -557,29 +582,58 @@ def run_formal_c_generation(
         require_k6=True,
     )
     if base_cfg.strict_profile:
-        validate_formal_profile(base_cfg)
+        validate_formal_profile(base_cfg, require_index_digest=True)
     emb = lambda: get_embedder(settings.embedding_model)
     rows: dict[str, dict] = {}
     with connect() as conn:
+        has_vec = has_direct_vectors(conn, settings.embedding_model, base_cfg.include_private)
+        if not has_vec:
+            raise DirectUnavailableError("正式单轮 C 模式缺少对应公开向量索引，禁止静默退化为 BM25")
+        verified_digest = ""
         if base_cfg.expected_index_digest:
-            verify_index_digest(conn, settings.embedding_model, base_cfg.include_private, base_cfg.expected_index_digest)
-        has_vec = _has_embeddings(conn)
+            verified_digest = verify_index_digest(
+                conn, settings.embedding_model, base_cfg.include_private, base_cfg.expected_index_digest
+            )
+            if base_cfg.strict_profile and not verified_digest:
+                raise DirectUnavailableError("正式单轮 C 模式未能核验公开索引摘要，已停止执行")
+        emb_obj = emb()
+        emb_name = getattr(emb_obj, "name", None)
+        if emb_name and emb_name != settings.embedding_model:
+            raise DirectUnavailableError(
+                f"已加载的向量模型与配置不符：期望 {settings.embedding_model}，实际 {emb_name}"
+            )
+        if meta_out is not None:
+            meta_out["verified_index_digest"] = verified_digest or None
+            meta_out["index_digest_format"] = INDEX_DIGEST_FORMAT
         idx = build_index(conn, base_cfg.include_private)
-        emb().encode(["warmup"])
+        emb_obj.encode(["warmup"])
         for it in items:
             q = it["question"]
             q_private = bool(it.get("private", False))
             eff_as_of = item_as_of(it)
             tr = time.perf_counter()
+            rw_key_ok = has_key("rewrite")
             # 正式 C 现场改写绕过磁盘与进程内存改写缓存，且直接交给本次检索使用
             with bypass_cache(), collect() as rw_calls:
                 live_rw = rewrite_uncached(q, use_llm=True, private=q_private)
             t_rw = time.perf_counter() - tr
+            rw_called = any(not c.get("cached") for c in rw_calls)
+            rw_succeeded = rw_called and live_rw.source == "llm"
+            if rw_succeeded:
+                rw_status = "succeeded"
+            elif not rw_key_ok and not rw_called:
+                rw_status = "no_key"
+            elif rw_called and live_rw.source == "glossary":
+                rw_status = "fallback_glossary"
+            elif rw_called:
+                rw_status = "failed"
+            else:
+                rw_status = "not_called"
             rw_budget = rewrite_budget_calls(rw_calls, True, live_rw)
             opts = AskOptions(
                 k=base_cfg.k,
                 include_private=base_cfg.include_private,
-                has_vectors=has_vec,
+                has_vectors=True,
                 mode="hybrid",
                 use_rewrite=True,
                 dedupe=True,
@@ -601,7 +655,8 @@ def run_formal_c_generation(
             rows[it["id"]] = _build_eval_row(
                 it, r, eff_as_of=eff_as_of, engine="graph",
                 rw_calls=rw_calls, gen_calls=gen_calls, rw_budget=rw_budget,
-                t_rw=t_rw, path_id=path_id, live_rewrite_used=True,
+                t_rw=t_rw if rw_called else None, path_id=path_id,
+                live_rewrite_used=rw_succeeded, live_rewrite_status=rw_status,
             )
             print(f"  生成[C] {it['id']}  found={r.answer.found}  {time.perf_counter() - tr:.1f}s  "
                   f"调用 {rows[it['id']]['llm_calls']} 次")
@@ -691,6 +746,7 @@ def run_generation(items: list[dict], mode: str = "hybrid", use_rewrite: bool = 
 LATENCY_MODE_NOTES = {
     "direct_vector_end_to_end": "纯向量检索 + 直接生成（不改写、无补查与核验重写），为单轮 A 完整端到端延迟",
     "live_rewrite_end_to_end": "现场查询改写 + 检索 + 生成（含补检索、重写），为完整端到端延迟",
+    "rewrite_incomplete": "部分或全部题目未完成现场模型改写（如缺密钥或失败回退），不作为有效现场改写端到端延迟",
     "disk_rewrite_retrieve_generate": "使用存盘改写，仅统计检索 + 生成（含补检索、重写），不含查询改写耗时",
     "no_rewrite_retrieve_generate": "实验主动关闭查询改写，仅统计检索 + 生成（含补检索、重写）",
     "gen_cache_hit": "命中生成/改写本地缓存，不计本次真实端到端延迟（要测真实延迟请加 --timing 或 --no-cache）",
@@ -781,18 +837,30 @@ def summarize_generation_only(
         summary["latency_valid"] = True
         summary["latency_note"] = LATENCY_MODE_NOTES["direct_vector_end_to_end"]
     else:
+        has_live_status = bool(items) and any("live_rewrite_status" in rows[it["id"]] for it in items)
+        all_live_ok = bool(items) and all(rows[it["id"]].get("live_rewrite_used") is True for it in items)
         has_live_rw = bool(items) and all("rewrite" in rows[it["id"]]["latency"] for it in items)
         if not use_rewrite:
             mode_name = "no_rewrite_retrieve_generate"
             summary["latency_with_rewrite"] = False
+            summary["latency_valid"] = True
+        elif has_live_status and not all_live_ok:
+            mode_name = "rewrite_incomplete"
+            summary["latency_with_rewrite"] = False
+            summary["latency_valid"] = False
+            summary["latency_p50"] = None
+            summary["latency_p95"] = None
+            summary["latency_mean"] = None
+            summary["latency_no_rewrite_p95"] = None
         elif has_live_rw:
             mode_name = "live_rewrite_end_to_end"
             summary["latency_with_rewrite"] = True
+            summary["latency_valid"] = True
         else:
             mode_name = "disk_rewrite_retrieve_generate"
             summary["latency_with_rewrite"] = False
+            summary["latency_valid"] = True
         summary["latency_mode"] = mode_name
-        summary["latency_valid"] = True
         summary["latency_note"] = LATENCY_MODE_NOTES[mode_name]
     return scores, summary
 
@@ -1067,11 +1135,11 @@ def main() -> None:
     ap.add_argument("--no-judge", action="store_true",
                     help="仅执行生成与记录，不调用自动评判（供盲评使用；未评判指标记为 null，不记 0 分或评判失败）")
     ap.add_argument("--single-turn", choices=["A", "C"],
-                    help="正式单轮仅生成入口：A（纯向量直答 direct）或 C（混合检索 + graph 现场改写）；默认关闭自动评判、全部本地缓存与非公开范围")
+                    help="正式单轮仅生成入口：A（纯向量直答 direct）或 C（混合检索 + graph 现场改写）；默认强制正式配置与索引摘要校验，关闭自动评判、全部本地缓存与非公开范围")
     ap.add_argument("--index-digest", default="",
-                    help="可选预期公开索引 SHA256 摘要（至少 12 位十六进制），开跑前校验不符即停")
+                    help="预期公开索引 SHA256 摘要（至少 12 位十六进制，--single-turn 与 --strict-profile 必填），开跑前校验不符即停")
     ap.add_argument("--strict-profile", action="store_true",
-                    help="严格核对正式签字单轮配置（公开范围、BGE-M3、DeepSeek formal、原提示摘要与输出上限）")
+                    help="严格核对正式签字单轮配置与公开索引摘要（公开范围、BGE-M3、DeepSeek formal、原提示摘要与输出上限）")
     ap.add_argument("--source", help="--judge-only 时可选指定要复用的历史结果文件")
     ap.add_argument("--reviewed-only", action="store_true")
     ap.add_argument("--tag", default="", help="结果另存为 answer-<split>-<tag>.json：同一配置跑几次看生成波动时用")
@@ -1080,8 +1148,12 @@ def main() -> None:
     ap.add_argument("--private", action="store_true", help="全量索引 + 非公开题；结果和改写缓存写到 evals/private/")
     runopts.add_args(ap, answer=True)
     args = ap.parse_args()
-    runopts.apply(args)
+    # 保证无论正常完成、参数拒绝还是执行异常退出，均完整恢复全局模型预设与改写配置
+    with runopts.applied(args):
+        _run_main(args)
 
+
+def _run_main(args) -> None:
     # 参数与配置冲突前置校验（在读取缓存、建索引或估算费用之前拦截）
     if args.judge_only and args.no_judge:
         raise SystemExit("参数冲突：--judge-only 与 --no-judge 不能同时使用")
@@ -1107,8 +1179,10 @@ def main() -> None:
     no_judge = bool(args.no_judge or args.single_turn is not None)
     is_direct = effective_engine == "direct"
     is_formal_c = args.single_turn == "C"
+    # 正式单轮入口（--single-turn A/C）自动启用正式配置与索引摘要强制校验；普通开发入口保留灵活度
+    enforce_formal = bool(args.single_turn is not None or args.strict_profile)
 
-    # 前置校验单轮配置（k、strict_profile、索引摘要格式等），不修改全局 settings
+    # 前置校验单轮配置（k、strict_profile、索引摘要与正式模型等），不修改全局 settings
     single_turn_cfg = None
     if is_direct:
         try:
@@ -1116,10 +1190,10 @@ def main() -> None:
                 k=settings.answer_k,
                 include_private=args.private,
                 expected_index_digest=args.index_digest or None,
-                strict_profile=True if args.strict_profile else None,
+                strict_profile=True if enforce_formal else None,
             )
             if single_turn_cfg.strict_profile:
-                validate_formal_profile(single_turn_cfg)
+                validate_formal_profile(single_turn_cfg, require_index_digest=True)
         except DirectConfigError as exc:
             raise SystemExit(str(exc)) from exc
     elif is_formal_c:
@@ -1128,11 +1202,11 @@ def main() -> None:
                 k=settings.answer_k,
                 include_private=args.private,
                 expected_index_digest=args.index_digest or None,
-                strict_profile=True if args.strict_profile else None,
+                strict_profile=True if enforce_formal else None,
                 require_k6=True,
             )
             if single_turn_cfg.strict_profile:
-                validate_formal_profile(single_turn_cfg)
+                validate_formal_profile(single_turn_cfg, require_index_digest=True)
         except DirectConfigError as exc:
             raise SystemExit(str(exc)) from exc
 
@@ -1216,6 +1290,7 @@ def main() -> None:
         else runopts.effective_judge_config(cache_roles_used=roles, include_private=args.private)
     )
 
+    run_meta: dict = {}
     with runopts.reserve_output(base_out) as reserved:
         out = reserved.paths["out"]
         with use_cache(runopts.LLM_CACHE_DIR, roles) as cc:
@@ -1233,6 +1308,7 @@ def main() -> None:
                         expected_index_digest=single_turn_cfg.expected_index_digest or None,
                         strict_profile=single_turn_cfg.strict_profile,
                         path_id="A",
+                        meta_out=run_meta,
                     )
                 except (DirectConfigError, DirectUnavailableError) as exc:
                     raise SystemExit(str(exc)) from exc
@@ -1246,6 +1322,7 @@ def main() -> None:
                         expected_index_digest=single_turn_cfg.expected_index_digest or None,
                         strict_profile=single_turn_cfg.strict_profile,
                         path_id="C",
+                        meta_out=run_meta,
                     )
                 except (DirectConfigError, DirectUnavailableError) as exc:
                     raise SystemExit(str(exc)) from exc
@@ -1300,9 +1377,23 @@ def main() -> None:
                     single_turn_path="A",
                     system_sha256=prompt_sha256(SYSTEM)[:12],
                     expected_index_digest=single_turn_cfg.expected_index_digest or None,
+                    verified_index_digest=run_meta.get("verified_index_digest"),
+                    index_digest_format=run_meta.get("index_digest_format"),
                 )
             elif is_formal_c:
                 assert single_turn_cfg is not None
+                rw_stats = {
+                    "n_items": len(rows),
+                    "n_called": sum(
+                        any(not c.get("cached") for c in (r.get("usage_rewrite") or []))
+                        for r in rows.values()
+                    ),
+                    "n_succeeded": sum(r.get("live_rewrite_used") is True for r in rows.values()),
+                    "n_fallback_glossary": sum(r.get("live_rewrite_status") == "fallback_glossary" for r in rows.values()),
+                    "n_no_key": sum(r.get("live_rewrite_status") == "no_key" for r in rows.values()),
+                    "n_failed": sum(r.get("live_rewrite_status") == "failed" for r in rows.values()),
+                }
+                all_live_rw_ok = bool(rows) and rw_stats["n_succeeded"] == len(rows)
                 gen_cfg = runopts.effective_generation_config(
                     engine="graph",
                     mode="hybrid",
@@ -1319,16 +1410,19 @@ def main() -> None:
                     include_private=args.private,
                     cache_roles_used=set(),
                     rewrite_cache_mode="disabled",
-                    timing=True,
+                    timing=all_live_rw_ok,
                     candidates=single_turn_cfg.candidates,
                     default_as_of=SINGLE_TURN_DEFAULT_AS_OF.isoformat(),
                     max_format_retries=single_turn_cfg.max_format_retries,
                     local_answer_cache=False,
-                    live_rewrite_used_for_retrieval=True,
+                    live_rewrite_used_for_retrieval=all_live_rw_ok,
+                    live_rewrite_stats=rw_stats,
                     rewrite_memory_cache=False,
                     single_turn_path="C",
                     system_sha256=prompt_sha256(SYSTEM_V1)[:12],
                     expected_index_digest=single_turn_cfg.expected_index_digest or None,
+                    verified_index_digest=run_meta.get("verified_index_digest"),
+                    index_digest_format=run_meta.get("index_digest_format"),
                 )
             else:
                 gen_cfg = runopts.effective_generation_config(

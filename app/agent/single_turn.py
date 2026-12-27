@@ -56,6 +56,8 @@ SIGNED_GRAPH_SYSTEM_V1_SHA256_PREFIX = "41494af14b9b"
 SIGNED_GRAPH_SYSTEM_SHORT_SHA256_PREFIX = "6a0c0d0164da"
 SIGNED_REWRITE_PROMPT_SHA256_PREFIX = "0fccef2611a7"
 
+INDEX_DIGEST_FORMAT = "single_turn_index_v2"
+
 _HEX_DIGEST_RE = re.compile(r"^[0-9a-f]{12,64}$")
 
 
@@ -109,6 +111,7 @@ class SingleTurnConfig:
             "max_format_retries": self.max_format_retries,
             "local_answer_cache": self.local_answer_cache,
             "system_sha256": prompt_sha256(SYSTEM if self.engine == "direct" else SYSTEM_V1)[:12],
+            "index_digest_format": INDEX_DIGEST_FORMAT,
             "expected_index_digest": self.expected_index_digest[:12] if self.expected_index_digest else None,
         }
 
@@ -240,6 +243,7 @@ def validate_formal_profile(
     *,
     check_llm: bool = True,
     check_prompts: bool = True,
+    require_index_digest: bool = False,
 ) -> dict:
     """按定版清单（docs/release-signoff.md）逐项核对正式单轮配置，任何不符立即报错。"""
     errors: list[str] = []
@@ -259,6 +263,8 @@ def validate_formal_profile(
         errors.append("正式单轮配置要求关闭本地生成缓存（local_answer_cache=False）")
     if cfg.embedding_model != FORMAL_EMBEDDING_MODEL:
         errors.append(f"向量模型不符：期望 {FORMAL_EMBEDDING_MODEL}，当前为 {cfg.embedding_model}")
+    if require_index_digest and not cfg.expected_index_digest:
+        errors.append("正式单轮配置缺少预期公开索引摘要（请通过 --index-digest 或 SINGLE_TURN_INDEX_DIGEST 提供）")
 
     prompt_digests: dict[str, str] = {}
     if check_prompts:
@@ -325,15 +331,41 @@ def has_direct_vectors(conn: psycopg.Connection, model: str, include_private: bo
 
 
 def compute_index_digest(conn: psycopg.Connection, model: str, include_private: bool) -> str:
-    """对当前可见范围的文档、切块、适用范围及指定模型向量计算确定性 SHA256 摘要。"""
+    """对当前可见范围的完整检索/引用状态计算确定性 SHA256 摘要（single_turn_index_v2）。
+
+    覆盖所有影响检索排序、回答输入文本、引用出处与版本归属的字段：
+    - document_family：family_id、title、publisher、doc_kind
+    - document_version：doc_id、family_id、lang、translation_of、version_label、effective_from、effective_to、
+      validity、academic_year、issued_on、access、source_url、sha256、version_status
+    - version_supersedes：双方均在当前权限范围内的取代关系与状态
+    - section + chunk + embedding：chunk_id、section_id、doc_id、seq、lang、content_hash、md5(text)、
+      scope、section.kind、heading、path、page_start、page_end 与 md5(vector::text)
+    """
     access_where = "" if include_private else " WHERE v.access = 'public'"
     access_and = "" if include_private else " AND v.access = 'public'"
+    families = conn.execute(
+        "SELECT DISTINCT f.family_id, f.title, f.publisher, f.doc_kind "
+        "FROM document_family f "
+        "JOIN document_version v ON v.family_id = f.family_id"
+        f"{access_where} ORDER BY f.family_id"
+    ).fetchall()
     docs = conn.execute(
-        "SELECT v.doc_id, v.access, v.sha256, v.validity, v.academic_year, v.issued_on "
+        "SELECT v.doc_id, v.family_id, v.lang, v.translation_of, v.version_label, "
+        "v.effective_from::text, v.effective_to::text, v.validity, v.academic_year, "
+        "v.issued_on, v.access, v.source_url, v.sha256, v.version_status "
         f"FROM document_version v{access_where} ORDER BY v.doc_id"
     ).fetchall()
+    supersedes_where = "" if include_private else " WHERE vn.access = 'public' AND vo.access = 'public'"
+    supersedes = conn.execute(
+        "SELECT vs.doc_id, vs.supersedes, vs.status "
+        "FROM version_supersedes vs "
+        "JOIN document_version vn ON vn.doc_id = vs.doc_id "
+        "JOIN document_version vo ON vo.doc_id = vs.supersedes"
+        f"{supersedes_where} ORDER BY vs.doc_id, vs.supersedes"
+    ).fetchall()
     chunks = conn.execute(
-        "SELECT c.chunk_id, c.content_hash, c.scope, md5(e.vector::text) "
+        "SELECT c.chunk_id, c.section_id, s.doc_id, c.seq, c.lang, c.content_hash, md5(c.text), "
+        "c.scope, s.kind, s.heading, s.path, s.page_start, s.page_end, md5(e.vector::text) "
         "FROM chunk c "
         "JOIN section s ON s.section_id = c.section_id "
         "JOIN document_version v ON v.doc_id = s.doc_id "
@@ -342,10 +374,20 @@ def compute_index_digest(conn: psycopg.Connection, model: str, include_private: 
         (model,),
     ).fetchall()
     payload = {
+        "format": INDEX_DIGEST_FORMAT,
         "model": model,
         "include_private": bool(include_private),
+        "families": [list(r) for r in families],
         "docs": [list(r) for r in docs],
-        "chunks": [[cid, ch, scope or {}, vec_md5] for cid, ch, scope, vec_md5 in chunks],
+        "supersedes": [list(r) for r in supersedes],
+        "chunks": [
+            [
+                cid, sid, did, seq, lang, ch, text_md5, scope or {},
+                kind, heading, list(path) if path is not None else [], page_start, page_end, vec_md5,
+            ]
+            for cid, sid, did, seq, lang, ch, text_md5, scope, kind, heading, path, page_start, page_end, vec_md5
+            in chunks
+        ],
     }
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
@@ -404,7 +446,7 @@ def answer_direct(
     if model != cfg.embedding_model:
         raise DirectUnavailableError(f"向量模型与单轮配置不符：期望 {cfg.embedding_model}，当前为 {model}")
     if cfg.strict_profile:
-        validate_formal_profile(cfg)
+        validate_formal_profile(cfg, require_index_digest=True)
 
     if has_vectors is False:
         raise DirectUnavailableError("单轮纯向量模式缺少可用向量索引，禁止自动回退 BM25 或 graph")
@@ -497,3 +539,29 @@ def answer_direct(
         {"retrieve": t1 - t0, "generate": t3 - t2},
         as_of=cfg.as_of,
     )
+
+
+def _cli_main() -> None:
+    """只读工具：从指定的独立公开库计算 single_turn_index_v2 摘要（供签字登记，勿对未核验目标库自证）。"""
+    import argparse
+    from app.db import connect
+
+    ap = argparse.ArgumentParser(description="单轮公开索引只读摘要核对工具")
+    ap.add_argument("action", choices=["digest"], help="digest：输出当前 DATABASE_URL 公开范围的 single_turn_index_v2 摘要")
+    ap.add_argument("--model", default=settings.embedding_model, help="向量模型名（默认读取 EMBEDDING_MODEL）")
+    args = ap.parse_args()
+    if args.action == "digest":
+        with connect() as conn:
+            has_vec = has_direct_vectors(conn, args.model, include_private=False)
+            digest = compute_index_digest(conn, args.model, include_private=False)
+        print(json.dumps({
+            "format": INDEX_DIGEST_FORMAT,
+            "model": args.model,
+            "include_private": False,
+            "has_public_vectors": has_vec,
+            "sha256": digest,
+        }, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    _cli_main()

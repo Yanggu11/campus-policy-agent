@@ -23,6 +23,8 @@
 - 代价：每题多一次大模型调用（实测中位 1.4 秒，最慢 2.1 秒）
 """
 from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 from dataclasses import dataclass, field
@@ -131,6 +133,17 @@ _LLM_VARIANTS_CACHE: OrderedDict[tuple[str, str, bool], tuple[str, ...]] = Order
 _LLM_VARIANTS_LOCK = threading.RLock()
 _LLM_VARIANTS_HITS = 0
 _LLM_VARIANTS_MISSES = 0
+_BYPASS_REWRITE_CACHE: ContextVar[bool] = ContextVar("bypass_rewrite_cache", default=False)
+
+
+@contextmanager
+def bypass_rewrite_cache():
+    """在当前线程/协程上下文内绕过进程级 _LLM_VARIANTS_CACHE（不读、不写、不清空全局缓存）。"""
+    tok = _BYPASS_REWRITE_CACHE.set(True)
+    try:
+        yield
+    finally:
+        _BYPASS_REWRITE_CACHE.reset(tok)
 
 
 def _clear_llm_variants_cache() -> None:
@@ -205,6 +218,8 @@ def _dedupe(items: list[str], exclude: str) -> list[str]:
 def rewrite(query: str, use_llm: bool = True, private: bool = False, *, refresh: bool = False) -> Rewrite:
     """原句 + 大模型改写；大模型不可用或失败 → 原句 + 术语表关键词；都没有 → 只用原句。
     只有 source == "llm" 是大模型改写成功的结果；评测的改写缓存只存这一种（evals/run_retrieval.py）。"""
+    if _BYPASS_REWRITE_CACHE.get():
+        return rewrite_uncached(query, use_llm=use_llm, private=private)
     failed = False
     if use_llm and has_key("rewrite"):
         try:

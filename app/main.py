@@ -36,6 +36,7 @@ from app.llm import bypass_cache, collect, check_llm_config, has_key, llm_summar
 from app.retrieval.bm25 import BM25Index, build_index
 from app.retrieval.embed import get_embedder
 from app.retrieval.pipeline import Mode, retrieve
+from app.retrieval.rewrite import bypass_rewrite_cache
 from app.retrieval.tokenize import tokenize_query
 from app.retrieval.versioning import lookup_versions
 
@@ -157,8 +158,7 @@ def reload_index() -> dict:
 
 
 def has_embeddings(conn) -> bool:
-    return conn.execute("SELECT EXISTS (SELECT 1 FROM embedding WHERE model = %s)",
-                        (settings.embedding_model,)).fetchone()[0]
+    return has_direct_vectors(conn, settings.embedding_model, settings.include_private)
 
 
 def has_direct_embeddings(conn) -> bool:
@@ -295,16 +295,17 @@ def _resolve_single_turn_branch(
             as_of=as_of,
         )
         if cfg.strict_profile:
-            validate_formal_profile(cfg)
+            validate_formal_profile(cfg, require_index_digest=True)
         return "direct", cfg
     if engine == "graph":
         cfg = graph_single_turn_config(
             k=k,
             include_private=settings.include_private,
             as_of=as_of,
+            require_k6=bool(settings.single_turn_strict_profile),
         )
         if cfg.strict_profile:
-            validate_formal_profile(cfg)
+            validate_formal_profile(cfg, require_index_digest=True)
         return "graph_explicit", cfg
     return "standard", eff_engine
 
@@ -335,12 +336,23 @@ def _execute_single_turn(
         return r, "direct", spec.as_of
     if kind == "graph_explicit":
         assert isinstance(spec, SingleTurnConfig)
-        if spec.expected_index_digest:
-            verify_index_digest(conn, settings.embedding_model, spec.include_private, spec.expected_index_digest)
+        strict_c = bool(spec.strict_profile or spec.expected_index_digest)
+        has_vec = has_direct_embeddings(conn) if strict_c else has_embeddings(conn)
+        if strict_c:
+            if not has_vec:
+                raise DirectUnavailableError("单轮 C 模式缺少对应公开向量索引，禁止静默退化为 BM25")
+            if spec.expected_index_digest:
+                verify_index_digest(conn, settings.embedding_model, spec.include_private, spec.expected_index_digest)
+            emb = embedder()
+            emb_name = getattr(emb, "name", None)
+            if emb_name and emb_name != settings.embedding_model:
+                raise DirectUnavailableError(
+                    f"已加载的向量模型与配置不符：期望 {settings.embedding_model}，实际 {emb_name}"
+                )
         opts = AskOptions(
             k=spec.k,
             include_private=spec.include_private,
-            has_vectors=has_embeddings(conn),
+            has_vectors=has_vec,
             mode="hybrid",
             use_rewrite=True,
             dedupe=True,
@@ -354,7 +366,7 @@ def _execute_single_turn(
             condition_align=False,
             function_calling=False,
         )
-        with bypass_cache():
+        with bypass_cache(), bypass_rewrite_cache():
             r = answer_question(conn, get_index(), embedder, settings.embedding_model, q, opts, on_event=on_event)
         return r, "graph", spec.as_of
     opts = AskOptions.from_settings(k=k, has_vectors=has_embeddings(conn), as_of=as_of, engine=engine)

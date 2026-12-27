@@ -42,6 +42,8 @@ services:
       QWEN_MODEL: ${QWEN_MODEL:-qwen3.7-flash}
       QWEN_BASE_URL: ${QWEN_BASE_URL:-https://maas.qianwenaiapi.com/compatible-mode/v1}
       AGENT_ENGINE: ${AGENT_ENGINE:-graph}
+      SINGLE_TURN_INDEX_DIGEST: ${SINGLE_TURN_INDEX_DIGEST:-}
+      SINGLE_TURN_STRICT_PROFILE: ${SINGLE_TURN_STRICT_PROFILE:-false}
       LANGSMITH_TRACING: "false"
     ports:
       - "8001:8000"

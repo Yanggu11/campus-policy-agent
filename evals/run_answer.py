@@ -477,6 +477,126 @@ def _build_eval_row(
     return row
 
 
+def execute_formal_a_item(
+    conn,
+    emb,
+    it: dict,
+    base_cfg,
+    *,
+    path_id: str | None = "A",
+) -> dict:
+    """单题正式单轮 A（engine='direct'）执行函数：仅传递原问题与生效日期，供批量与正式配对入口共用。"""
+    eff_as_of = item_as_of(it)
+    cfg = direct_single_turn_config(
+        k=base_cfg.k,
+        include_private=base_cfg.include_private,
+        as_of=eff_as_of,
+        versions=base_cfg.version_rules,
+        expected_index_digest="",   # 已在开跑前对同一连接校验完毕
+        strict_profile=False,
+        max_format_retries=base_cfg.max_format_retries,
+    )
+    with bypass_cache(), collect() as gen_calls:
+        r = answer_direct(
+            conn,
+            emb,
+            settings.embedding_model,
+            it["question"],
+            cfg,
+            has_vectors=True,
+        )
+    return _build_eval_row(
+        it, r, eff_as_of=eff_as_of, engine="direct",
+        rw_calls=[], gen_calls=gen_calls, rw_budget=0,
+        t_rw=None, path_id=path_id,
+    )
+
+
+def execute_formal_c_item(
+    conn,
+    idx,
+    emb,
+    it: dict,
+    base_cfg,
+    *,
+    path_id: str | None = "C",
+    strict_formal_stop: bool = False,
+) -> dict:
+    """单题正式单轮 C（engine='graph'）执行函数：现场改写实际用于检索，供批量与正式配对入口共用。
+
+    strict_formal_stop=True 仅由正式受保护配对入口 evals/formal_eval.py 传入：
+    - 改写发生真实 LLM 失败（坏 JSON、缺字段、截断或未调用）时立即抛 LLMGuardStop 阻断，禁止术语表回退继续生成；
+    - 改写响应本身合法但去重后变体为空（确实有效的空变体）时保留正常执行，不误判为改写失败。
+    普通开发入口保持原行为不变。
+    """
+    q = it["question"]
+    q_private = bool(it.get("private", False))
+    eff_as_of = item_as_of(it)
+    tr = time.perf_counter()
+    rw_key_ok = has_key("rewrite")
+    # 正式 C 现场改写绕过磁盘与进程内存改写缓存，且直接交给本次检索使用
+    with bypass_cache(), collect() as rw_calls:
+        live_rw = rewrite_uncached(q, use_llm=True, private=q_private)
+    t_rw = time.perf_counter() - tr
+    rw_called = any(not c.get("cached") for c in rw_calls)
+    rw_had_error = any(bool(c.get("error")) for c in rw_calls)
+    rw_succeeded = rw_called and live_rw.source == "llm"
+    if rw_succeeded:
+        rw_status = "succeeded"
+    elif rw_called and not rw_had_error:
+        # 大模型返回了合法 JSON 改写，仅因所有变体与原问重复而被去重为空
+        if strict_formal_stop:
+            live_rw = Rewrite(q.strip(), [], "llm")
+        rw_succeeded = True
+        rw_status = "succeeded_empty_variants"
+    elif not rw_key_ok and not rw_called:
+        rw_status = "no_key"
+    elif rw_called and live_rw.source == "glossary":
+        rw_status = "fallback_glossary"
+    elif rw_called:
+        rw_status = "failed"
+    else:
+        rw_status = "not_called"
+
+    if strict_formal_stop and (not rw_called or rw_had_error):
+        from app.llm import LLMGuardStop
+
+        err_tag = next((str(c.get("error")) for c in rw_calls if c.get("error")), rw_status)
+        raise LLMGuardStop(
+            f"formal_rewrite_failed:{err_tag}",
+            {"live_rewrite_status": rw_status, "rewrite_error": err_tag},
+        )
+    rw_budget = rewrite_budget_calls(rw_calls, True, live_rw)
+    opts = AskOptions(
+        k=base_cfg.k,
+        include_private=base_cfg.include_private,
+        has_vectors=True,
+        mode="hybrid",
+        use_rewrite=True,
+        dedupe=True,
+        versions=False,
+        as_of=eff_as_of,
+        v1=True,
+        v23=True,
+        retry="all",
+        short_retry=True,
+        engine="graph",
+        condition_align=False,
+        function_calling=False,
+    )
+    with bypass_cache(), collect() as gen_calls:
+        r = answer_question(
+            conn, idx, emb, settings.embedding_model, q, opts,
+            rw=live_rw, prior_llm_calls=rw_budget, started=tr,
+        )
+    return _build_eval_row(
+        it, r, eff_as_of=eff_as_of, engine="graph",
+        rw_calls=rw_calls, gen_calls=gen_calls, rw_budget=rw_budget,
+        t_rw=t_rw if rw_called else None, path_id=path_id,
+        live_rewrite_used=rw_succeeded, live_rewrite_status=rw_status,
+    )
+
+
 def run_direct_generation(
     items: list[dict],
     *,
@@ -529,33 +649,11 @@ def run_direct_generation(
             meta_out["index_digest_format"] = INDEX_DIGEST_FORMAT
         emb_obj.encode(["warmup"])
         for it in items:
-            eff_as_of = item_as_of(it)
-            cfg = direct_single_turn_config(
-                k=base_cfg.k,
-                include_private=base_cfg.include_private,
-                as_of=eff_as_of,
-                versions=base_cfg.version_rules,
-                expected_index_digest="",   # 已在开跑前对同一连接校验完毕
-                strict_profile=False,
-                max_format_retries=base_cfg.max_format_retries,
-            )
             tr = time.perf_counter()
-            with bypass_cache(), collect() as gen_calls:
-                r = answer_direct(
-                    conn,
-                    emb,
-                    settings.embedding_model,
-                    it["question"],
-                    cfg,
-                    has_vectors=True,
-                )
-            rows[it["id"]] = _build_eval_row(
-                it, r, eff_as_of=eff_as_of, engine="direct",
-                rw_calls=[], gen_calls=gen_calls, rw_budget=0,
-                t_rw=None, path_id=path_id,
-            )
-            print(f"  生成[A] {it['id']}  found={r.answer.found}  {time.perf_counter() - tr:.1f}s  "
-                  f"调用 {rows[it['id']]['llm_calls']} 次")
+            row = execute_formal_a_item(conn, emb, it, base_cfg, path_id=path_id)
+            rows[it["id"]] = row
+            print(f"  生成[A] {it['id']}  found={row['found']}  {time.perf_counter() - tr:.1f}s  "
+                  f"调用 {row['llm_calls']} 次")
     return rows
 
 
@@ -608,58 +706,11 @@ def run_formal_c_generation(
         idx = build_index(conn, base_cfg.include_private)
         emb_obj.encode(["warmup"])
         for it in items:
-            q = it["question"]
-            q_private = bool(it.get("private", False))
-            eff_as_of = item_as_of(it)
             tr = time.perf_counter()
-            rw_key_ok = has_key("rewrite")
-            # 正式 C 现场改写绕过磁盘与进程内存改写缓存，且直接交给本次检索使用
-            with bypass_cache(), collect() as rw_calls:
-                live_rw = rewrite_uncached(q, use_llm=True, private=q_private)
-            t_rw = time.perf_counter() - tr
-            rw_called = any(not c.get("cached") for c in rw_calls)
-            rw_succeeded = rw_called and live_rw.source == "llm"
-            if rw_succeeded:
-                rw_status = "succeeded"
-            elif not rw_key_ok and not rw_called:
-                rw_status = "no_key"
-            elif rw_called and live_rw.source == "glossary":
-                rw_status = "fallback_glossary"
-            elif rw_called:
-                rw_status = "failed"
-            else:
-                rw_status = "not_called"
-            rw_budget = rewrite_budget_calls(rw_calls, True, live_rw)
-            opts = AskOptions(
-                k=base_cfg.k,
-                include_private=base_cfg.include_private,
-                has_vectors=True,
-                mode="hybrid",
-                use_rewrite=True,
-                dedupe=True,
-                versions=False,
-                as_of=eff_as_of,
-                v1=True,
-                v23=True,
-                retry="all",
-                short_retry=True,
-                engine="graph",
-                condition_align=False,
-                function_calling=False,
-            )
-            with bypass_cache(), collect() as gen_calls:
-                r = answer_question(
-                    conn, idx, emb, settings.embedding_model, q, opts,
-                    rw=live_rw, prior_llm_calls=rw_budget, started=tr,
-                )
-            rows[it["id"]] = _build_eval_row(
-                it, r, eff_as_of=eff_as_of, engine="graph",
-                rw_calls=rw_calls, gen_calls=gen_calls, rw_budget=rw_budget,
-                t_rw=t_rw if rw_called else None, path_id=path_id,
-                live_rewrite_used=rw_succeeded, live_rewrite_status=rw_status,
-            )
-            print(f"  生成[C] {it['id']}  found={r.answer.found}  {time.perf_counter() - tr:.1f}s  "
-                  f"调用 {rows[it['id']]['llm_calls']} 次")
+            row = execute_formal_c_item(conn, idx, emb, it, base_cfg, path_id=path_id)
+            rows[it["id"]] = row
+            print(f"  生成[C] {it['id']}  found={row['found']}  {time.perf_counter() - tr:.1f}s  "
+                  f"调用 {row['llm_calls']} 次")
     return rows
 
 
@@ -1209,7 +1260,36 @@ def main() -> None:
         _run_main(args)
 
 
+def _is_blocked_legacy_test_split(raw_split: str) -> bool:
+    """拦截指向独立测试集的字面值与任意等价路径别名（如 ./test、../evals/test、private/test、TEST 等）。"""
+    s = (raw_split or "").strip()
+    if not s:
+        return True
+    low = s.lower()
+    if low in ("test", "test.jsonl"):
+        return True
+    # 拦截路径穿越或带目录分隔符的非法 split（正常公开/私有 split 仅允许简单名称如 dev）
+    if "/" in s or "\\" in s or ".." in s or s.startswith("."):
+        return True
+    pub_test = (EVALS_DIR / "test.jsonl").resolve()
+    priv_test = (PRIVATE_DIR / "test.jsonl").resolve()
+    for cand in (EVALS_DIR / f"{s}.jsonl", EVALS_DIR / s, PRIVATE_DIR / f"{s}.jsonl", PRIVATE_DIR / s):
+        try:
+            r = cand.resolve()
+        except OSError:
+            continue
+        if str(r).lower() in (str(pub_test).lower(), str(priv_test).lower()):
+            return True
+    return False
+
+
 def _run_main(args) -> None:
+    # 防止旧版开发入口绕过正式评测执行保护直接运行独立测试集（含 ./test 等所有等价路径）
+    if not args.judge_only and _is_blocked_legacy_test_split(args.split):
+        raise SystemExit(
+            f"禁止通过旧版 evals.run_answer 直接运行独立测试集或非法路径拆分（split={args.split!r}）："
+            "正式评测必须使用受保护的配对入口 python -m evals.formal_eval（含签署校验、逐次预算预留、时间窗与可恢复账本）"
+        )
     # 参数与配置冲突前置校验（在读取缓存、建索引或估算费用之前拦截）
     if args.judge_only and args.no_judge:
         raise SystemExit("参数冲突：--judge-only 与 --no-judge 不能同时使用")

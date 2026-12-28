@@ -51,6 +51,19 @@ class LLMConfigError(LLMError):
     """配置不允许这次调用：供应商或地址不在白名单、思考模式写错、非公开内容发给不允许的供应商。请求不会发出。"""
 
 
+class LLMGuardStop(RuntimeError):
+    """正式评测执行保护主动触发的停发信号。
+
+    刻意不继承 LLMError：避免被查询改写的 except LLMError 静默回退为术语表，
+    或被回答生成的 except LLMError 吞掉后继续执行后续题位。未启用保护时永远不会抛出。
+    """
+
+    def __init__(self, reason: str, detail: dict | None = None):
+        super().__init__(reason)
+        self.reason = reason
+        self.detail = dict(detail or {})
+
+
 class LLMFormatError(LLMError):
     """接口调用成功，但模型输出的格式不对：坏 JSON、不是对象、输出被截断。
 
@@ -276,6 +289,17 @@ class CallCache:
 
 _cache: CallCache | None = None
 _bypass_cache: ContextVar[bool] = ContextVar("llm_bypass_cache", default=False)
+_request_guard: ContextVar[object | None] = ContextVar("llm_request_guard", default=None)
+
+
+@contextmanager
+def use_request_guard(guard):
+    """在当前线程/协程上下文内启用请求级执行保护（默认 None；未启用时行为与原实现完全一致）。"""
+    tok = _request_guard.set(guard)
+    try:
+        yield guard
+    finally:
+        _request_guard.reset(tok)
 
 
 @contextmanager
@@ -329,19 +353,23 @@ def chat_json(prompt: str, *, role: str = "answer", system: str | None = None, m
     body = request_body(cfg, messages, max_tokens, temperature)
     base = {"role": role, "provider": cfg.provider, "request_model": cfg.model, "thinking": cfg.thinking}
 
+    guard = _request_guard.get()
     key = None
-    if not _bypass_cache.get() and _cache is not None and role in _cache.roles:
+    if guard is None and not _bypass_cache.get() and _cache is not None and role in _cache.roles:
         key = CallCache.key(cfg, body)
         hit = _cache.get(role, key, check)
         if hit:
             _record(base | hit["usage"] | {"seconds": 0.0, "cached": True})
             return first_json(hit["content"])
 
+    url = f"{cfg.base_url}/chat/completions"
+    guard_token = guard.before_send(cfg=cfg, url=url, body=body, private=private) if guard is not None else None
+
     _calls += 1
     t0 = time.perf_counter()
     peak = is_peak(cfg.provider)
     try:
-        resp = httpx.post(f"{cfg.base_url}/chat/completions",
+        resp = httpx.post(url,
                           headers={"Authorization": f"Bearer {cfg.api_key}"},
                           json=body, timeout=cfg.timeout if timeout is None else timeout)
         resp.raise_for_status()
@@ -349,10 +377,15 @@ def chat_json(prompt: str, *, role: str = "answer", system: str | None = None, m
         choice = data_body["choices"][0]
         content = choice["message"]["content"]
     except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
-        _record(base | {"seconds": round(time.perf_counter() - t0, 2), "peak": peak, "error": type(e).__name__})
+        err_entry = base | {"seconds": round(time.perf_counter() - t0, 2), "peak": peak, "error": type(e).__name__}
+        _record(err_entry)
+        if guard is not None:
+            guard.on_error(guard_token, exc=e, entry=err_entry)
         raise LLMError(f"{type(e).__name__}: {e}") from e
     entry = base | usage_entry(data_body, time.perf_counter() - t0) | {"peak": peak}
     _record(entry)
+    if guard is not None:
+        guard.after_receive(guard_token, data_body=data_body, entry=entry, finish_reason=choice.get("finish_reason"))
     if choice.get("finish_reason") == "length":
         entry["error"] = "truncated"
         # 推理 token 也算在 max_tokens 里：推理用完额度时正文为空或写到一半，报清楚原因
@@ -402,6 +435,9 @@ def chat_with_tools(
         tool_choice=tool_choice if tools else None,
     )
     base = {"role": role, "provider": cfg.provider, "request_model": cfg.model, "thinking": cfg.thinking}
+    guard = _request_guard.get()
+    if guard is not None:
+        raise LLMGuardStop("function_calling_forbidden_under_formal_guard", {"role": role})
 
     _calls += 1
     t0 = time.perf_counter()
